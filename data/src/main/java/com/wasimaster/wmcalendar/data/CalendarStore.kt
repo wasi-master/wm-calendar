@@ -1,0 +1,498 @@
+package com.wasimaster.wmcalendar.data
+
+import com.wasimaster.wmcalendar.engine.Account
+import com.wasimaster.wmcalendar.engine.CalendarRepository
+import com.wasimaster.wmcalendar.engine.Collection
+import com.wasimaster.wmcalendar.engine.DayDigest
+import com.wasimaster.wmcalendar.engine.DayRange
+import com.wasimaster.wmcalendar.engine.EditPlanner
+import com.wasimaster.wmcalendar.engine.EditPreview
+import com.wasimaster.wmcalendar.engine.EditScope
+import com.wasimaster.wmcalendar.engine.Expansion
+import com.wasimaster.wmcalendar.engine.HistoryEntry
+import com.wasimaster.wmcalendar.engine.Instance
+import com.wasimaster.wmcalendar.engine.Item
+import com.wasimaster.wmcalendar.engine.ItemOp
+import com.wasimaster.wmcalendar.engine.Route
+import com.wasimaster.wmcalendar.engine.SourceKind
+import com.wasimaster.wmcalendar.engine.TimeSpec
+import com.wasimaster.wmcalendar.engine.UndoToken
+import com.wasimaster.wmcalendar.engine.wallMillis
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+/**
+ * The calendar's store. Every change goes through [mutate], which writes the change and its
+ * journal entry in one transaction, keeps the time index and the search index in step, and
+ * bumps [changes]. That one gate is why every change can be undone and shows in history.
+ */
+class CalendarStore(
+    private val sql: Sql,
+    private val clock: () -> Instant = Instant::now,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val today: () -> LocalDate = { LocalDate.now() },
+) : CalendarRepository {
+
+    private val _accounts = MutableStateFlow<List<Account>>(emptyList())
+    private val _collections = MutableStateFlow<List<Collection>>(emptyList())
+    private val _changes = MutableStateFlow(0L)
+    override val accounts: StateFlow<List<Account>> = _accounts.asStateFlow()
+    override val collections: StateFlow<List<Collection>> = _collections.asStateFlow()
+    override val changes: StateFlow<Long> = _changes.asStateFlow()
+
+    private val cache = object : LinkedHashMap<Long, Item>(512, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Item>?) = size > 4000
+    }
+    private val lock = Any()
+
+    /** The span of days the time index covers for repeating events. */
+    private var horizon: DayRange
+
+    init {
+        Schema.migrate(sql)
+        val hs = sql.one("SELECT value FROM meta WHERE key = 'horizon_start'") { it.string(0) }?.let(LocalDate::parse)
+        val he = sql.one("SELECT value FROM meta WHERE key = 'horizon_end'") { it.string(0) }?.let(LocalDate::parse)
+        horizon = if (hs != null && he != null) DayRange(hs, he) else DayRange(today().minusYears(2), today().plusYears(3)).also { saveHorizon(it) }
+        reloadLists()
+    }
+
+    // ---- reading ----
+
+    private fun reloadLists() {
+        _accounts.value = sql.query("SELECT ${Rows.ACCOUNT_COLUMNS} FROM account ORDER BY id") { Rows.account(it) }
+        _collections.value = sql.query("SELECT ${Rows.COLLECTION_COLUMNS} FROM collection ORDER BY ord, id") { Rows.collection(it) }
+    }
+
+    private fun loadItem(id: Long): Item? = synchronized(lock) {
+        cache[id] ?: sql.one("SELECT json FROM item WHERE id = ? AND deleted = 0", id) { it.string(0) }?.let { ItemCodec.decode(it) }?.also { cache[id] = it }
+    }
+
+    private fun overridesOf(masterId: Long): List<Item> =
+        sql.query("SELECT id FROM item WHERE master_id = ? AND deleted = 0", masterId) { it.long(0) }.mapNotNull { loadItem(it) }
+
+    override suspend fun item(id: Long): Item? = withContext(io) { loadItem(id) }
+
+    override suspend fun series(masterId: Long): Pair<Item, List<Item>>? = withContext(io) {
+        loadItem(masterId)?.let { it to overridesOf(masterId) }
+    }
+
+    override suspend fun collection(id: Long): Collection? = _collections.value.firstOrNull { it.id == id }
+
+    override fun instances(range: DayRange, zone: ZoneId): Flow<List<Instance>> =
+        combine(_changes, _collections) { _, colls -> colls }
+            .map { colls -> queryInstances(range, zone, colls) }
+            .distinctUntilChanged()
+            .flowOn(io)
+
+    /** The occurrences in [range] from shown calendars, whole days first, then by start. */
+    fun queryInstances(range: DayRange, zone: ZoneId, colls: List<Collection> = _collections.value): List<Instance> {
+        ensureHorizon(range)
+        val shown = colls.filter { it.visible && it.route == Route.ACTIVE }.associateBy { it.id }
+        if (shown.isEmpty()) return emptyList()
+        val (a, b) = range.instants(zone)
+        val wa = range.first.atStartOfDay().wallMillis()
+        val wb = range.last.plusDays(1).atStartOfDay().wallMillis()
+        val masters = sql.query(
+            "SELECT DISTINCT master_id FROM instance WHERE (timed = 1 AND t0 < ? AND t1 > ?) OR (timed = 0 AND t0 < ? AND t1 > ?)",
+            b.toEpochMilli(), a.toEpochMilli(), wb, wa,
+        ) { it.long(0) }
+        val out = ArrayList<Instance>()
+        for (id in masters) {
+            val master = loadItem(id) ?: continue
+            val coll = shown[master.collectionId] ?: continue
+            out += Expansion.occurrences(master, if (master.isRecurring) overridesOf(id) else emptyList(), range, zone, coll)
+        }
+        out.sortWith(compareBy<Instance>({ it.startDay }, { !it.allDay }, { it.start }, { -it.durationMinutes }, { it.title }))
+        return out
+    }
+
+    override fun digests(range: DayRange, zone: ZoneId): Flow<List<DayDigest>> =
+        instances(range, zone).map { list -> digestsOf(range, list) }
+
+    fun digestsOf(range: DayRange, list: List<Instance>): List<DayDigest> {
+        val byDay = HashMap<LocalDate, MutableList<Instance>>()
+        for (i in list) for (d in i.days) if (d in range) byDay.getOrPut(d) { ArrayList() } += i
+        return range.map { d ->
+            val day = byDay[d].orEmpty()
+            val busy = day.filter { !it.allDay && it.busy }.sumOf { i ->
+                val s = maxOf(i.startLocal, d.atStartOfDay())
+                val e = minOf(i.endLocal, d.plusDays(1).atStartOfDay())
+                Duration.between(s, e).toMinutes().coerceAtLeast(0)
+            }.toInt()
+            DayDigest(d, day.size, busy, day.map { it.color }.distinct().take(3))
+        }
+    }
+
+    override fun search(query: String, zone: ZoneId, limit: Int): Flow<List<Instance>> =
+        _changes.map { runSearch(query, zone, limit) }.flowOn(io)
+
+    /** Every event whose words start with the words of [query], next occurrence first, then the most recent. */
+    fun runSearch(query: String, zone: ZoneId, limit: Int = 200): List<Instance> {
+        val words = query.split(Regex("\\s+")).map { it.replace(Regex("[^\\p{L}\\p{N}@._-]"), "") }.filter { it.isNotEmpty() }
+        if (words.isEmpty()) return emptyList()
+        val match = words.joinToString(" ") { "\"$it*\"" }
+        val ids = sql.query("SELECT rowid FROM item_fts WHERE item_fts MATCH ? LIMIT ?", match, limit * 2) { it.long(0) }
+        val colls = _collections.value.filter { it.route == Route.ACTIVE }.associateBy { it.id }
+        val now = LocalDateTime.ofInstant(clock(), zone)
+        val seen = HashSet<Long>()
+        val upcoming = ArrayList<Instance>()
+        val past = ArrayList<Instance>()
+        for (id in ids) {
+            val item = loadItem(id) ?: continue
+            val masterId = item.masterId ?: item.id
+            if (!seen.add(masterId)) continue
+            val master = loadItem(masterId) ?: continue
+            val coll = colls[master.collectionId] ?: continue
+            val overrides = if (master.isRecurring) overridesOf(masterId) else emptyList()
+            val next = if (master.isRecurring) Expansion.recurrenceSet(master).occurrences(now.minusDays(1)).firstOrNull() else null
+            val day = (next ?: master.start.localIn(zone)).toLocalDate()
+            val hit = Expansion.occurrences(master, overrides, DayRange(day, day.plusDays(1)), zone, coll).firstOrNull()
+                ?: Expansion.occurrences(master, overrides, DayRange.of(master.start.date), zone, coll).firstOrNull()
+                ?: continue
+            if (hit.end.atZone(zone).toLocalDateTime() >= now) upcoming += hit else past += hit
+        }
+        upcoming.sortBy { it.start }
+        past.sortByDescending { it.start }
+        return (upcoming + past).take(limit)
+    }
+
+    // ---- the time index ----
+
+    private fun saveHorizon(h: DayRange) {
+        sql.exec("INSERT OR REPLACE INTO meta(key, value) VALUES('horizon_start', ?)", h.first.toString())
+        sql.exec("INSERT OR REPLACE INTO meta(key, value) VALUES('horizon_end', ?)", h.last.toString())
+    }
+
+    /** Widens the index to cover [range], a year beyond it, and re-indexes the repeating events. */
+    private fun ensureHorizon(range: DayRange) {
+        if (range.first >= horizon.first && range.last <= horizon.last) return
+        val next = DayRange(minOf(horizon.first, range.first.minusYears(1)), maxOf(horizon.last, range.last.plusYears(1)))
+        sql.transaction {
+            horizon = next
+            saveHorizon(next)
+            sql.query("SELECT id FROM item WHERE recurring = 1 AND deleted = 0 AND master_id IS NULL") { it.long(0) }.forEach { reindex(it) }
+        }
+    }
+
+    /** Rewrites the index rows of the series or one-off [masterId]. */
+    private fun reindex(masterId: Long) {
+        sql.exec("DELETE FROM instance WHERE master_id = ?", masterId)
+        val master = loadItem(masterId) ?: return
+        if (master.masterId != null) return
+        fun row(itemId: Long, start: TimeSpec, end: TimeSpec) {
+            if (start is TimeSpec.Zoned) {
+                val s = start.instant(ZoneOffset.UTC).toEpochMilli()
+                val e = maxOf(end.instant(ZoneOffset.UTC).toEpochMilli(), s + 1)
+                sql.exec("INSERT INTO instance(item_id, master_id, collection_id, timed, t0, t1) VALUES(?, ?, ?, 1, ?, ?)", itemId, masterId, master.collectionId, s, e)
+            } else {
+                // Floating and whole-day times are kept as wall times; a day either side covers any zone.
+                val s = start.local.minusDays(1).wallMillis()
+                val e = maxOf(end.local.plusDays(1).wallMillis(), s + 1)
+                sql.exec("INSERT INTO instance(item_id, master_id, collection_id, timed, t0, t1) VALUES(?, ?, ?, 0, ?, ?)", itemId, masterId, master.collectionId, s, e)
+            }
+        }
+        if (!master.isRecurring) {
+            row(master.id, master.start, master.end)
+            return
+        }
+        val from = horizon.first.atStartOfDay()
+        val to = horizon.last.plusDays(1).atStartOfDay()
+        val duration = master.duration
+        var n = 0
+        val starts = Expansion.recurrenceSet(master).occurrences(from.minus(duration)).takeWhile { it < to }
+        for (t in starts) {
+            if (++n > MAX_INDEXED) {
+                // Too many to list: one row over the whole horizon keeps the series in every query.
+                sql.exec("DELETE FROM instance WHERE master_id = ?", masterId)
+                row(master.id, TimeSpec.Floating(from), TimeSpec.Floating(to))
+                break
+            }
+            val s = master.start.withLocal(t)
+            row(master.id, s, s.plus(duration))
+        }
+        for (o in overridesOf(masterId)) row(o.id, o.start, o.end)
+    }
+
+    // ---- changing ----
+
+    /** One change, journalled as one undoable step. */
+    private inner class Tx(val group: Long, val actor: String) {
+        val masters = HashSet<Long>()
+        var listsChanged = false
+
+        private fun journal(entity: String, id: Long, uid: String?, op: String, before: String?, after: String?, label: String) {
+            sql.exec(
+                "INSERT INTO journal(ts, actor, grp, label, entity, entity_id, uid, op, before, after) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                clock().toEpochMilli(), actor, group, label, entity, id, uid, op, before, after,
+            )
+        }
+
+        var label = ""
+
+        fun insert(item: Item, keepId: Boolean = false): Long {
+            val now = clock()
+            val stamped = item.copy(created = item.created ?: now, modified = now)
+            val id = if (keepId && item.id != 0L) {
+                sql.exec(
+                    "INSERT INTO item(id, collection_id, uid, type, master_id, recurrence_id, json, summary, start_local, recurring, modified, dirty) VALUES(?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, 1)",
+                    item.id, stamped.collectionId, stamped.uid, stamped.type.name, stamped.masterId, stamped.recurrenceId?.let(ItemCodec::spec),
+                    stamped.title, stamped.start.local.toString(), stamped.isRecurring, now.toEpochMilli(),
+                )
+                item.id
+            } else {
+                sql.insert(
+                    "INSERT INTO item(collection_id, uid, type, master_id, recurrence_id, json, summary, start_local, recurring, modified, dirty) VALUES(?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, 1)",
+                    stamped.collectionId, stamped.uid, stamped.type.name, stamped.masterId, stamped.recurrenceId?.let(ItemCodec::spec),
+                    stamped.title, stamped.start.local.toString(), stamped.isRecurring, now.toEpochMilli(),
+                )
+            }
+            val saved = stamped.copy(id = id)
+            val text = ItemCodec.encode(saved)
+            sql.exec("UPDATE item SET json = ? WHERE id = ?", text, id)
+            synchronized(lock) { cache[id] = saved }
+            indexText(saved)
+            journal("item", id, saved.uid, "insert", null, text, label)
+            masters += saved.masterId ?: id
+            return id
+        }
+
+        fun update(item: Item) {
+            val before = loadItem(item.id) ?: return
+            val saved = item.copy(modified = clock(), created = before.created)
+            val text = ItemCodec.encode(saved)
+            sql.exec(
+                "UPDATE item SET collection_id = ?, uid = ?, type = ?, master_id = ?, recurrence_id = ?, json = ?, summary = ?, start_local = ?, recurring = ?, modified = ?, dirty = 1 WHERE id = ?",
+                saved.collectionId, saved.uid, saved.type.name, saved.masterId, saved.recurrenceId?.let(ItemCodec::spec), text, saved.title,
+                saved.start.local.toString(), saved.isRecurring, clock().toEpochMilli(), saved.id,
+            )
+            synchronized(lock) { cache[saved.id] = saved }
+            indexText(saved)
+            journal("item", saved.id, saved.uid, "update", ItemCodec.encode(before), text, label)
+            masters += saved.masterId ?: saved.id
+            before.masterId?.let { masters += it }
+        }
+
+        fun delete(id: Long) {
+            val before = loadItem(id) ?: return
+            sql.exec("DELETE FROM item WHERE id = ?", id)
+            sql.exec("DELETE FROM item_fts WHERE rowid = ?", id)
+            sql.exec("DELETE FROM instance WHERE item_id = ? OR master_id = ?", id, id)
+            synchronized(lock) { cache.remove(id) }
+            journal("item", id, before.uid, "delete", ItemCodec.encode(before), null, label)
+            before.masterId?.let { masters += it }
+        }
+
+        fun saveCollection(c: Collection): Long {
+            listsChanged = true
+            return if (c.id == 0L) {
+                val id = sql.insert("INSERT INTO collection(${Rows.COLLECTION_INSERT_COLUMNS}) VALUES(${List(19) { "?" }.joinToString(", ")})", *Rows.collectionArgs(c))
+                journal("collection", id, null, "insert", null, Rows.collectionJson(c.copy(id = id)), label)
+                id
+            } else {
+                val before = sql.one("SELECT ${Rows.COLLECTION_COLUMNS} FROM collection WHERE id = ?", c.id) { Rows.collection(it) }
+                if (before == null) {
+                    sql.exec("INSERT INTO collection(id, ${Rows.COLLECTION_INSERT_COLUMNS}) VALUES(?, ${List(19) { "?" }.joinToString(", ")})", c.id, *Rows.collectionArgs(c))
+                    journal("collection", c.id, null, "insert", null, Rows.collectionJson(c), label)
+                } else {
+                    sql.exec("UPDATE collection SET ${Rows.COLLECTION_SET} WHERE id = ?", *Rows.collectionArgs(c), c.id)
+                    journal("collection", c.id, null, "update", Rows.collectionJson(before), Rows.collectionJson(c), label)
+                }
+                c.id
+            }
+        }
+
+        fun deleteCollection(id: Long) {
+            val before = sql.one("SELECT ${Rows.COLLECTION_COLUMNS} FROM collection WHERE id = ?", id) { Rows.collection(it) } ?: return
+            // Items first, each journalled, so undo brings the calendar back with everything in it.
+            sql.query("SELECT id FROM item WHERE collection_id = ? AND master_id IS NOT NULL", id) { it.long(0) }.forEach { delete(it) }
+            sql.query("SELECT id FROM item WHERE collection_id = ?", id) { it.long(0) }.forEach { delete(it) }
+            sql.exec("DELETE FROM collection WHERE id = ?", id)
+            journal("collection", id, null, "delete", Rows.collectionJson(before), null, label)
+            listsChanged = true
+        }
+    }
+
+    private fun indexText(item: Item) {
+        sql.exec("DELETE FROM item_fts WHERE rowid = ?", item.id)
+        sql.exec(
+            "INSERT INTO item_fts(rowid, summary, location, description, people, tags) VALUES(?, ?, ?, ?, ?, ?)",
+            item.id, item.title, item.location, item.description,
+            item.attendees.joinToString(" ") { "${it.name} ${it.email}" }, item.categories.joinToString(" "),
+        )
+    }
+
+    private fun <T> mutate(actor: String, label: String, block: Tx.() -> T): Pair<T, UndoToken> {
+        val (result, group, lists) = sql.transaction {
+            val group = (sql.long("SELECT MAX(grp) FROM journal") ?: 0L) + 1
+            val tx = Tx(group, actor).also { it.label = label }
+            val r = tx.block()
+            for (m in tx.masters) reindex(m)
+            Triple(r, group, tx.listsChanged)
+        }
+        if (lists) reloadLists()
+        _changes.value = _changes.value + 1
+        return result to UndoToken(group, label)
+    }
+
+    private suspend fun <T> mutateIo(actor: String, label: String, block: Tx.() -> T): Pair<T, UndoToken> = withContext(io) { mutate(actor, label, block) }
+
+    override suspend fun create(item: Item, actor: String): Pair<Long, UndoToken> = mutateIo(actor, "Add “${item.title.ifBlank { "event" }}”") {
+        insert(item.copy(id = 0, uid = item.uid.ifBlank { EditPlanner.newUid() }))
+    }
+
+    private fun apply(tx: Tx, ops: List<ItemOp>) {
+        val refs = HashMap<Int, Long>()
+        for (op in ops) when (op) {
+            is ItemOp.Insert -> refs[op.ref] = tx.insert(op.item)
+            is ItemOp.Update -> tx.update(op.item)
+            is ItemOp.Delete -> tx.delete(op.itemId)
+            is ItemOp.Reparent -> {
+                tx.delete(op.item.id)
+                tx.insert(op.item.copy(id = 0, masterId = refs[op.masterRef]))
+            }
+        }
+    }
+
+    private fun seriesNow(masterId: Long): Pair<Item, List<Item>> =
+        (loadItem(masterId) ?: throw NoSuchElementException("No event $masterId")) to overridesOf(masterId)
+
+    override suspend fun previewEdit(masterId: Long, occurrence: LocalDateTime, edited: Item, scope: EditScope): EditPreview = withContext(io) {
+        val (m, o) = seriesNow(masterId)
+        EditPlanner.planEdit(m, o, occurrence, edited, scope).preview
+    }
+
+    override suspend fun edit(masterId: Long, occurrence: LocalDateTime, edited: Item, scope: EditScope, actor: String): UndoToken = withContext(io) {
+        val (m, o) = seriesNow(masterId)
+        if (!m.isRecurring) {
+            mutate(actor, "Change “${edited.title.ifBlank { "event" }}”") { update(edited.copy(id = m.id, uid = m.uid, sequence = m.sequence + 1)) }.second
+        } else {
+            val plan = EditPlanner.planEdit(m, o, occurrence, edited, scope)
+            mutate(actor, "Change “${edited.title.ifBlank { "event" }}”") { apply(this, plan.ops) }.second
+        }
+    }
+
+    override suspend fun previewDelete(masterId: Long, occurrence: LocalDateTime, scope: EditScope): EditPreview = withContext(io) {
+        val (m, o) = seriesNow(masterId)
+        EditPlanner.planDelete(m, o, occurrence, scope).preview
+    }
+
+    override suspend fun delete(masterId: Long, occurrence: LocalDateTime, scope: EditScope, actor: String): UndoToken = withContext(io) {
+        val (m, o) = seriesNow(masterId)
+        val plan = EditPlanner.planDelete(m, o, occurrence, scope)
+        mutate(actor, "Delete “${m.title.ifBlank { "event" }}”") { apply(this, plan.ops) }.second
+    }
+
+    override suspend fun duplicate(masterId: Long, collectionId: Long?, actor: String): Pair<Long, UndoToken> = withContext(io) {
+        val (m, o) = seriesNow(masterId)
+        mutate(actor, "Duplicate “${m.title.ifBlank { "event" }}”") {
+            val uid = EditPlanner.newUid()
+            val target = collectionId ?: m.collectionId
+            val id = insert(m.copy(id = 0, uid = uid, collectionId = target, sequence = 0, created = null, extra = m.extra - "RELATED-TO"))
+            o.forEach { insert(it.copy(id = 0, uid = uid, collectionId = target, masterId = id, created = null)) }
+            id
+        }
+    }
+
+    override suspend fun move(masterId: Long, collectionId: Long, actor: String): UndoToken = withContext(io) {
+        val (m, o) = seriesNow(masterId)
+        mutate(actor, "Move “${m.title.ifBlank { "event" }}”") {
+            update(m.copy(collectionId = collectionId))
+            o.forEach { update(it.copy(collectionId = collectionId)) }
+        }.second
+    }
+
+    override suspend fun undo(token: UndoToken): UndoToken? = withContext(io) {
+        val rows = sql.query(
+            "SELECT entity, entity_id, op, before, after FROM journal WHERE grp = ? AND undone_by IS NULL ORDER BY id DESC", token.group,
+        ) { listOf(it.string(0), it.long(1).toString(), it.string(2), it.string(3), it.string(4)) }
+        if (rows.isEmpty()) return@withContext null
+        val label = token.label.removePrefix("Undo: ").let { if (token.label.startsWith("Undo: ")) it else "Undo: $it" }
+        val (_, next) = mutate("undo", label) {
+            for ((entity, id, op, before, _) in rows) {
+                val entityId = id!!.toLong()
+                when (entity) {
+                    "item" -> when (op) {
+                        "insert" -> delete(entityId)
+                        "delete" -> insert(ItemCodec.decode(before!!), keepId = true)
+                        "update" -> update(ItemCodec.decode(before!!))
+                    }
+                    "collection" -> when (op) {
+                        "insert" -> {
+                            sql.exec("DELETE FROM collection WHERE id = ?", entityId)
+                            listsChanged = true
+                        }
+                        "delete", "update" -> saveCollection(Rows.collectionFromJson(before!!))
+                    }
+                }
+            }
+            sql.exec("UPDATE journal SET undone_by = ? WHERE grp = ?", group, token.group)
+        }
+        next
+    }
+
+    override suspend fun lastUndoable(): UndoToken? = withContext(io) {
+        sql.one("SELECT grp, label FROM journal WHERE undone_by IS NULL AND actor != 'sync' ORDER BY id DESC LIMIT 1") { UndoToken(it.long(0), it.string(1) ?: "") }
+    }
+
+    override suspend fun history(uid: String): List<HistoryEntry> = withContext(io) {
+        sql.query("SELECT ts, actor, op, before, after, grp, undone_by FROM journal WHERE uid = ? ORDER BY id DESC", uid) {
+            HistoryEntry(
+                at = Instant.ofEpochMilli(it.long(0)), actor = it.string(1) ?: "", op = it.string(2) ?: "",
+                before = it.string(3)?.let(ItemCodec::decode), after = it.string(4)?.let(ItemCodec::decode),
+                group = it.long(5), undone = !it.isNull(6),
+            )
+        }
+    }
+
+    override suspend fun saveCollection(collection: Collection, actor: String): Long = withContext(io) {
+        mutate(actor, if (collection.id == 0L) "Add calendar" else "Change calendar") { saveCollection(collection) }.first
+    }
+
+    override suspend fun deleteCollection(id: Long, actor: String): UndoToken = withContext(io) {
+        val name = _collections.value.firstOrNull { it.id == id }?.title ?: "calendar"
+        mutate(actor, "Delete calendar “$name”") { deleteCollection(id) }.second
+    }
+
+    override suspend fun setVisible(id: Long, visible: Boolean) = withContext(io) {
+        // Showing or hiding is a view choice, not a change to the calendar: no journal entry.
+        sql.exec("UPDATE collection SET visible = ? WHERE id = ?", visible, id)
+        reloadLists()
+    }
+
+    // ---- accounts ----
+
+    /** The local account, made the first time it is asked for. */
+    fun localAccount(name: String): Long = sql.transaction {
+        sql.long("SELECT id FROM account WHERE kind = 'LOCAL' ORDER BY id LIMIT 1")
+            ?: sql.insert("INSERT INTO account(kind, label) VALUES('LOCAL', ?)", name)
+    }.also { reloadLists() }
+
+    /** Makes the first local calendar when there is none at all, so a new install can save an event at once. */
+    fun ensureStarterCalendar(accountName: String, calendarName: String, color: Int): Long? {
+        if (sql.long("SELECT COUNT(*) FROM collection") != 0L) return null
+        val account = localAccount(accountName)
+        return mutate("setup", "Add calendar") {
+            saveCollection(Collection(accountId = account, source = SourceKind.LOCAL, name = calendarName, color = color))
+        }.first
+    }
+
+    companion object {
+        /** Occurrences listed per series in the index before it is held as one wide row. */
+        const val MAX_INDEXED = 4000
+    }
+}

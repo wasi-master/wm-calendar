@@ -1,0 +1,116 @@
+package com.wasimaster.wmcalendar.engine
+
+import com.wasimaster.wmsuite.calendar.RecurrenceSet
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+/** Turns items into the occurrences a window of days shows. */
+object Expansion {
+
+    /** The zone a series repeats in: its start's, or none for floating and whole-day series. */
+    fun seriesZone(item: Item): ZoneId? = (item.start as? TimeSpec.Zoned)?.zone
+
+    /** [spec] as a wall time in the series' own clock, which is what RRULEs, EXDATEs and RECURRENCE-IDs compare in. */
+    fun wallInSeries(master: Item, spec: TimeSpec): LocalDateTime {
+        val zone = seriesZone(master)
+        return when {
+            spec is TimeSpec.AllDay && !master.isAllDay -> spec.date.atTime(master.start.local.toLocalTime())
+            spec is TimeSpec.Zoned && zone != null && spec.zone != zone -> ZonedDateTime.of(spec.local, spec.zone).withZoneSameInstant(zone).toLocalDateTime()
+            else -> spec.local
+        }
+    }
+
+    fun recurrenceSet(master: Item): RecurrenceSet = RecurrenceSet(
+        start = master.start.local,
+        zone = seriesZone(master),
+        rules = master.rules,
+        rdates = master.rdates.map { wallInSeries(master, it) },
+        exdates = master.exdates.map { wallInSeries(master, it) }.toSet(),
+    )
+
+    /**
+     * The occurrences of [master] and its [overrides] that touch [window], in [viewZone].
+     * An override that was moved out of the window disappears from it, and one moved in appears.
+     */
+    fun occurrences(master: Item, overrides: List<Item>, window: DayRange, viewZone: ZoneId, collection: Collection): List<Instance> {
+        val duration = master.duration
+        val byRid = overrides.associateBy { wallInSeries(master, it.recurrenceId!!) }
+        val (winStart, winEnd) = window.instants(viewZone)
+        val out = ArrayList<Instance>()
+        if (!master.isRecurring) {
+            build(master, master, master.start, master.end, master.start.local, collection, viewZone)?.let { if (it.start < winEnd && it.end > winStart) out += it }
+            return out
+        }
+        // The window, in the series' own wall time, widened by one occurrence's length so one
+        // that began before the window and runs into it is found.
+        val zone = seriesZone(master)
+        val from: LocalDateTime
+        val to: LocalDateTime
+        if (zone != null) {
+            from = winStart.atZone(zone).toLocalDateTime().minus(duration)
+            to = winEnd.atZone(zone).toLocalDateTime()
+        } else {
+            from = window.first.atStartOfDay().minus(duration).minusDays(1)
+            to = window.last.plusDays(2).atStartOfDay()
+        }
+        for (t in recurrenceSet(master).occurrences(from).takeWhile { it < to }) {
+            if (t in byRid) continue
+            val s = master.start.withLocal(t)
+            val e = s.plus(duration)
+            build(master, master, s, e, t, collection, viewZone)?.let { if (it.start < winEnd && it.end > winStart) out += it }
+        }
+        for ((rid, o) in byRid) {
+            if (o.status == Status.CANCELLED) continue
+            build(master, o, o.start, o.end, rid, collection, viewZone)?.let { if (it.start < winEnd && it.end > winStart) out += it }
+        }
+        return out
+    }
+
+    private fun build(master: Item, item: Item, start: TimeSpec, end: TimeSpec, occurrence: LocalDateTime, collection: Collection, viewZone: ZoneId): Instance? {
+        val s = start.instant(viewZone)
+        var e = end.instant(viewZone)
+        if (e < s) e = s
+        return Instance(
+            key = InstanceKey(master.id, occurrence),
+            itemId = item.id,
+            masterId = master.id,
+            collectionId = collection.id,
+            title = item.title,
+            location = item.location,
+            color = item.color ?: collection.shownColor,
+            allDay = start.isAllDay,
+            start = s,
+            end = e,
+            startLocal = start.localIn(viewZone),
+            endLocal = end.localIn(viewZone),
+            recurring = master.isRecurring,
+            status = item.status,
+            busy = item.busy,
+            isTask = item.isTask,
+            done = item.isDone,
+            icon = item.icon,
+            hasAlarms = item.alarms.isNotEmpty(),
+            readOnly = collection.readOnly,
+            zoneDiffers = start is TimeSpec.Zoned && start.zone.rules.getOffset(s) != viewZone.rules.getOffset(s),
+            attendeeCount = item.attendees.size,
+            selfPartstat = item.attendees.firstOrNull { it.isSelf }?.partstat,
+        )
+    }
+
+    /** How many occurrences a series has from [from] on (all of them with null); null when endless. */
+    fun countFrom(master: Item, from: LocalDateTime?, cap: Int = 10_000): Int? {
+        if (!master.isRecurring) return 1
+        if (master.rules.any { !it.isFinite }) return null
+        val n = recurrenceSet(master).occurrences(from).take(cap + 1).count()
+        return if (n > cap) null else n
+    }
+
+    /** The occurrences of a series before [cut], counted, for a COUNT that must stay right after a split. */
+    fun countBefore(master: Item, cut: LocalDateTime, cap: Int = 100_000): Int =
+        recurrenceSet(master).occurrences().takeWhile { it < cut }.take(cap).count()
+
+    /** Duration of a whole-day span in days, at least one. */
+    fun days(item: Item): Long = Duration.between(item.start.local, item.end.local).toDays().coerceAtLeast(1)
+}
