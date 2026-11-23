@@ -209,6 +209,7 @@ private fun Graph() {
                     host.openRequest = i
                 })
             }
+            composable("apps") { com.wasimaster.wmcalendar.bridge.AppsScreen(onBack = { nav.popBackStack() }) }
             composable("keys") { com.wasimaster.wmcalendar.ui.calendar.KeysScreen(onBack = { nav.popBackStack() }) }
             composable("invites") { com.wasimaster.wmcalendar.ui.invites.InvitationsScreen(onBack = { nav.popBackStack() }) }
             composable("ai") { com.wasimaster.wmcalendar.ui.editor.AiScreen(onBack = { nav.popBackStack() }) }

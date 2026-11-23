@@ -116,6 +116,13 @@ WM Calendar rings its own reminders instead of leaving them to the system.
 - Edits made here go up within seconds. Changes on the server come down at each sync, asking only for what changed where the server allows it. A write never replaces a newer copy on the server without knowing. When an event was changed in both places, the edit made on this phone wins, and the server's version stays in the event's history.
 - The password is kept encrypted on this phone, with a key that never leaves it, and is left out of Android's backups. Removing the account removes the password too.
 
+## Other apps
+
+- WM suite apps signed by the same developer can read events, read text the way quick add does, and add, delete and tick events and tasks, with every change undoable and in the event's history. Any other app can read and add once you allow it under Settings, Sync and accounts, Other apps.
+- **Tasker**: an "Add to WM Calendar" action that takes a sentence the way quick add does, Tasker variables included, and adds an event or a task to the default calendar.
+- Other apps can ask for a sync with the `com.wasimaster.wmcalendar.SYNC_NOW` broadcast.
+- The calls and their answers are in [BRIDGES.md](BRIDGES.md).
+
 ## Files, subscriptions and backups
 
 - **Import** any .ics file: from a mail, a browser, a file manager or Settings. Before anything is written it shows how many events the file holds, which are already here, and what will be added or updated. An event imported twice is not doubled, because events are matched by their ID. One Undo takes an import back.

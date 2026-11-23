@@ -186,6 +186,14 @@ object S : SettingsRegistry() {
     val calendarSets = add(Setting("calendar_sets", "", Codecs.word(null), Page.NAVIGATION.route, R.string.g_views, R.string.sets_title, control = Control.Custom, portability = Portability.DEVICE, visibleWhen = { false }))
     val fabLong = choice("fab_long", "quick", listOf("full" to R.string.c_full_editor, "quick" to R.string.c_quick_add), Page.NAVIGATION, R.string.g_button, R.string.s_fab_long, R.string.s_fab_long_sum, level = SettingLevel.STANDARD, visibleWhen = { this[showFab] })
 
+    // ---- Other apps ----
+    val appsScreen = add(Setting("apps_screen", "", Codecs.word(null), Page.SYNC.route, R.string.g_apps, R.string.apps_title, R.string.apps_row_sum, control = Control.Custom, portability = Portability.DEVICE))
+    val apiAllowed = add(Setting("api_allowed", "", Codecs.word(null), Page.SYNC.route, R.string.g_apps, R.string.apps_allowed, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    val apiRefused = add(Setting("api_refused", "", Codecs.word(null), Page.SYNC.route, R.string.g_apps, R.string.apps_refused, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    val apiAsked = add(Setting("api_asked", "", Codecs.word(null), Page.SYNC.route, R.string.g_apps, R.string.apps_asked, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    /** The secret a Tasker action carries; made on first use, never leaves the phone. */
+    val taskerToken = add(Setting("tasker_token", "", Codecs.word(null), Page.SYNC.route, R.string.g_apps, R.string.tasker_title, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+
     // ---- Keyboard and mouse ----
     val keysEnabled = toggle("keys_enabled", true, Page.NAVIGATION, R.string.g_keys, R.string.s_keys, R.string.s_keys_sum, level = SettingLevel.STANDARD)
     val keysScreen = add(Setting("keys_screen", "", Codecs.word(null), Page.NAVIGATION.route, R.string.g_keys, R.string.keys_title, R.string.keys_row_sum, control = Control.Custom, portability = Portability.DEVICE, visibleWhen = { this[keysEnabled] }))

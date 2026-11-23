@@ -1126,4 +1126,22 @@
     <string name="places_no_maps">No map app is installed</string>
     <string name="s_drag_copies">Dragging copies events</string>
     <string name="s_drag_copies_sum">A drag leaves the event where it was and puts a copy where it lands. With a mouse, hold Ctrl while dropping to copy once.</string>
+
+    <!-- Other apps and Tasker -->
+    <string name="g_apps">Other apps</string>
+    <string name="apps_title">Other apps</string>
+    <string name="apps_row_sum">Apps that read or add events through WM Calendar</string>
+    <string name="apps_info">An app that asks to read your events or add to them waits here until you allow it. WM suite apps signed by the same developer need no approval.</string>
+    <string name="apps_asked">Asking</string>
+    <string name="apps_none_asked">No app is asking</string>
+    <string name="apps_allowed">Allowed</string>
+    <string name="apps_refused">Refused</string>
+    <string name="apps_allow">Allow</string>
+    <string name="apps_refuse">Refuse</string>
+    <string name="apps_forget">Forget</string>
+    <string name="tasker_title">Add to WM Calendar</string>
+    <string name="tasker_info">Write the event as you would in quick add. Tasker variables work, so %evtitle at %evtime reads the time out of them when it runs.</string>
+    <string name="tasker_text">What to add</string>
+    <string name="tasker_as_event">Adds an event (tap for a task)</string>
+    <string name="tasker_as_task">Adds a task (tap for an event)</string>
 </resources>

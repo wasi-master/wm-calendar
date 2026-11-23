@@ -98,6 +98,20 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <!-- For WM suite apps (WM Keyboard): answered only to apps signed with the same key. -->
+        <provider android:name=".bridge.KeyboardProvider" android:authorities="com.wasimaster.wmcalendar.keyboard" android:exported="true" />
+        <!-- For any other app, once the person allows it under Settings, Other apps. -->
+        <provider android:name=".bridge.ApiProvider" android:authorities="com.wasimaster.wmcalendar.api" android:exported="true" />
+        <receiver android:name=".bridge.SyncNowReceiver" android:exported="true">
+            <intent-filter><action android:name="com.wasimaster.wmcalendar.SYNC_NOW" /></intent-filter>
+        </receiver>
+        <!-- Tasker and other Locale-plugin hosts: "Add to WM Calendar". -->
+        <activity android:name=".bridge.TaskerEditActivity" android:exported="true" android:label="@string/tasker_title" android:theme="@style/Theme.WmCalendar">
+            <intent-filter><action android:name="com.twofortyfouram.locale.intent.action.EDIT_SETTING" /></intent-filter>
+        </activity>
+        <receiver android:name=".bridge.TaskerFireReceiver" android:exported="true">
+            <intent-filter><action android:name="com.twofortyfouram.locale.intent.action.FIRE_SETTING" /></intent-filter>
+        </receiver>
         <!-- "Add to calendar" in other apps' text selection menu, opening quick add. -->
         <activity-alias android:name=".AddText" android:targetActivity=".MainActivity" android:exported="true" android:label="@string/quick_process">
             <intent-filter>
