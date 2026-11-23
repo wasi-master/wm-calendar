@@ -204,4 +204,22 @@ class GoogleTest {
         assertEquals("r2", rotated)
         assertEquals(mapOf("code" to "x y", "state" to "s"), OAuthClient.parseRedirect("wmcalendar://oauth?code=x%20y&state=s"))
     }
+
+    @org.junit.Test fun aGuestWritesOnlyTheirAnswer() {
+        val z = java.time.ZoneId.of("Europe/Berlin")
+        val i = com.wasimaster.wmcalendar.engine.Item(
+            collectionId = 1, uid = "u", title = "Planning", start = com.wasimaster.wmcalendar.engine.TimeSpec.Zoned(java.time.LocalDateTime.of(2026, 12, 1, 10, 0), z),
+            organizer = "ana@example.com",
+            attendees = listOf(
+                com.wasimaster.wmcalendar.engine.Attendee("ana@example.com", partstat = com.wasimaster.wmcalendar.engine.Partstat.ACCEPTED, isOrganizer = true),
+                com.wasimaster.wmcalendar.engine.Attendee("me@example.org", partstat = com.wasimaster.wmcalendar.engine.Partstat.TENTATIVE, isSelf = true),
+            ),
+        )
+        org.junit.Assert.assertTrue(com.wasimaster.wmcalendar.engine.Invites.isInvite(i, emptySet()))
+        val body = GoogleCodec.answer(i, z)
+        org.junit.Assert.assertEquals(setOf("reminders", "attendeesOmitted", "attendees"), body.keys)
+        val a = (body["attendees"] as kotlinx.serialization.json.JsonArray).single() as JsonObject
+        org.junit.Assert.assertEquals("tentative", (a["responseStatus"] as JsonPrimitive).content)
+        org.junit.Assert.assertEquals("me@example.org", (a["email"] as JsonPrimitive).content)
+    }
 }

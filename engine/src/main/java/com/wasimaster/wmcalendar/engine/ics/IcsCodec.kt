@@ -32,6 +32,8 @@ data class IcsCalendar(
     val series: List<IcsSeries> = emptyList(),
     /** Components read but not kept: journals, free/busy blocks, events with no start. */
     val skipped: Int = 0,
+    /** The iTIP method (REQUEST, REPLY, CANCEL…) of a file sent as an invitation; null for a plain calendar. */
+    val method: String? = null,
 )
 
 /**
@@ -61,7 +63,7 @@ object IcsCodec {
 
     // ---- reading ----
 
-    fun decode(text: String, defaultZone: ZoneId = ZoneOffset.UTC): IcsCalendar {
+    fun decode(text: String, defaultZone: ZoneId = ZoneOffset.UTC, keepOrphans: Boolean = false): IcsCalendar {
         val roots = ContentLines.parse(text)
         val cals = roots.filter { it.name == "VCALENDAR" }.ifEmpty {
             // A bare VEVENT with no VCALENDAR around it: some apps share events that way.
@@ -73,7 +75,9 @@ object IcsCodec {
         var desc: String? = null
         var color: Int? = null
         var calZone: ZoneId? = null
+        var method: String? = null
         for (cal in cals) {
+            method = method ?: cal.value("METHOD")?.trim()?.uppercase()
             name = name ?: (cal.value("X-WR-CALNAME") ?: cal.value("NAME"))?.let(ContentLines::unescape)
             desc = desc ?: (cal.value("X-WR-CALDESC") ?: cal.value("DESCRIPTION"))?.let(ContentLines::unescape)
             color = color ?: (cal.value("X-APPLE-CALENDAR-COLOR") ?: cal.value("X-WR-CALCOLOR") ?: cal.value("COLOR"))?.let(::parseColor)
@@ -100,6 +104,8 @@ object IcsCodec {
             // Two masters with one UID: the later one in the file is the newer copy.
             val master = masters.lastOrNull()
             when {
+                // An invitation to one occurrence: it belongs to a series the reader already has.
+                master == null && keepOrphans -> overrides.forEach { o -> series += IcsSeries(o) }
                 master == null -> overrides.forEach { o ->
                     // A changed occurrence whose series is not in the file stands on its own.
                     series += IcsSeries(o.copy(recurrenceId = null, uid = o.uid + "-" + o.recurrenceId!!.local.toString().filter(Char::isDigit)))
@@ -112,7 +118,7 @@ object IcsCodec {
                 }
             }
         }
-        return IcsCalendar(name, desc, color, calZone, series, skipped)
+        return IcsCalendar(name, desc, color, calZone, series, skipped, method)
     }
 
     private class Ctx(val tzs: Map<String, Comp>, val zone: ZoneId, val calZone: ZoneId?)
@@ -349,8 +355,9 @@ object IcsCodec {
     private val DATE = DateTimeFormatter.BASIC_ISO_DATE
 
     /** A whole calendar file: [series] with the time zones they use. */
-    fun encode(series: List<IcsSeries>, name: String? = null, color: Int? = null, now: Instant = Instant.now()): String {
+    fun encode(series: List<IcsSeries>, name: String? = null, color: Int? = null, now: Instant = Instant.now(), method: String? = null): String {
         val cal = Comp("VCALENDAR").add("VERSION", "2.0").add("PRODID", "-//WM Suite//WM Calendar//EN").add("CALSCALE", "GREGORIAN")
+        method?.let { cal.add("METHOD", it) }
         name?.let { cal.add("X-WR-CALNAME", ContentLines.escape(it)).add("NAME", ContentLines.escape(it)) }
         color?.let { cal.add("X-APPLE-CALENDAR-COLOR", hex(it)) }
         val zones = LinkedHashSet<ZoneId>()

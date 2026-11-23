@@ -13,7 +13,9 @@ import com.wasimaster.wmcalendar.engine.HistoryEntry
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.engine.Item
 import com.wasimaster.wmcalendar.engine.ItemOp
+import com.wasimaster.wmcalendar.engine.Partstat
 import com.wasimaster.wmcalendar.engine.Route
+import com.wasimaster.wmcalendar.engine.SenderPolicy
 import com.wasimaster.wmcalendar.engine.SourceKind
 import com.wasimaster.wmcalendar.engine.TimeSpec
 import com.wasimaster.wmcalendar.engine.UndoToken
@@ -123,8 +125,15 @@ class CalendarStore(
     var doneTasksInViews = true
         set(v) { if (field != v) { field = v; _changes.value++ } }
 
+    /**
+     * The person's addresses and which senders' invitations show. Held-back and blocked
+     * invitations are left out of every view; the invitations screen still lists the held ones.
+     */
+    var senderPolicy = SenderPolicy()
+        set(v) { if (field != v) { field = v; _changes.value++ } }
+
     /** The occurrences in [range] from shown calendars, whole days first, then by start. */
-    fun queryInstances(range: DayRange, zone: ZoneId, colls: List<Collection> = _collections.value): List<Instance> {
+    fun queryInstances(range: DayRange, zone: ZoneId, colls: List<Collection> = _collections.value, policy: SenderPolicy? = senderPolicy): List<Instance> {
         ensureHorizon(range)
         val shown = colls.filter { it.visible && it.route == Route.ACTIVE }.associateBy { it.id }
         if (shown.isEmpty()) return emptyList()
@@ -142,7 +151,8 @@ class CalendarStore(
             val master = loadItem(id) ?: continue
             val coll = shown[master.collectionId] ?: continue
             if (master.isTask && (!tasksInViews || (!doneTasksInViews && master.isDone))) continue
-            val list = Expansion.occurrences(master, if (master.isRecurring) overridesOf(id) else emptyList(), range, zone, coll)
+            val list = Expansion.occurrences(master, if (master.isRecurring) overridesOf(id) else emptyList(), range, zone, coll, senderPolicy.mine)
+                .let { all -> if (policy == null) all else all.filter(policy::shows) }
             if (seen == null || master.uid.startsWith("device:")) out += list
             else for (i in list) if (seen.add(master.uid to i.startLocal)) out += i
         }
@@ -614,6 +624,26 @@ class CalendarStore(
     /** Every series with a working-day rule, for re-applying when holidays change. */
     fun seriesWithWorkdays(): List<Long> =
         sql.query("SELECT id FROM item WHERE recurring = 1 AND master_id IS NULL AND deleted = 0 AND json LIKE '%X-WM-SKIP%'") { it.long(0) }
+
+    // ---- invitations ----
+
+    /**
+     * Unanswered invitations from [from] on, a year ahead, each with what [senderPolicy] makes
+     * of its sender. Blocked senders' are left out.
+     */
+    fun invitations(from: LocalDate, zone: ZoneId): List<Pair<Instance, SenderPolicy.Verdict>> =
+        queryInstances(DayRange(from, from.plusYears(1)), zone, policy = null)
+            .filter { it.organizer != null && it.selfPartstat == Partstat.NEEDS_ACTION && it.organizer !in senderPolicy.mine && !it.readOnly }
+            .map { it to senderPolicy.verdict(it.organizer, it.selfPartstat) }
+            .filter { it.second != SenderPolicy.Verdict.BLOCK }
+            .distinctBy { it.first.masterId }
+
+    /** The series with [uid] and the calendar it is in, for matching an invitation file to it. */
+    fun seriesByUid(uid: String): Pair<Long, IcsSeries>? {
+        val (id, coll) = findSeries(uid) ?: return null
+        val (m, o) = seriesNow(id)
+        return coll to IcsSeries(m, o)
+    }
 
     // ---- files and subscriptions ----
 

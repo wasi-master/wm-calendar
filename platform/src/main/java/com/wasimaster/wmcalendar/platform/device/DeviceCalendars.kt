@@ -308,6 +308,17 @@ object DeviceCalendars {
             ops += ContentProviderOperation.newUpdate(ContentUris.withAppendedId(Events.CONTENT_URI, existing)).withValues(v).build()
             ops += ContentProviderOperation.newDelete(Reminders.CONTENT_URI).withSelection("${Reminders.EVENT_ID} = ?", arrayOf(existing.toString())).build()
             reminderOps(false, existing)
+            // The person's answer to an invitation: the account's sync adapter tells the organiser.
+            item.attendees.firstOrNull { it.isSelf }?.let { me ->
+                ops += ContentProviderOperation.newUpdate(Attendees.CONTENT_URI)
+                    .withSelection("${Attendees.EVENT_ID} = ? AND LOWER(${Attendees.ATTENDEE_EMAIL}) = ?", arrayOf(existing.toString(), me.email.lowercase()))
+                    .withValue(Attendees.ATTENDEE_STATUS, when (me.partstat) {
+                        Partstat.ACCEPTED -> Attendees.ATTENDEE_STATUS_ACCEPTED
+                        Partstat.DECLINED -> Attendees.ATTENDEE_STATUS_DECLINED
+                        Partstat.TENTATIVE -> Attendees.ATTENDEE_STATUS_TENTATIVE
+                        else -> Attendees.ATTENDEE_STATUS_INVITED
+                    }).build()
+            }
             cr.applyBatch(Events.CONTENT_URI.authority!!, ops)
             return existing
         }

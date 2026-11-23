@@ -60,6 +60,7 @@ private sealed interface Loaded {
     data class Failed(val message: String) : Loaded
     data class Calendar(val file: String?, val cal: IcsCalendar) : Loaded
     data class Backup(val file: String?, val backup: BackupContents) : Loaded
+    data class Invite(val message: com.wasimaster.wmcalendar.engine.ics.Itip.Message) : Loaded
 }
 
 /**
@@ -82,8 +83,12 @@ fun ImportScreen(onBack: () -> Unit) {
                 val name = Files.name(context, uri)
                 if (Files.isZip(bytes)) Backups.read(bytes)?.let { Loaded.Backup(name, it) } ?: Loaded.Failed(context.getString(R.string.import_not_backup))
                 else {
-                    val cal = IcsCodec.decode(String(bytes, Charsets.UTF_8), host.zone)
-                    if (cal.series.isEmpty()) Loaded.Failed(context.getString(R.string.import_empty)) else Loaded.Calendar(name, cal)
+                    val text = String(bytes, Charsets.UTF_8)
+                    // An invitation (not a published calendar): answered rather than imported.
+                    val invite = com.wasimaster.wmcalendar.engine.ics.Itip.read(text, host.zone)?.takeIf { it.method != com.wasimaster.wmcalendar.engine.ics.ItipMethod.PUBLISH }
+                    val cal = IcsCodec.decode(text, host.zone)
+                    if (invite != null) Loaded.Invite(invite)
+                    else if (cal.series.isEmpty()) Loaded.Failed(context.getString(R.string.import_empty)) else Loaded.Calendar(name, cal)
                 }
             }.getOrElse { Loaded.Failed(it.message ?: context.getString(R.string.file_unreadable)) }
         }
@@ -94,6 +99,7 @@ fun ImportScreen(onBack: () -> Unit) {
             is Loaded.Failed -> Text(l.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
             is Loaded.Calendar -> CalendarImport(l, onBack)
             is Loaded.Backup -> BackupRestore(l, onBack)
+            is Loaded.Invite -> com.wasimaster.wmcalendar.ui.invites.InviteFile(l.message, onBack)
         }
     }
 }

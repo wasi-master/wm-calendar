@@ -283,6 +283,9 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
         val res = if (gid == null) {
             gid = GoogleCodec.idFor(m.uid)
             api.insert(calId, GoogleCodec.json(m, zone, newId = gid)).let { if (it == GoogleApi.Write.Conflict) api.patch(calId, gid, GoogleCodec.json(m, zone), null) else it }
+        } else if (com.wasimaster.wmcalendar.engine.Invites.isInvite(m, emptySet())) {
+            // Someone else's event: only the answer and the person's own reminders are theirs to change.
+            api.patch(calId, gid, GoogleCodec.answer(m, zone), null)
         } else when (val w = api.patch(calId, gid, GoogleCodec.json(m, zone), m.extra[GoogleCodec.ETAG])) {
             // Changed on Google too: the edit made here is written over it.
             GoogleApi.Write.Conflict -> api.patch(calId, gid, GoogleCodec.json(m, zone), null)
@@ -301,7 +304,7 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
                     is TimeSpec.Floating -> rid.local.atZone(zone).toOffsetDateTime().toString()
                 }
                 val iid = o.extra[GoogleCodec.ID] ?: runCatching { api.instanceId(calId, seriesId, original) }.getOrNull() ?: continue
-                val w = api.patch(calId, iid, GoogleCodec.json(o, zone, recurringEventId = seriesId), null)
+                val w = api.patch(calId, iid, if (com.wasimaster.wmcalendar.engine.Invites.isInvite(o, emptySet())) GoogleCodec.answer(o, zone) else GoogleCodec.json(o, zone, recurringEventId = seriesId), null)
                 if (w is GoogleApi.Write.Ok) { store.annotate(o.id, mapOf(GoogleCodec.ID to iid, GoogleCodec.ETAG to w.etag)); n++ }
             }
         }

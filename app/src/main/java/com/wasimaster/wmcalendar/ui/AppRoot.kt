@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -103,6 +104,12 @@ private fun Graph() {
     val start = remember { if (host.prefs[S.onboarded]) "calendar" else "welcome" }
     val tasksShown = host.prefs[S.tasksInViews]
     val doneShown = host.prefs[S.doneTasksInViews]
+    // Whose invitations show: follows the accounts and the invitation settings.
+    val accounts = host.store.accounts.collectAsState().value
+    val policy = androidx.compose.runtime.remember(accounts, host.prefs[S.myAddresses], host.prefs[S.trustedSenders], host.prefs[S.blockedSenders], host.prefs[S.inviteQuarantine]) {
+        com.wasimaster.wmcalendar.ui.invites.InviteSetup.policy(host.store, host.prefs)
+    }
+    LaunchedEffect(policy) { host.store.senderPolicy = policy }
     LaunchedEffect(tasksShown, doneShown) {
         host.store.tasksInViews = tasksShown
         host.store.doneTasksInViews = doneShown
@@ -190,6 +197,7 @@ private fun Graph() {
             composable("quickadd?text={text}", arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
                 com.wasimaster.wmcalendar.ui.editor.QuickAddScreen(e.arguments?.getString("text").orEmpty(), onBack = { nav.popBackStack() }, onMore = { nav.popBackStack() })
             }
+            composable("invites") { com.wasimaster.wmcalendar.ui.invites.InvitationsScreen(onBack = { nav.popBackStack() }) }
             composable("ai") { com.wasimaster.wmcalendar.ui.editor.AiScreen(onBack = { nav.popBackStack() }) }
             composable("habits") { com.wasimaster.wmcalendar.ui.habits.HabitsScreen(onBack = { nav.popBackStack() }) }
             composable("countdowns") { com.wasimaster.wmcalendar.ui.countdowns.CountdownsScreen(onBack = { nav.popBackStack() }) }

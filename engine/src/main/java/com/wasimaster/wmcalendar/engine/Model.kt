@@ -181,6 +181,8 @@ data class Instance(
     val zoneDiffers: Boolean = false,
     val attendeeCount: Int = 0,
     val selfPartstat: Partstat? = null,
+    /** Who sent the invitation, lower case; null for the person's own events. */
+    val organizer: String? = null,
 ) {
     val startDay: LocalDate get() = startLocal.toLocalDate()
 

@@ -125,6 +125,21 @@ object GoogleCodec {
         }
     }
 
+    /**
+     * The JSON an invited guest writes: their own answer (Google tells the organiser) and their
+     * own reminders. With attendeesOmitted the rest of the guest list is left as it is.
+     */
+    fun answer(i: Item, zone: ZoneId): JsonObject {
+        val full = json(i, zone)
+        return buildJsonObject {
+            full["reminders"]?.let { put("reminders", it) }
+            i.attendees.firstOrNull { it.isSelf }?.let { me ->
+                put("attendeesOmitted", true)
+                put("attendees", buildJsonArray { add(buildJsonObject { put("email", me.email); put("responseStatus", partstatOut(me.partstat)) }) })
+            }
+        }
+    }
+
     /** The JSON written for [i]: the master of a series or a one-off (an override goes as an instance). */
     fun json(i: Item, zone: ZoneId, newId: String? = null, recurringEventId: String? = null) = buildJsonObject {
         newId?.let { put("id", it); put("iCalUID", i.uid) }

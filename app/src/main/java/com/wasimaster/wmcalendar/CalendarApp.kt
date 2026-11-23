@@ -51,6 +51,7 @@ class CalendarApp : Application() {
             runCatching { store.accountStore.sweepUnfinished() }
             Jobs.schedule(this@CalendarApp)
             store.foldDuplicates = prefs[S.foldDuplicates]
+            store.senderPolicy = com.wasimaster.wmcalendar.ui.invites.InviteSetup.policy(store, prefs)
             store.tasksInViews = prefs[S.tasksInViews]
             store.doneTasksInViews = prefs[S.doneTasksInViews]
             Phone.start(this@CalendarApp)

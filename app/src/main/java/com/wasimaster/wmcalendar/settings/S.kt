@@ -217,6 +217,16 @@ object S : SettingsRegistry() {
     val aiService = add(Setting("ai_service", "anthropic", Codecs.word(null), Page.EDITING.route, R.string.g_quick, R.string.s_ai, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
     val aiUrl = add(Setting("ai_url", "", Codecs.word(null), Page.EDITING.route, R.string.g_quick, R.string.s_ai, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
     val aiModel = add(Setting("ai_model", "", Codecs.word(null), Page.EDITING.route, R.string.g_quick, R.string.s_ai, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    // ---- Invitations ----
+    val invitesScreen = add(Setting("invites_screen", "", Codecs.word(null), Page.EDITING.route, R.string.g_invites, R.string.invites_title, R.string.s_invites_sum, control = Control.Custom, portability = Portability.DEVICE))
+    val inviteQuarantine = toggle("invite_quarantine", false, Page.EDITING, R.string.g_invites, R.string.s_quarantine, R.string.s_quarantine_sum, level = SettingLevel.STANDARD)
+    /** The person's own addresses beyond their accounts', one per line. */
+    val myAddresses = add(Setting("my_addresses", "", Codecs.word(null), Page.EDITING.route, R.string.g_invites, R.string.invites_mine, control = Control.Custom, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    /** Senders (addresses or "@domain") whose invitations always show, one per line. */
+    val trustedSenders = add(Setting("trusted_senders", "", Codecs.word(null), Page.EDITING.route, R.string.g_invites, R.string.invites_trusted, control = Control.Custom, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    /** Senders whose invitations never show, one per line. */
+    val blockedSenders = add(Setting("blocked_senders", "", Codecs.word(null), Page.EDITING.route, R.string.g_invites, R.string.invites_blocked, control = Control.Custom, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+
     /** Saved quick-add templates: JSON list of {name, title, minutes, location}. */
     val templates = add(Setting("templates", "[]", Codecs.word(null), Page.EDITING.route, R.string.g_quick, R.string.s_templates, control = Control.Custom, level = SettingLevel.ADVANCED, visibleWhen = { false }))
 

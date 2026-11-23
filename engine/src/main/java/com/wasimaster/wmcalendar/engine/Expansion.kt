@@ -34,13 +34,13 @@ object Expansion {
      * The occurrences of [master] and its [overrides] that touch [window], in [viewZone].
      * An override that was moved out of the window disappears from it, and one moved in appears.
      */
-    fun occurrences(master: Item, overrides: List<Item>, window: DayRange, viewZone: ZoneId, collection: Collection): List<Instance> {
+    fun occurrences(master: Item, overrides: List<Item>, window: DayRange, viewZone: ZoneId, collection: Collection, mine: Set<String> = emptySet()): List<Instance> {
         val duration = master.duration
         val byRid = overrides.associateBy { wallInSeries(master, it.recurrenceId!!) }
         val (winStart, winEnd) = window.instants(viewZone)
         val out = ArrayList<Instance>()
         if (!master.isRecurring) {
-            build(master, master, master.start, master.end, master.start.local, collection, viewZone)?.let { if (it.start < winEnd && it.end > winStart) out += it }
+            build(master, master, master.start, master.end, master.start.local, collection, viewZone, mine)?.let { if (it.start < winEnd && it.end > winStart) out += it }
             return out
         }
         // The window, in the series' own wall time, widened by one occurrence's length so one
@@ -59,16 +59,16 @@ object Expansion {
             if (t in byRid) continue
             val s = master.start.withLocal(t)
             val e = s.plus(duration)
-            build(master, master, s, e, t, collection, viewZone)?.let { if (it.start < winEnd && it.end > winStart) out += it }
+            build(master, master, s, e, t, collection, viewZone, mine)?.let { if (it.start < winEnd && it.end > winStart) out += it }
         }
         for ((rid, o) in byRid) {
             if (o.status == Status.CANCELLED) continue
-            build(master, o, o.start, o.end, rid, collection, viewZone)?.let { if (it.start < winEnd && it.end > winStart) out += it }
+            build(master, o, o.start, o.end, rid, collection, viewZone, mine)?.let { if (it.start < winEnd && it.end > winStart) out += it }
         }
         return out
     }
 
-    private fun build(master: Item, item: Item, start: TimeSpec, end: TimeSpec, occurrence: LocalDateTime, collection: Collection, viewZone: ZoneId): Instance? {
+    private fun build(master: Item, item: Item, start: TimeSpec, end: TimeSpec, occurrence: LocalDateTime, collection: Collection, viewZone: ZoneId, mine: Set<String>): Instance? {
         // A task with no date is in the task list only, not on any day.
         if (item.isTask && Tasks.NO_DATE in item.extra) return null
         val s = start.instant(viewZone)
@@ -97,7 +97,8 @@ object Expansion {
             readOnly = collection.readOnly,
             zoneDiffers = start is TimeSpec.Zoned && start.zone.rules.getOffset(s) != viewZone.rules.getOffset(s),
             attendeeCount = item.attendees.size,
-            selfPartstat = item.attendees.firstOrNull { it.isSelf }?.partstat,
+            selfPartstat = Invites.self(item, mine)?.partstat,
+            organizer = (item.organizer ?: master.organizer)?.let(Invites::norm),
         )
     }
 

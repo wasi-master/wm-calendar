@@ -42,6 +42,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Checklist
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Mail
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Schedule
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.HourglassEmpty
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.LocalFireDepartment
@@ -427,6 +428,16 @@ private fun Drawer(current: ViewKind, offered: List<ViewKind>, onView: (ViewKind
                 )
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp, horizontal = 28.dp))
+            // Invitations waiting for an answer, counted off the main thread.
+            val changes = host.store.changes.collectAsState().value
+            val waiting by androidx.compose.runtime.produceState(0, changes, host.store.senderPolicy) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.invitations(host.today, host.zone).size }
+            }
+            NavigationDrawerItem(
+                label = { Text(stringResource(R.string.invites_title)) }, icon = { Icon(Icons.Outlined.Mail, null) }, selected = false,
+                badge = { if (waiting > 0) Text(waiting.toString()) },
+                onClick = { open("invites") }, modifier = Modifier.padding(horizontal = 12.dp),
+            )
             for ((route, label, icon) in listOf(
                 Triple("tasks", R.string.tasks_title, Icons.Outlined.Checklist),
                 Triple("habits", R.string.habits_title, Icons.Outlined.LocalFireDepartment),

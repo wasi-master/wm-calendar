@@ -151,6 +151,9 @@ class GraphApi(private val rest: RestJson) {
     fun insert(calendarId: String, body: JsonObject) = rest.call("POST", "$base/me/calendars/${enc(calendarId)}/events", body)
     fun patch(id: String, body: JsonObject) = rest.call("PATCH", "$base/me/events/${enc(id)}", body)
     fun delete(id: String) = rest.call("DELETE", "$base/me/events/${enc(id)}").code.let { it in 200..299 || it == 404 }
+
+    /** Answers an invitation; Outlook tells the organiser. [verb] is accept, decline or tentativelyAccept. */
+    fun respond(id: String, verb: String) = rest.call("POST", "$base/me/events/${enc(id)}/$verb", kotlinx.serialization.json.buildJsonObject { put("sendResponse", kotlinx.serialization.json.JsonPrimitive(true)) })
 }
 
 /** Two-way sync of a Microsoft account's calendars. */
@@ -277,8 +280,18 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
             now ?: continue
             val c = byId[now.collectionId] ?: continue
             if (c.readOnly || !done.add(now.id)) continue
-            val body = json(now, withRecurrence = now.masterId == null) ?: continue
             val id = now.extra[ID]
+            // An answer to someone else's invitation goes through its own call; the event itself is theirs to change.
+            val mine = setOf(com.wasimaster.wmcalendar.engine.Invites.norm(account.user))
+            val answer = com.wasimaster.wmcalendar.engine.Invites.self(now, mine)?.partstat
+            if (id != null && com.wasimaster.wmcalendar.engine.Invites.isInvite(now, mine)) {
+                if (before != null && answer != com.wasimaster.wmcalendar.engine.Invites.self(before, mine)?.partstat) {
+                    val verb = when (answer) { Partstat.ACCEPTED -> "accept"; Partstat.DECLINED -> "decline"; Partstat.TENTATIVE -> "tentativelyAccept"; else -> null }
+                    if (verb != null && api.respond(id, verb).code in 200..299) n++
+                }
+                continue
+            }
+            val body = json(now, withRecurrence = now.masterId == null) ?: continue
             if (id == null && now.masterId != null) continue
             val r = if (id == null) api.insert(c.remoteId!!, body) else api.patch(id, body).let { if (it.code == 404) api.insert(c.remoteId!!, body) else it }
             if (r.code in 200..299) {

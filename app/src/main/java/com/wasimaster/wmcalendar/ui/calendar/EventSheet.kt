@@ -244,6 +244,7 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
             item?.alarms?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Notifications, a.joinToString("\n") { alarmLabel(context, it.minutesBefore, i.allDay) }) }
             item?.attendees?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Group, a.joinToString("\n") { it.label }) }
             item?.description?.takeIf { it.isNotBlank() }?.let { Line(Icons.Outlined.Notes, it) }
+            com.wasimaster.wmcalendar.ui.invites.InviteBlock(i, master)
             if (i.readOnly) Text(stringResource(R.string.read_only), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             if (i.isTask && !i.readOnly) master?.let { m ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {

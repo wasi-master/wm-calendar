@@ -29,6 +29,14 @@ It is in early development. This file lists what works today.
 - Quick add opens from a long press on the new-event button (Settings, Navigation and layout, to swap it with a tap), from the app icon's menu, from text shared to WM Calendar, and from "Add to calendar" in other apps' text selection menu.
 - **AI reading** is off unless you turn it on (Settings, Creating and editing, AI reading). Then Ask AI sends the sentence to a model, and its reading shows beside the phone's for you to pick. The model can be the one already set up in WM Keyboard, so there is one key to keep, or your own: Claude, OpenAI, Gemini, Grok, DeepSeek, a local Ollama or LM Studio, any OpenAI-compatible service, or your own server. Only the text you typed, today's date and your time zone are sent. Sharing from WM Keyboard needs a WM Keyboard version that offers it to WM Calendar; until then WM Calendar says so.
 
+## Invitations
+
+- An event someone else organises, with you on the guest list, shows who sent it and Yes, Maybe and No. The answer goes back the way the event came: Google and Outlook tell the organiser, a CalDAV server with scheduling (iCloud, Fastmail, Nextcloud and most others) sends the reply, and on the phone's own calendars the account's sync does. Every answer can be undone.
+- **Invitations** in the side menu lists everything still waiting for an answer, with a count.
+- Opening an invitation file (the .ics attached to an invitation email) shows what it is: a new invitation to add and answer, an update with what moved (time, place, guests…), a cancellation to remove, or a guest's answer to record. When the event lives only on this phone, the answer can go to the organiser by email: the mail app opens with the reply attached, and you send it.
+- Calendar spam arrives as invitations that services add by themselves. **Hold back invitations from strangers** (Settings, Creating and editing) keeps unanswered invitations from senders you have not trusted out of the calendar until you look at them. A sender can be trusted, or blocked so their invitations never show. Blocking sends nothing, since even a No tells a spammer the address is read. Saying yes or maybe trusts the sender; an entry like @example.com covers a whole domain.
+- WM Calendar knows which guest is you from your accounts' addresses; any other address invitations reach you at can be added under Invitations.
+
 ## Tasks, habits and countdowns
 
 - **Tasks** (side menu) are grouped as overdue, today, tomorrow, this week, later, no date and done. Type in the field at the top to add one. A task can have notes, a date with or without a time, a priority, a repeat, a reminder and subtasks. Ticking a repeating task moves it to its next date. The same tasks can be shown as a board of to do, doing and done.
