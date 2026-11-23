@@ -141,6 +141,9 @@ object S : SettingsRegistry() {
     val nDays = stepper("n_days", 5, (2..14).toList(), Page.DAY, R.string.g_layout, R.string.s_ndays) { it.toString() }
     val daySnap = choice("day_snap", "PAGE", listOf("DAY" to R.string.c_day, "PAGE" to R.string.c_page, "WEEK" to R.string.c_week, "FREE" to R.string.c_free), Page.DAY, R.string.g_layout, R.string.s_day_snap, level = SettingLevel.STANDARD)
     val snapMinutes = stepper("snap_minutes", 15, listOf(5, 10, 15, 30, 60), Page.DAY, R.string.g_drag, R.string.s_snap) { "$it min" }
+    val dragCopies = toggle("drag_copies", false, Page.DAY, R.string.g_drag, R.string.s_drag_copies, R.string.s_drag_copies_sum, level = SettingLevel.ADVANCED)
+    /** The time zones laid side by side on the Time zones screen, one per line. */
+    val zonesList = add(Setting("zones_list", "", Codecs.word(null), Page.GENERAL.route, R.string.g_time, R.string.zones_title, control = Control.Custom, level = SettingLevel.ADVANCED, visibleWhen = { false }))
     val dragLock = toggle("drag_lock", false, Page.DAY, R.string.g_drag, R.string.s_drag_lock, R.string.s_drag_lock_sum, level = SettingLevel.STANDARD)
 
     // ---- Month ----

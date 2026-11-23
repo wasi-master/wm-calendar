@@ -197,6 +197,18 @@ private fun Graph() {
             composable("quickadd?text={text}", arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
                 com.wasimaster.wmcalendar.ui.editor.QuickAddScreen(e.arguments?.getString("text").orEmpty(), onBack = { nav.popBackStack() }, onMore = { nav.popBackStack() })
             }
+            composable("insights") { com.wasimaster.wmcalendar.ui.insights.InsightsScreen(onBack = { nav.popBackStack() }) }
+            composable("zones") {
+                com.wasimaster.wmcalendar.ui.insights.ZonesScreen(onBack = { nav.popBackStack() }, onNew = { t ->
+                    nav.navigate(EditorTarget.New(t, t.plusMinutes(host.prefs[S.defaultLength].toLong()), false).route())
+                })
+            }
+            composable("places") {
+                com.wasimaster.wmcalendar.ui.insights.PlacesScreen(onBack = { nav.popBackStack() }, onOpen = { i ->
+                    if (!nav.popBackStack("calendar", inclusive = false)) nav.navigate("calendar")
+                    host.openRequest = i
+                })
+            }
             composable("keys") { com.wasimaster.wmcalendar.ui.calendar.KeysScreen(onBack = { nav.popBackStack() }) }
             composable("invites") { com.wasimaster.wmcalendar.ui.invites.InvitationsScreen(onBack = { nav.popBackStack() }) }
             composable("ai") { com.wasimaster.wmcalendar.ui.editor.AiScreen(onBack = { nav.popBackStack() }) }

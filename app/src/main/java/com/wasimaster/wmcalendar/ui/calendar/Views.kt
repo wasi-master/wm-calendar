@@ -280,7 +280,9 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
         onCreate = { day, s, e, allDay ->
             onEdit(EditorTarget.New(day.atStartOfDay().plusMinutes(s.toLong()), day.atStartOfDay().plusMinutes(e.toLong()), allDay))
         },
+        onCopy = { i, day, startMin, toAllDay -> copyTo(host, i, day, startMin, toAllDay) },
         onMove = { i, day, startMin, toAllDay ->
+            if (p[S.dragCopies]) { copyTo(host, i, day, startMin, toAllDay); return@TimeGrid }
             propose(i) { item ->
                 if (toAllDay) {
                     item.copy(start = TimeSpec.AllDay(day), end = TimeSpec.AllDay(day.plusDays(maxOf(1, if (item.isAllDay) Duration.between(item.start.local, item.end.local).toDays() else 1))))
@@ -455,4 +457,23 @@ fun YearView(year: Int, onPickMonth: (YearMonth) -> Unit) {
         }
         item { Spacer(Modifier.fillMaxHeight().height(80.dp)) }
     }
+}
+
+/**
+ * A copy of one occurrence as an event of its own at the new time, in the same calendar: what a
+ * drop with Ctrl held, or with "Dragging copies" on, makes. Guests and service ids stay behind.
+ */
+fun copyTo(host: com.wasimaster.wmcalendar.ui.AppHost, i: Instance, day: LocalDate, startMin: Int, toAllDay: Boolean) = host.change {
+    val item = host.store.item(i.itemId) ?: error("gone")
+    val start: TimeSpec = if (toAllDay) TimeSpec.AllDay(day) else TimeSpec.Zoned(day.atStartOfDay().plusMinutes(startMin.toLong()), host.zone)
+    val end: TimeSpec = when {
+        toAllDay -> TimeSpec.AllDay(day.plusDays(1))
+        i.allDay -> start.plus(Duration.ofMinutes(host.prefs[S.defaultLength].toLong()))
+        else -> start.plus(Duration.ofMinutes(i.durationMinutes))
+    }
+    val bound = listOf("dav:", "device:", "google:", "graph:", "tp:")
+    host.store.create(item.copy(
+        id = 0, uid = "", masterId = null, recurrenceId = null, rules = emptyList(), rdates = emptyList(), exdates = emptyList(),
+        attendees = emptyList(), organizer = null, start = start, end = end, extra = item.extra.filterKeys { k -> bound.none { k.startsWith(it) } },
+    ), "you").second
 }

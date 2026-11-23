@@ -67,6 +67,13 @@ It is in early development. This file lists what works today.
 - Views can be switched from the month name at the top or from a bar along the bottom. Pinching sideways moves between year, month, week, three days and day.
 - The new-event button can sit on the right, the left or in the middle, for when something else on the screen covers it.
 
+## Insights, time zones and places
+
+- **Insights** (side menu) says where the time went in a week, a month, a quarter or a year: hours of events, how many had guests, the fullest day and tasks done, against the same stretch before it. Bars show hours per calendar and per weekday, and a grid shows which hours of which days fill up. Free-time markers, cancelled events and declined invitations are left out.
+- **Time zones** lays zones side by side for a day. Tap an hour and every zone shows what time that is there, with its working hours lit; New event at that hour opens the editor.
+- **Places** lists where events are, most visited first, each opening in the phone's map app, with the next event there one tap away.
+- Hold Ctrl while dropping a dragged event to leave the original and put a copy where it lands, or turn on Dragging copies events (Settings, Day and week views) to always copy.
+
 ## Big screens, keyboard and mouse
 
 - In a wide window (a tablet, an unfolded foldable, a desktop window) the side menu stays open beside the calendar, and an event's details open in a pane at the side instead of over the calendar (Settings, Navigation and layout, to turn the pane off).

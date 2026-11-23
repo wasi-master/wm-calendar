@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -108,6 +110,8 @@ fun TimeGrid(
     tapEmptyCreates: Boolean = false,
     /** A right click: the event under the pointer, if any, and the slot it is in. */
     onSecondary: ((Instance?, LocalDateTime?) -> Unit)? = null,
+    /** A drop with Ctrl held: a copy goes there and the original stays. */
+    onCopy: ((Instance, LocalDate, Int, Boolean) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val motion = LocalMotion.current
@@ -132,6 +136,8 @@ fun TimeGrid(
     val cbResize by rememberUpdatedState(onResize)
     val cbHeader by rememberUpdatedState(onDayHeaderTap)
     val cbSecondary by rememberUpdatedState(onSecondary)
+    val cbCopy by rememberUpdatedState(onCopy)
+    var ctrlHeld by remember { mutableStateOf(false) }
     var hovering by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier) {
@@ -204,6 +210,7 @@ fun TimeGrid(
                     awaitPointerEventScope {
                         while (true) {
                             val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            ctrlHeld = ev.keyboardModifiers.isCtrlPressed || ev.keyboardModifiers.isMetaPressed
                             val c = ev.changes.firstOrNull() ?: continue
                             if (c.type != PointerType.Mouse) continue
                             when (ev.type) {
@@ -407,7 +414,11 @@ fun TimeGrid(
                         when (finished.kind) {
                             GridDrag.Kind.CREATE -> cbCreate(finished.day, finished.startMin, finished.endMin, false)
                             GridDrag.Kind.RESIZE -> finished.instance?.let { cbResize(it, finished.day, finished.endMin) }
-                            GridDrag.Kind.MOVE -> finished.instance?.let { cbMove(it, finished.day, finished.startMin, finished.allDay) }
+                            GridDrag.Kind.MOVE -> finished.instance?.let {
+                                val copy = cbCopy
+                                if (ctrlHeld && copy != null) copy(it, finished.day, finished.startMin, finished.allDay)
+                                else cbMove(it, finished.day, finished.startMin, finished.allDay)
+                            }
                         }
                         haptics.confirm()
                     } else if (pastSlop && !pinching) {

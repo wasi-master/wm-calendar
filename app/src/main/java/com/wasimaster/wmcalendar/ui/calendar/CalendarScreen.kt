@@ -51,6 +51,9 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Checklist
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.LocationOn
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Public
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.QueryStats
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Mail
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Schedule
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.HourglassEmpty
@@ -265,6 +268,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             "habits" to R.string.habits_title, "countdowns" to R.string.countdowns_title, "planner" to R.string.planner_title,
             "calendars" to R.string.calendars, "health" to R.string.health_title, "sync" to R.string.sync_title,
             "theme" to R.string.studio_title, "keys" to R.string.keys_title,
+            "insights" to R.string.insights_title, "zones" to R.string.zones_title, "places" to R.string.places_title,
         )) fixed += Command(context.getString(label)) { open(route) }
         for (pg in com.wasimaster.wmcalendar.settings.Page.entries) fixed += Command(context.getString(R.string.settings) + ": " + context.getString(pg.title)) { open(pg.route) }
         for (c in calendarsNow.filter { it.route == com.wasimaster.wmcalendar.engine.Route.ACTIVE }) {
@@ -586,6 +590,9 @@ private fun DrawerBody(current: ViewKind, offered: List<ViewKind>, onView: (View
                 Triple("tasks", R.string.tasks_title, Icons.Outlined.Checklist),
                 Triple("habits", R.string.habits_title, Icons.Outlined.LocalFireDepartment),
                 Triple("countdowns", R.string.countdowns_title, Icons.Outlined.HourglassEmpty),
+                Triple("insights", R.string.insights_title, Icons.Outlined.QueryStats),
+                Triple("zones", R.string.zones_title, Icons.Outlined.Public),
+                Triple("places", R.string.places_title, Icons.Outlined.LocationOn),
             )) NavigationDrawerItem(
                 label = { Text(stringResource(label)) }, icon = { Icon(icon, null) }, selected = false,
                 onClick = { open(route) }, modifier = Modifier.padding(horizontal = 12.dp),

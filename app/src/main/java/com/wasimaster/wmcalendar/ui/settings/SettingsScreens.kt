@@ -206,27 +206,31 @@ private fun ZoneRow(s: Setting<String>, title: String, summary: String?) {
     val p = LocalHost.current.prefs
     var open by remember { mutableStateOf(false) }
     WmRow(title = title, subtitle = p[s].ifEmpty { stringResource(R.string.c_none) } + (summary?.let { "\n$it" } ?: ""), onClick = { open = true })
-    if (open) {
-        var q by remember { mutableStateOf("") }
-        val zones = remember { ZoneId.getAvailableZoneIds().filter { '/' in it && !it.startsWith("Etc") }.sorted() }
-        AlertDialog(
-            onDismissRequest = { open = false },
-            title = { Text(title) },
-            text = {
-                Column {
-                    val focus = remember { FocusRequester() }
-                    OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true, placeholder = { Text(stringResource(R.string.search)) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
-                    LazyColumn(Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(max = 360.dp)) {
-                        item { Text(stringResource(R.string.c_none), Modifier.fillMaxWidth().clickable { p[s] = ""; open = false }.padding(12.dp)) }
-                        items(zones.filter { q.isBlank() || it.contains(q.replace(' ', '_'), ignoreCase = true) }) { z ->
-                            Text(z.replace('_', ' '), Modifier.fillMaxWidth().clickable { p[s] = z; open = false }.padding(12.dp))
-                        }
+    if (open) ZonePicker(title, withNone = true, onPick = { p[s] = it.orEmpty(); open = false }, onDismiss = { open = false })
+}
+
+/** A searchable list of time zones; [withNone] adds a "None" line that picks null. */
+@Composable
+fun ZonePicker(title: String, withNone: Boolean, onPick: (String?) -> Unit, onDismiss: () -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val zones = remember { ZoneId.getAvailableZoneIds().filter { '/' in it && !it.startsWith("Etc") }.sorted() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                val focus = remember { FocusRequester() }
+                OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true, placeholder = { Text(stringResource(R.string.search)) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
+                LazyColumn(Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(max = 360.dp)) {
+                    if (withNone) item { Text(stringResource(R.string.c_none), Modifier.fillMaxWidth().clickable { onPick(null) }.padding(12.dp)) }
+                    items(zones.filter { q.isBlank() || it.contains(q.replace(' ', '_'), ignoreCase = true) }) { z ->
+                        Text(z.replace('_', ' '), Modifier.fillMaxWidth().clickable { onPick(z) }.padding(12.dp))
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.close)) } },
-        )
-    }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
 }
 
 @Composable

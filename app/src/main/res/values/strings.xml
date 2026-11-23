@@ -1079,4 +1079,51 @@
     <string name="g_wide">Wide windows</string>
     <string name="s_side_pane">Event details at the side</string>
     <string name="s_side_pane_sum">On a tablet, a foldable or a desktop window, details open in a pane beside the calendar</string>
+
+    <!-- Insights, time zones, places -->
+    <string name="insights_title">Insights</string>
+    <string name="period_week">Week</string>
+    <string name="period_month">Month</string>
+    <string name="period_quarter">Quarter</string>
+    <string name="period_year">Year</string>
+    <string name="insights_earlier">Earlier</string>
+    <string name="insights_later">Later</string>
+    <string name="insights_summary">%1$s of %2$s.</string>
+    <string name="insights_same">The same as the time before.</string>
+    <string name="insights_more">%1$s more than the time before.</string>
+    <string name="insights_less">%1$s less than the time before.</string>
+    <string name="insights_busiest">The fullest day was %1$s, with %2$s.</string>
+    <plurals name="insights_events">
+        <item quantity="one">%d event</item>
+        <item quantity="other">%d events</item>
+    </plurals>
+    <plurals name="insights_guests">
+        <item quantity="one">%d had guests.</item>
+        <item quantity="other">%d had guests.</item>
+    </plurals>
+    <plurals name="insights_tasks">
+        <item quantity="one">%d task done.</item>
+        <item quantity="other">%d tasks done.</item>
+    </plurals>
+    <string name="insights_by_calendar">By calendar</string>
+    <string name="insights_by_day">By day</string>
+    <string name="insights_heat">Hours of the day</string>
+    <string name="zones_title">Time zones</string>
+    <string name="zones_info">Tap an hour to see it in every zone. Lit hours are working hours there, on weekdays.</string>
+    <string name="zones_day_before">Day before</string>
+    <string name="zones_day_after">Day after</string>
+    <string name="zones_add">Add a time zone</string>
+    <string name="zones_new_event">New event at %1$s</string>
+    <string name="zones_removed">Removed %1$s</string>
+    <string name="places_title">Places</string>
+    <string name="places_info">Where events are, from three months back to six ahead. Tap a place to open it in your map app.</string>
+    <string name="places_none">No event has a place yet</string>
+    <plurals name="places_events">
+        <item quantity="one">%d event</item>
+        <item quantity="other">%d events</item>
+    </plurals>
+    <string name="places_next">Next: %1$s, %2$s</string>
+    <string name="places_no_maps">No map app is installed</string>
+    <string name="s_drag_copies">Dragging copies events</string>
+    <string name="s_drag_copies_sum">A drag leaves the event where it was and puts a copy where it lands. With a mouse, hold Ctrl while dropping to copy once.</string>
 </resources>
