@@ -30,11 +30,24 @@ object Looks {
         todayColor = when (p[S.todayColor]) {
             "coral" -> 0xFFEF6F55
             "gold" -> 0xFFD39A1C
-            "accent" -> Accent.of(p[S.accent]).light
+            "accent" -> if (p[S.accent] == "custom") p[S.customAccent].toLong() and 0xFFFFFFFFL else Accent.of(p[S.accent]).light
             else -> 0xFFE5533D
         },
         corner = p[S.corner],
+        customAccent = if (p[S.accent] == "custom") p[S.customAccent].toLong() and 0xFFFFFFFFL else null,
+        fontFamily = when (p[S.fontFamily]) {
+            "sans" -> androidx.compose.ui.text.font.FontFamily.SansSerif
+            "serif" -> androidx.compose.ui.text.font.FontFamily.Serif
+            "mono" -> androidx.compose.ui.text.font.FontFamily.Monospace
+            "cursive" -> androidx.compose.ui.text.font.FontFamily.Cursive
+            else -> null
+        },
     )
+
+    /** The settings a theme file carries: colours, shapes, text and how events are drawn. */
+    val THEME_KEYS: Set<String> by lazy {
+        listOf(S.themeMode, S.dynamicColor, S.accent, S.customAccent, S.todayColor, S.corner, S.fontFamily, S.chipStyle, S.chipText, S.tintWeekends, S.dimPast, S.shadeOff).map { it.key }.toSet()
+    }
 
     fun firstDay(p: PrefStore): DayOfWeek = when (val v = p[S.firstDay]) {
         "locale" -> WeekFields.of(Locale.getDefault()).firstDayOfWeek

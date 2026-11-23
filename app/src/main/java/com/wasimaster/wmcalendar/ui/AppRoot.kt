@@ -134,6 +134,7 @@ private fun Graph() {
     }
     val ms = if (motion.still) 0 else (340 / motion.speed).toInt()
     ProvideSettingsKit(nav) {
+      androidx.compose.runtime.CompositionLocalProvider(com.wasimaster.wmcalendar.ui.settings.LocalSettingsOpen provides { route: String -> nav.navigate(route) }) {
         NavHost(
             nav, startDestination = start,
             enterTransition = { slideInHorizontally(tween(ms)) { it / 8 } + fadeIn(tween(ms)) },
@@ -171,6 +172,7 @@ private fun Graph() {
                 WelcomeScreen(onDone = { nav.navigate("calendar") { popUpTo("welcome") { inclusive = true } } })
             }
             composable("health") { HealthScreen(onBack = { nav.popBackStack() }) }
+            composable("theme") { com.wasimaster.wmcalendar.ui.theme.ThemeStudio(onBack = { nav.popBackStack() }) }
             composable("search") {
                 val host = LocalHost.current
                 SearchScreen(onBack = { nav.popBackStack() }, onOpen = { host.openRequest = it; nav.popBackStack() })
@@ -184,6 +186,7 @@ private fun Graph() {
             composable("settings/search") { SettingsSearchScreen(open = { nav.navigate(it) }, onBack = { nav.popBackStack() }) }
             for (page in Page.entries) composable(page.route) { SettingsPageScreen(page, onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
         }
+      }
     }
 }
 

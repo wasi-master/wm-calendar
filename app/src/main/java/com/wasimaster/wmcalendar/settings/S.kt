@@ -111,9 +111,14 @@ object S : SettingsRegistry() {
     val dynamicColor = toggle("dynamic_color", true, Page.LOOK, R.string.g_theme, R.string.s_dynamic_color, R.string.s_dynamic_color_sum)
     val accent = choice(
         "accent", "cobalt",
-        listOf("cobalt" to R.string.c_cobalt, "teal" to R.string.c_teal, "green" to R.string.c_green, "amber" to R.string.c_amber, "terracotta" to R.string.c_terracotta, "rose" to R.string.c_rose, "slate" to R.string.c_slate, "graphite" to R.string.c_graphite),
-        Page.LOOK, R.string.g_theme, R.string.s_accent,
+        listOf("cobalt" to R.string.c_cobalt, "teal" to R.string.c_teal, "green" to R.string.c_green, "amber" to R.string.c_amber, "terracotta" to R.string.c_terracotta, "rose" to R.string.c_rose, "slate" to R.string.c_slate, "graphite" to R.string.c_graphite, "custom" to R.string.color_custom),
+        Page.LOOK, R.string.g_theme, R.string.s_accent, visibleWhen = { !this[dynamicColor] },
     )
+    /** The accent when [accent] is "custom". */
+    val customAccent = add(Setting("custom_accent", 0xFF1E5BC6.toInt(), Codecs.int(Int.MIN_VALUE..Int.MAX_VALUE), Page.LOOK.route, R.string.g_theme, R.string.s_custom_accent, control = Control.Custom, level = SettingLevel.STANDARD, visibleWhen = { !this[dynamicColor] && this[accent] == "custom" }))
+    val fontFamily = choice("font_family", "system", listOf("system" to R.string.c_system, "sans" to R.string.c_font_sans, "serif" to R.string.c_font_serif, "mono" to R.string.c_font_mono, "cursive" to R.string.c_font_cursive), Page.LOOK, R.string.g_text, R.string.s_font_family, level = SettingLevel.STANDARD)
+    /** The theme studio: presets, any colour, theme files. */
+    val themeStudio = add(Setting("theme_studio", "", Codecs.word(null), Page.LOOK.route, R.string.g_theme, R.string.studio_title, R.string.studio_row_sum, control = Control.Custom, portability = Portability.DEVICE))
     val todayColor = choice("today_color", "tomato", listOf("tomato" to R.string.c_tomato, "coral" to R.string.c_coral, "gold" to R.string.c_gold, "accent" to R.string.s_accent), Page.LOOK, R.string.g_theme, R.string.s_today_color, R.string.s_today_color_sum, level = SettingLevel.STANDARD)
     val fontScale = slider("font_scale", 100f, 80f..160f, 15, Page.LOOK, R.string.g_text, R.string.s_font_scale, R.string.s_font_scale_sum, level = SettingLevel.BASIC) { "${it.toInt()}%" }
     val corner = stepper("corner", 16, listOf(0, 4, 8, 12, 16, 20, 24, 28), Page.LOOK, R.string.g_text, R.string.s_corner) { "$it dp" }
@@ -167,6 +172,11 @@ object S : SettingsRegistry() {
         control = Control.Multi(listOf("MONTH" to R.string.view_month, "WEEK" to R.string.view_week, "THREE" to R.string.view_three, "DAY" to R.string.view_day, "NDAYS" to R.string.s_ndays, "AGENDA" to R.string.view_agenda, "YEAR" to R.string.view_year)),
     ))
     val showFab = toggle("show_fab", true, Page.NAVIGATION, R.string.g_button, R.string.s_show_fab)
+    val fabSide = choice("fab_side", "end", listOf("end" to R.string.c_side_end, "start" to R.string.c_side_start, "center" to R.string.c_side_center), Page.NAVIGATION, R.string.g_button, R.string.s_fab_side, R.string.s_fab_side_sum, level = SettingLevel.STANDARD, visibleWhen = { this[showFab] })
+    val navStyle = choice("nav_style", "menu", listOf("menu" to R.string.c_nav_menu, "bar" to R.string.c_nav_bar), Page.NAVIGATION, R.string.g_views, R.string.s_nav_style, R.string.s_nav_style_sum)
+    val pinchViews = toggle("pinch_views", true, Page.NAVIGATION, R.string.g_views, R.string.s_pinch_views, R.string.s_pinch_views_sum, level = SettingLevel.STANDARD)
+    /** Named sets of shown calendars: "Work=3|5;Family=7". */
+    val calendarSets = add(Setting("calendar_sets", "", Codecs.word(null), Page.NAVIGATION.route, R.string.g_views, R.string.sets_title, control = Control.Custom, portability = Portability.DEVICE, visibleWhen = { false }))
     val fabLong = choice("fab_long", "full", listOf("full" to R.string.c_full_editor, "quick" to R.string.c_quick_add), Page.NAVIGATION, R.string.g_button, R.string.s_fab_long, level = SettingLevel.STANDARD, visibleWhen = { this[showFab] })
 
     // ---- Notifications ----

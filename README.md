@@ -18,6 +18,13 @@ It is in early development. This file lists what works today.
 - Every change can be undone, and each event keeps its own history of changes.
 - Search covers every event ever saved, not only recent ones.
 
+## Making it yours
+
+- **Theme studio** (Settings, Look and theme): ready-made looks (Wallpaper, Paper, Midnight, Forest, Terminal, Sunrise), any accent colour at all, a true-black theme, typeface, corner roundness and how events are drawn, with a small calendar above that changes as you do. Every change can be undone. A look can be saved as a `.wmtheme` file and opened on another phone; opening one changes only the look.
+- **Calendar sets** in the side menu: save which calendars are shown as "Work" or "Family" and switch with one tap.
+- Views can be switched from the month name at the top or from a bar along the bottom. Pinching sideways moves between year, month, week, three days and day.
+- The new-event button can sit on the right, the left or in the middle, for when something else on the screen covers it.
+
 ## Reminders
 
 WM Calendar rings its own reminders instead of leaving them to the system.

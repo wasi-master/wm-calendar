@@ -627,4 +627,48 @@
         <item quantity="one">%d subscription: when it last came in, and what went wrong</item>
         <item quantity="other">%d subscriptions: when each last came in, and what went wrong</item>
     </plurals>
+
+    <!-- Customisation -->
+    <string name="s_custom_accent">Accent colour</string>
+    <string name="s_font_family">Typeface</string>
+    <string name="c_font_sans">Sans serif</string>
+    <string name="c_font_serif">Serif</string>
+    <string name="c_font_mono">Monospace</string>
+    <string name="c_font_cursive">Handwritten</string>
+    <string name="studio_title">Theme studio</string>
+    <string name="studio_row_sum">Ready-made looks, any colour, theme files to share</string>
+    <string name="studio_presets">Ready-made looks</string>
+    <string name="studio_colour">Colour</string>
+    <string name="studio_shape">Shape and text</string>
+    <string name="studio_files">Theme files</string>
+    <string name="studio_save">Save as a theme file</string>
+    <string name="studio_save_sum">A .wmtheme file with these colours, shapes and text, to keep or share</string>
+    <string name="studio_open">Open a theme file</string>
+    <string name="studio_open_sum">Takes its look; your calendars and other settings stay</string>
+    <string name="studio_saved">Theme saved</string>
+    <string name="studio_loaded">Theme applied</string>
+    <string name="studio_applied">“%s” applied</string>
+    <string name="studio_my_theme">My theme</string>
+    <string name="studio_preview_month">November</string>
+    <string name="preset_wallpaper">Wallpaper</string>
+    <string name="preset_paper">Paper</string>
+    <string name="preset_midnight">Midnight</string>
+    <string name="preset_forest">Forest</string>
+    <string name="preset_terminal">Terminal</string>
+    <string name="preset_sunrise">Sunrise</string>
+    <string name="s_fab_side">New-event button side</string>
+    <string name="s_fab_side_sum">Move it if something else on the screen covers it</string>
+    <string name="c_side_end">Right</string>
+    <string name="c_side_start">Left</string>
+    <string name="c_side_center">Middle</string>
+    <string name="s_nav_style">Switching views</string>
+    <string name="s_nav_style_sum">From the month name at the top, or a bar along the bottom</string>
+    <string name="c_nav_menu">Menu at the top</string>
+    <string name="c_nav_bar">Bar at the bottom</string>
+    <string name="s_pinch_views">Pinch sideways to change view</string>
+    <string name="s_pinch_views_sum">Spread two fingers to go from year to month to week to day; pinch to go back out</string>
+    <string name="sets_title">Calendar sets</string>
+    <string name="sets_save">Save shown as a set</string>
+    <string name="sets_name">Name, like Work or Family</string>
+    <string name="sets_remove">Remove the set “%s”? Its calendars stay.</string>
 </resources>

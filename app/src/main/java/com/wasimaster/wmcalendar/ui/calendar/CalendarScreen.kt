@@ -36,6 +36,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
@@ -247,6 +248,24 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                     },
                 )
             },
+            bottomBar = {
+                if (p[S.navStyle] == "bar") {
+                    androidx.compose.material3.NavigationBar {
+                        for (v in p[S.viewsOffered].map(ViewKind::of).take(5)) {
+                            NavigationBarItem(
+                                selected = v == kind, onClick = { switchTo(v) },
+                                icon = { Icon(v.icon, null) },
+                                label = { Text(if (v == ViewKind.NDAYS) stringResource(R.string.view_ndays, nDays) else stringResource(v.label), maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+            },
+            floatingActionButtonPosition = when (p[S.fabSide]) {
+                "start" -> androidx.compose.material3.FabPosition.Start
+                "center" -> androidx.compose.material3.FabPosition.Center
+                else -> androidx.compose.material3.FabPosition.End
+            },
             floatingActionButton = {
                 if (p[S.showFab]) {
                     FloatingActionButton(onClick = {
@@ -258,7 +277,13 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                 }
             },
         ) { pad ->
-            Box(Modifier.fillMaxSize().padding(pad)) {
+            // Year, month, week, three days, day: pinch sideways to move along them.
+            val ladder = listOf(ViewKind.YEAR, ViewKind.MONTH, ViewKind.WEEK, ViewKind.THREE, ViewKind.DAY)
+            Box(Modifier.fillMaxSize().padding(pad).pinchBetweenViews(
+                enabled = p[S.pinchViews] && kind in ladder,
+                onIn = { ladder.getOrNull(ladder.indexOf(kind) + 1)?.let { switchTo(it) } },
+                onOut = { ladder.getOrNull(ladder.indexOf(kind) - 1)?.let { switchTo(it) } },
+            )) {
                 AnimatedContent(
                     targetState = when {
                         kind.isGrid -> "grid"
@@ -399,6 +424,7 @@ private fun Drawer(current: ViewKind, offered: List<ViewKind>, onView: (ViewKind
                     Text(c.title, Modifier.weight(1f), maxLines = 1)
                 }
             }
+            CalendarSetsRow()
             HorizontalDivider(Modifier.padding(vertical = 12.dp, horizontal = 28.dp))
             NavigationDrawerItem(
                 label = { Text(stringResource(R.string.settings)) },

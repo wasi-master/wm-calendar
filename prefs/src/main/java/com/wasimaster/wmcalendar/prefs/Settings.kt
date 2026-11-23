@@ -193,11 +193,12 @@ class PrefStore(context: Context, val registry: SettingsRegistry, name: String =
     fun visible(s: Setting<*>): Boolean = s.visibleWhen?.invoke(this) ?: true
 
     /** The person's settings as a file. Device-only and protected settings stay out. */
-    fun exportJson(format: String = "wmcalendar-settings"): JsonObject = buildJsonObject {
+    fun exportJson(format: String = "wmcalendar-settings", only: Set<String>? = null, name: String? = null): JsonObject = buildJsonObject {
         put("format", format)
         put("version", 1)
+        name?.let { put("name", it) }
         put("settings", buildJsonObject {
-            for (s in registry.all) if (s.portability == Portability.PORTABLE) {
+            for (s in registry.all) if (s.portability == Portability.PORTABLE && (only == null || s.key in only)) {
                 @Suppress("UNCHECKED_CAST")
                 val typed = s as Setting<Any?>
                 put(s.key, typed.codec.encode(get(typed)))
@@ -209,14 +210,14 @@ class PrefStore(context: Context, val registry: SettingsRegistry, name: String =
      * Applies a settings file from anyone. Unknown keys, values out of range and every
      * non-portable setting are skipped. Returns how many settings changed.
      */
-    fun importJson(text: String, format: String = "wmcalendar-settings"): Int {
+    fun importJson(text: String, format: String = "wmcalendar-settings", only: Set<String>? = null): Int {
         require(text.length <= 2_000_000) { "That file is too long to be settings." }
         val root = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrElse { throw IllegalArgumentException("That is not a settings file.") }
         require((root["format"] as? JsonPrimitive)?.contentOrNull == format) { "That is not a settings file." }
         val incoming = root["settings"]?.jsonObject ?: return 0
         var changed = 0
         for (s in registry.all) {
-            if (s.portability != Portability.PORTABLE) continue
+            if (s.portability != Portability.PORTABLE || (only != null && s.key !in only)) continue
             val raw = incoming[s.key] ?: continue
             @Suppress("UNCHECKED_CAST")
             val typed = s as Setting<Any?>

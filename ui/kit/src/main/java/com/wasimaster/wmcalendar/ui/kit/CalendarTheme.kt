@@ -16,6 +16,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -79,10 +80,23 @@ data class LookSpec(
     /** Corner size of cards and sheets, in dp. */
     val corner: Int = 16,
     val fontFamily: FontFamily? = null,
-)
+    /** Any colour as the accent, over [accent]; null for the preset. */
+    val customAccent: Long? = null,
+) {
+    /** The primary colour for light and for dark themes. */
+    val primaries: Pair<Long, Long>
+        get() {
+            val c = customAccent ?: return accent.light to accent.dark
+            val base = Color(c)
+            // Light themes need a colour dark enough to read on white; dark themes a light one.
+            val light = if (base.luminance() > 0.35f) lerp(base, Color.Black, 0.35f) else base
+            val dark = if (base.luminance() < 0.3f) lerp(base, Color.White, 0.5f) else base
+            return light.toArgb().toLong() and 0xFFFFFFFFL to (dark.toArgb().toLong() and 0xFFFFFFFFL)
+        }
+}
 
-private fun lightFor(accent: Accent): ColorScheme {
-    val p = Color(accent.light)
+private fun lightFor(primary: Long): ColorScheme {
+    val p = Color(primary)
     val neutral = lerp(Color(0xFFF7F8FA), p, 0.02f)
     return lightColorScheme(
         primary = p,
@@ -110,8 +124,8 @@ private fun lightFor(accent: Accent): ColorScheme {
     )
 }
 
-private fun darkFor(accent: Accent): ColorScheme {
-    val p = Color(accent.dark)
+private fun darkFor(primary: Long, amoled: Boolean): ColorScheme {
+    val p = Color(primary)
     return darkColorScheme(
         primary = p,
         onPrimary = lerp(p, Color.Black, 0.75f),
@@ -124,8 +138,8 @@ private fun darkFor(accent: Accent): ColorScheme {
         onTertiary = Color(0xFF5F1504),
         tertiaryContainer = Color(0xFF842B17),
         onTertiaryContainer = Color(0xFFFFDAD2),
-        background = Color(0xFF101418),
-        surface = Color(0xFF101418),
+        background = if (amoled) Color.Black else Color(0xFF101418),
+        surface = if (amoled) Color.Black else Color(0xFF101418),
         surfaceContainerLowest = Color(0xFF0B0F12),
         surfaceContainerLow = Color(0xFF181C20),
         surfaceContainer = Color(0xFF1C2024),
@@ -148,8 +162,9 @@ fun contentOn(background: Color): Color = if (background.luminance() > 0.42f) Co
 @Composable
 fun CalendarTheme(look: LookSpec, applyToWindow: Boolean = true, content: @Composable () -> Unit) {
     val view = LocalView.current
-    val light = remember(look.accent) { lightFor(look.accent) }
-    val dark = remember(look.accent) { darkFor(look.accent) }
+    val primaries = look.primaries
+    val light = remember(primaries) { lightFor(primaries.first) }
+    val dark = remember(primaries, look.mode) { darkFor(primaries.second, look.mode == ThemeMode.AMOLED) }
     val isDark = when (look.mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
