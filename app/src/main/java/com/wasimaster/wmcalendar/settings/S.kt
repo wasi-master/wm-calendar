@@ -18,6 +18,8 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Dashboard
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.EditCalendar
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Info
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Notifications
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Sync
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Backup
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Palette
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Tune
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewAgenda
@@ -34,6 +36,8 @@ enum class Page(val route: String, @StringRes val title: Int, @StringRes val sum
     EDITING("settings/editing", R.string.page_editing, R.string.page_editing_sum, Icons.Outlined.EditCalendar, 0xFF8A5100),
     NAVIGATION("settings/navigation", R.string.page_navigation, R.string.page_navigation_sum, Icons.Outlined.Dashboard, 0xFF46566B),
     NOTIFICATIONS("settings/notifications", R.string.page_notifications, R.string.page_notifications_sum, Icons.Outlined.Notifications, 0xFFB0462A),
+    SYNC("settings/sync", R.string.page_sync, R.string.page_sync_sum, Icons.Outlined.Sync, 0xFF2F6B5B),
+    BACKUP("settings/backup", R.string.page_backup, R.string.page_backup_sum, Icons.Outlined.Backup, 0xFF6B5A2F),
     EXTRAS("settings/extras", R.string.page_extras, R.string.page_extras_sum, Icons.Outlined.Bedtime, 0xFF5E4A8F),
     MOTION("settings/motion", R.string.page_motion, R.string.page_motion_sum, Icons.Outlined.Animation, 0xFF9C3F5E),
     ACCESSIBILITY("settings/accessibility", R.string.page_accessibility, R.string.page_accessibility_sum, Icons.Outlined.Accessibility, 0xFF2E6B2F),
@@ -177,6 +181,21 @@ object S : SettingsRegistry() {
     val alarmClockAll = toggle("alarm_clock_all", false, Page.NOTIFICATIONS, R.string.g_delivery, R.string.s_alarm_clock_all, R.string.s_alarm_clock_all_sum, level = SettingLevel.ADVANCED, portability = Portability.DEVICE)
     /** Done once: the first-run checklist was walked or skipped. */
     val onboarded = add(Setting("onboarded", false, Codecs.bool, Page.ABOUT.route, R.string.g_settings, R.string.welcome_title, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+
+    // ---- Sync ----
+    val syncWifiOnly = toggle("sync_wifi_only", false, Page.SYNC, R.string.g_network, R.string.s_sync_wifi, R.string.s_sync_wifi_sum, level = SettingLevel.STANDARD, portability = Portability.DEVICE)
+    val subscriptionRefresh = stepper("subscription_refresh", 360, listOf(30, 60, 180, 360, 720, 1440, 10080), Page.SYNC, R.string.g_subscriptions, R.string.s_sub_refresh, R.string.s_sub_refresh_sum) { refreshLabel(it) }
+
+    // ---- Backup ----
+    val backupFolder = add(Setting("backup_folder", "", Codecs.word(null), Page.BACKUP.route, R.string.g_backup_where, R.string.s_backup_folder, control = Control.Custom, portability = Portability.DEVICE))
+    val backupAuto = choice("backup_auto", "daily", listOf("off" to R.string.c_off, "daily" to R.string.c_daily, "weekly" to R.string.c_weekly), Page.BACKUP, R.string.g_backup_when, R.string.s_backup_auto, R.string.s_backup_auto_sum)
+    val backupKeep = stepper("backup_keep", 7, (1..30).toList(), Page.BACKUP, R.string.g_backup_when, R.string.s_backup_keep) { "$it" }
+
+    fun refreshLabel(m: Int) = when {
+        m < 60 -> "$m min"
+        m % 1440 == 0 -> if (m == 1440) "Daily" else if (m == 10080) "Weekly" else "${m / 1440} days"
+        else -> "Every ${m / 60} h"
+    }
 
     // ---- Weather, moon, other calendars ----
     private val altOptions = listOf(

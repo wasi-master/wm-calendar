@@ -1,0 +1,471 @@
+package com.wasimaster.wmcalendar.engine.ics
+
+import com.wasimaster.wmcalendar.engine.Alarm
+import com.wasimaster.wmcalendar.engine.AlertLevel
+import com.wasimaster.wmcalendar.engine.Attendee
+import com.wasimaster.wmcalendar.engine.Item
+import com.wasimaster.wmcalendar.engine.ItemType
+import com.wasimaster.wmcalendar.engine.Partstat
+import com.wasimaster.wmcalendar.engine.Privacy
+import com.wasimaster.wmcalendar.engine.Status
+import com.wasimaster.wmcalendar.engine.TimeSpec
+import com.wasimaster.wmsuite.calendar.RRuleCodec
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
+/** One series from a file: its master (or a lone event) and its changed occurrences, all with one UID. */
+data class IcsSeries(val master: Item, val overrides: List<Item> = emptyList()) {
+    val uid: String get() = master.uid
+}
+
+/** What a calendar file holds, read into items with no calendar yet ([Item.collectionId] 0). */
+data class IcsCalendar(
+    val name: String? = null,
+    val description: String? = null,
+    val color: Int? = null,
+    val zone: ZoneId? = null,
+    val series: List<IcsSeries> = emptyList(),
+    /** Components read but not kept: journals, free/busy blocks, events with no start. */
+    val skipped: Int = 0,
+)
+
+/**
+ * Calendar files to items and back. What the model holds is read into its fields; every
+ * property and sub-component it does not hold is kept, as written, in [Item.extra], and
+ * written back out in place, so a file read and written again loses nothing that matters to
+ * another calendar.
+ */
+object IcsCodec {
+    /** Unmodelled property lines, one per line. */
+    const val EXTRA_PROPS = "ics"
+
+    /** Unmodelled sub-components (an EMAIL alarm, a vendor block), as BEGIN…END lines. */
+    const val EXTRA_COMPS = "ics:comps"
+
+    /** A task written without DTSTART: its start here is only a stand-in. */
+    const val EXTRA_NO_START = "ics:nostart"
+
+    /** An attendee's parameters as the file gave them, so RSVP, CUTYPE and the rest survive. */
+    const val EXTRA_ATTENDEE = "ics:att:"
+
+    private val MODELLED = setOf(
+        "UID", "DTSTART", "DTEND", "DURATION", "DUE", "SUMMARY", "DESCRIPTION", "LOCATION", "URL", "RRULE", "RDATE", "EXDATE",
+        "RECURRENCE-ID", "STATUS", "TRANSP", "CLASS", "ATTENDEE", "ORGANIZER", "CATEGORIES", "PRIORITY", "PERCENT-COMPLETE",
+        "COMPLETED", "RELATED-TO", "SEQUENCE", "CREATED", "LAST-MODIFIED", "DTSTAMP", "X-WM-ICON", "X-WM-COLOR",
+    )
+
+    // ---- reading ----
+
+    fun decode(text: String, defaultZone: ZoneId = ZoneOffset.UTC): IcsCalendar {
+        val roots = ContentLines.parse(text)
+        val cals = roots.filter { it.name == "VCALENDAR" }.ifEmpty {
+            // A bare VEVENT with no VCALENDAR around it: some apps share events that way.
+            listOf(Comp("VCALENDAR").also { it.children += roots })
+        }
+        var skipped = 0
+        val byUid = LinkedHashMap<String, Pair<MutableList<Item>, MutableList<Item>>>()
+        var name: String? = null
+        var desc: String? = null
+        var color: Int? = null
+        var calZone: ZoneId? = null
+        for (cal in cals) {
+            name = name ?: (cal.value("X-WR-CALNAME") ?: cal.value("NAME"))?.let(ContentLines::unescape)
+            desc = desc ?: (cal.value("X-WR-CALDESC") ?: cal.value("DESCRIPTION"))?.let(ContentLines::unescape)
+            color = color ?: (cal.value("X-APPLE-CALENDAR-COLOR") ?: cal.value("X-WR-CALCOLOR") ?: cal.value("COLOR"))?.let(::parseColor)
+            val tzs = cal.children.filter { it.name == "VTIMEZONE" }.mapNotNull { c -> c.value("TZID")?.let { it to c } }.toMap()
+            calZone = calZone ?: cal.value("X-WR-TIMEZONE")?.let { IcsZones.resolve(it, tzs) }
+            val ctx = Ctx(tzs, calZone ?: defaultZone, calZone)
+            for (c in cal.children) {
+                if (c.name != "VEVENT" && c.name != "VTODO") {
+                    if (c.name != "VTIMEZONE") skipped++
+                    continue
+                }
+                val item = runCatching { item(c, ctx) }.getOrNull()
+                if (item == null) {
+                    skipped++
+                    continue
+                }
+                val slot = byUid.getOrPut(item.uid) { ArrayList<Item>() to ArrayList() }
+                if (item.recurrenceId != null) slot.second += item else slot.first += item
+            }
+        }
+        val series = ArrayList<IcsSeries>()
+        for ((_, pair) in byUid) {
+            val (masters, overrides) = pair
+            // Two masters with one UID: the later one in the file is the newer copy.
+            val master = masters.lastOrNull()
+            when {
+                master == null -> overrides.forEach { o ->
+                    // A changed occurrence whose series is not in the file stands on its own.
+                    series += IcsSeries(o.copy(recurrenceId = null, uid = o.uid + "-" + o.recurrenceId!!.local.toString().filter(Char::isDigit)))
+                }
+                master.isRecurring -> series += IcsSeries(master, overrides.distinctBy { it.recurrenceId!!.local })
+                else -> {
+                    series += IcsSeries(master)
+                    // Overrides of a series that does not repeat: kept as events of their own.
+                    overrides.forEach { o -> series += IcsSeries(o.copy(recurrenceId = null, uid = o.uid + "-" + o.recurrenceId!!.local.toString().filter(Char::isDigit))) }
+                }
+            }
+        }
+        return IcsCalendar(name, desc, color, calZone, series, skipped)
+    }
+
+    private class Ctx(val tzs: Map<String, Comp>, val zone: ZoneId, val calZone: ZoneId?)
+
+    private fun item(c: Comp, ctx: Ctx): Item? {
+        val isTask = c.name == "VTODO"
+        val uid = c.value("UID")?.trim()?.ifEmpty { null } ?: synthUid(c)
+        val due = c.first("DUE")?.let { time(it, ctx) }
+        val startProp = c.first("DTSTART")
+        var start = startProp?.let { time(it, ctx) }
+        val noStart = start == null
+        if (start == null) {
+            if (!isTask) return null
+            start = due ?: TimeSpec.AllDay((c.value("DTSTAMP") ?: c.value("CREATED"))?.let { parseInstant(it) }?.atZone(ctx.zone)?.toLocalDate() ?: LocalDate.now(ctx.zone))
+        }
+        val rules = c.all("RRULE").mapNotNull { RRuleCodec.parseOrNull(it.value) }
+        // A lone event written in UTC reads better in the calendar's own zone; the instant is the same.
+        if (rules.isEmpty() && start is TimeSpec.Zoned && start.zone == ZoneOffset.UTC && ctx.calZone != null) start = inZone(start, ctx.calZone)
+        var end: TimeSpec = c.first("DTEND")?.let { time(it, ctx) }
+            ?: c.value("DURATION")?.let { d -> parseDuration(d)?.let { start.plus(it) } }
+            ?: if (start.isAllDay) start.plus(Duration.ofDays(1)) else start
+        if (end is TimeSpec.Zoned && end.zone == ZoneOffset.UTC && start is TimeSpec.Zoned && start.zone != ZoneOffset.UTC) end = inZone(end, start.zone)
+        // An all-day start with a timed end (or the reverse) is broken; follow the start.
+        if (start.isAllDay != end.isAllDay) end = if (start.isAllDay) TimeSpec.AllDay(maxOf(start.date.plusDays(1), end.date)) else start.withLocal(end.local)
+        if (end < start) end = start
+        if (start.isAllDay && end.date == start.date) end = start.plus(Duration.ofDays(1))
+
+        val extraProps = ArrayList<String>()
+        val extra = LinkedHashMap<String, String>()
+        val attendees = ArrayList<Attendee>()
+        for (p in c.props) {
+            if (p.name == "ATTENDEE") {
+                attendee(p)?.let { a ->
+                    attendees += a
+                    val rest = p.params.filter { it.first !in setOf("CN", "PARTSTAT", "ROLE") }
+                    if (rest.isNotEmpty()) extra[EXTRA_ATTENDEE + a.email.lowercase()] = rest.joinToString(";") { "${it.first}=${it.second}" }
+                }
+            } else if (p.name !in MODELLED || (p.name == "RRULE" && RRuleCodec.parseOrNull(p.value) == null)) {
+                extraProps += p.line()
+            }
+        }
+        val alarms = ArrayList<Alarm>()
+        val comps = ArrayList<String>()
+        for (sub in c.children) {
+            val a = if (sub.name == "VALARM") alarm(sub, ctx) else null
+            if (a != null) alarms += a else if (!isPlaceholderAlarm(sub)) comps += sub.lines()
+        }
+        if (extraProps.isNotEmpty()) extra[EXTRA_PROPS] = extraProps.joinToString("\n")
+        if (comps.isNotEmpty()) extra[EXTRA_COMPS] = comps.joinToString("\n")
+        if (noStart) extra[EXTRA_NO_START] = "1"
+
+        val organizer = c.first("ORGANIZER")?.let { email(it.value) }
+        return Item(
+            collectionId = 0,
+            uid = uid,
+            type = if (isTask) ItemType.TASK else ItemType.EVENT,
+            title = c.value("SUMMARY")?.let(ContentLines::unescape)?.trim() ?: "",
+            description = c.value("DESCRIPTION")?.let(ContentLines::unescape) ?: "",
+            location = c.value("LOCATION")?.let(ContentLines::unescape) ?: "",
+            url = c.value("URL")?.trim() ?: "",
+            color = c.value("X-WM-COLOR")?.let(::parseColor) ?: c.value("COLOR")?.let(::parseColor),
+            start = start,
+            end = end,
+            rules = rules,
+            rdates = c.all("RDATE").flatMap { times(it, ctx) },
+            exdates = c.all("EXDATE").flatMap { times(it, ctx) },
+            recurrenceId = c.first("RECURRENCE-ID")?.let { time(it, ctx) },
+            status = when (c.value("STATUS")?.trim()?.uppercase()) {
+                "CONFIRMED" -> Status.CONFIRMED; "TENTATIVE" -> Status.TENTATIVE; "CANCELLED" -> Status.CANCELLED
+                "NEEDS-ACTION" -> Status.NEEDS_ACTION; "IN-PROCESS" -> Status.IN_PROCESS; "COMPLETED" -> Status.COMPLETED
+                else -> Status.NONE
+            },
+            busy = c.value("TRANSP")?.trim()?.uppercase() != "TRANSPARENT",
+            privacy = when (c.value("CLASS")?.trim()?.uppercase()) {
+                "PRIVATE" -> Privacy.PRIVATE; "CONFIDENTIAL" -> Privacy.CONFIDENTIAL; else -> Privacy.PUBLIC
+            },
+            alarms = alarms,
+            attendees = attendees.map { if (organizer != null && it.email.equals(organizer, ignoreCase = true)) it.copy(isOrganizer = true) else it },
+            organizer = organizer,
+            categories = c.all("CATEGORIES").flatMap { ContentLines.splitText(it.value) }.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            icon = c.value("X-WM-ICON")?.let(ContentLines::unescape),
+            due = due,
+            completedAt = c.value("COMPLETED")?.let(::parseInstant),
+            priority = c.value("PRIORITY")?.trim()?.toIntOrNull()?.coerceIn(0, 9) ?: 0,
+            percent = c.value("PERCENT-COMPLETE")?.trim()?.toIntOrNull()?.coerceIn(0, 100) ?: 0,
+            parentUid = c.all("RELATED-TO").firstOrNull { (it.param("RELTYPE") ?: "PARENT").equals("PARENT", true) }?.value?.trim(),
+            sequence = c.value("SEQUENCE")?.trim()?.toIntOrNull() ?: 0,
+            extra = extra,
+            created = c.value("CREATED")?.let(::parseInstant),
+            modified = c.value("LAST-MODIFIED")?.let(::parseInstant),
+        )
+    }
+
+    private fun inZone(t: TimeSpec.Zoned, zone: ZoneId) = TimeSpec.Zoned(t.local.atZone(t.zone).withZoneSameInstant(zone).toLocalDateTime(), zone)
+
+    /** A stable UID for a component that has none, from what it says, so two reads of one file agree. */
+    private fun synthUid(c: Comp): String {
+        val basis = listOf("DTSTART", "SUMMARY", "DTEND", "LOCATION").joinToString("|") { c.value(it) ?: "" }
+        val md = java.security.MessageDigest.getInstance("SHA-1").digest(basis.toByteArray())
+        return md.take(12).joinToString("") { "%02x".format(it) } + "@generated.wmcalendar"
+    }
+
+    /** Apple writes an alarm in 1976 as a placeholder for "none"; it is not a reminder. */
+    private fun isPlaceholderAlarm(c: Comp) = c.name == "VALARM" && (c.value("X-APPLE-DEFAULT-ALARM") != null && c.value("TRIGGER")?.startsWith("1976") == true)
+
+    private fun alarm(c: Comp, ctx: Ctx): Alarm? {
+        val action = c.value("ACTION")?.trim()?.uppercase() ?: "DISPLAY"
+        if (action != "DISPLAY" && action != "AUDIO") return null
+        // Only what the model holds fully; anything more (repeats, attachments) stays as written.
+        if (c.props.any { it.name !in setOf("ACTION", "TRIGGER", "DESCRIPTION", "SUMMARY", "X-WM-LEVEL", "UID", "X-WR-ALARMUID") }) return null
+        if (c.children.isNotEmpty()) return null
+        val trig = c.first("TRIGGER") ?: return null
+        val level = c.value("X-WM-LEVEL")?.let { runCatching { AlertLevel.valueOf(it.trim()) }.getOrNull() }
+        if (trig.param("VALUE")?.uppercase() == "DATE-TIME") {
+            val at = parseInstant(trig.value) ?: return null
+            if (at.atZone(ZoneOffset.UTC).year < 1980) return null
+            return Alarm(minutesBefore = 0, at = at, level = level)
+        }
+        val d = parseDuration(trig.value) ?: return null
+        return Alarm(minutesBefore = (-d.toMinutes()).toInt(), fromEnd = trig.param("RELATED")?.uppercase() == "END", level = level)
+    }
+
+    private fun attendee(p: Prop): Attendee? {
+        val email = email(p.value) ?: return null
+        return Attendee(
+            email = email,
+            name = p.param("CN")?.let(ContentLines::unescape) ?: "",
+            partstat = when (p.param("PARTSTAT")?.uppercase()) {
+                "ACCEPTED" -> Partstat.ACCEPTED; "DECLINED" -> Partstat.DECLINED; "TENTATIVE" -> Partstat.TENTATIVE
+                "DELEGATED" -> Partstat.DELEGATED; else -> Partstat.NEEDS_ACTION
+            },
+            optional = p.param("ROLE")?.uppercase() == "OPT-PARTICIPANT" || p.param("ROLE")?.uppercase() == "NON-PARTICIPANT",
+        )
+    }
+
+    private fun email(v: String): String? = v.trim().removePrefix("mailto:").removePrefix("MAILTO:").trim().ifEmpty { null }
+
+    private fun time(p: Prop, ctx: Ctx): TimeSpec? = parseTime(p.value.trim(), p.param("VALUE"), p.param("TZID"), ctx)
+
+    private fun times(p: Prop, ctx: Ctx): List<TimeSpec> = p.value.split(',').mapNotNull { v ->
+        // A PERIOD keeps its start; the end comes from the event's own length.
+        parseTime(v.substringBefore('/').trim(), p.param("VALUE")?.takeIf { it.uppercase() != "PERIOD" }, p.param("TZID"), ctx)
+    }
+
+    private fun parseTime(v: String, valueType: String?, tzid: String?, ctx: Ctx): TimeSpec? {
+        if (v.isEmpty()) return null
+        if (valueType?.uppercase() == "DATE" || (v.length == 8 && v.all(Char::isDigit))) {
+            return runCatching { TimeSpec.AllDay(LocalDate.parse(v.take(8), DateTimeFormatter.BASIC_ISO_DATE)) }.getOrNull()
+        }
+        val utc = v.endsWith("Z") || v.endsWith("z")
+        val core = v.trimEnd('Z', 'z')
+        val local = runCatching {
+            if (core.length >= 15) LocalDateTime.parse(core.take(15), DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss"))
+            else LocalDateTime.parse(core.take(13), DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmm"))
+        }.getOrNull() ?: return null
+        if (utc) return TimeSpec.Zoned(local, ZoneOffset.UTC)
+        if (tzid != null) {
+            val z = IcsZones.resolve(tzid, ctx.tzs) ?: ctx.zone
+            return TimeSpec.Zoned(local, z)
+        }
+        return TimeSpec.Floating(local)
+    }
+
+    fun parseInstant(v: String): Instant? {
+        val s = v.trim()
+        val core = s.trimEnd('Z', 'z')
+        val local = runCatching { LocalDateTime.parse(core.take(15), DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")) }.getOrNull()
+            ?: runCatching { LocalDate.parse(core.take(8), DateTimeFormatter.BASIC_ISO_DATE).atStartOfDay() }.getOrNull()
+            ?: return null
+        return local.toInstant(ZoneOffset.UTC)
+    }
+
+    /** "P1D", "-PT15M", "P1W", "PT1H30M", "P1DT2H". */
+    fun parseDuration(v: String): Duration? {
+        val m = Regex("""([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?""").matchEntire(v.trim().uppercase()) ?: return null
+        val g = m.groupValues
+        val d = Duration.ofDays((g[2].toLongOrNull() ?: 0) * 7 + (g[3].toLongOrNull() ?: 0))
+            .plusHours(g[4].toLongOrNull() ?: 0).plusMinutes(g[5].toLongOrNull() ?: 0).plusSeconds(g[6].toLongOrNull() ?: 0)
+        return if (g[1] == "-") d.negated() else d
+    }
+
+    fun formatDuration(d: Duration): String {
+        if (d.isZero) return "PT0S"
+        val neg = d.isNegative
+        var s = d.abs().seconds
+        val days = s / 86400; s %= 86400
+        val h = s / 3600; s %= 3600
+        val m = s / 60; s %= 60
+        return buildString {
+            if (neg) append('-')
+            append('P')
+            if (days > 0 && days % 7 == 0L && h == 0L && m == 0L && s == 0L) {
+                append(days / 7).append('W'); return@buildString
+            }
+            if (days > 0) append(days).append('D')
+            if (h > 0 || m > 0 || s > 0) {
+                append('T')
+                if (h > 0) append(h).append('H')
+                if (m > 0) append(m).append('M')
+                if (s > 0) append(s).append('S')
+            }
+        }
+    }
+
+    private val CSS = mapOf(
+        "red" to 0xFFFF0000, "darkred" to 0xFF8B0000, "crimson" to 0xFFDC143C, "tomato" to 0xFFFF6347, "orange" to 0xFFFFA500,
+        "darkorange" to 0xFFFF8C00, "gold" to 0xFFFFD700, "yellow" to 0xFFFFFF00, "olive" to 0xFF808000, "green" to 0xFF008000,
+        "darkgreen" to 0xFF006400, "limegreen" to 0xFF32CD32, "teal" to 0xFF008080, "turquoise" to 0xFF40E0D0, "cyan" to 0xFF00FFFF,
+        "skyblue" to 0xFF87CEEB, "steelblue" to 0xFF4682B4, "blue" to 0xFF0000FF, "navy" to 0xFF000080, "royalblue" to 0xFF4169E1,
+        "purple" to 0xFF800080, "indigo" to 0xFF4B0082, "violet" to 0xFFEE82EE, "magenta" to 0xFFFF00FF, "pink" to 0xFFFFC0CB,
+        "hotpink" to 0xFFFF69B4, "brown" to 0xFFA52A2A, "chocolate" to 0xFFD2691E, "gray" to 0xFF808080, "grey" to 0xFF808080,
+        "black" to 0xFF000000, "silver" to 0xFFC0C0C0, "salmon" to 0xFFFA8072, "coral" to 0xFFFF7F50, "plum" to 0xFFDDA0DD,
+    )
+
+    /** "#RRGGBB", "#RRGGBBAA" (Apple), "#AARRGGBB" when marked by X-WM, or a CSS colour name. */
+    fun parseColor(v: String): Int? {
+        val s = v.trim().removeSurrounding("\"")
+        if (s.startsWith("#")) {
+            val hex = s.substring(1)
+            return when (hex.length) {
+                6 -> (0xFF000000 or hex.toLong(16)).toInt()
+                8 -> hex.toLongOrNull(16)?.let { (0xFF000000 or (it ushr 8)).toInt() }
+                else -> null
+            }
+        }
+        return CSS[s.lowercase()]?.toInt()
+    }
+
+    private fun hex(c: Int) = "#%06X".format(c and 0xFFFFFF)
+
+    // ---- writing ----
+
+    private val LOCAL = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
+    private val DATE = DateTimeFormatter.BASIC_ISO_DATE
+
+    /** A whole calendar file: [series] with the time zones they use. */
+    fun encode(series: List<IcsSeries>, name: String? = null, color: Int? = null, now: Instant = Instant.now()): String {
+        val cal = Comp("VCALENDAR").add("VERSION", "2.0").add("PRODID", "-//WM Suite//WM Calendar//EN").add("CALSCALE", "GREGORIAN")
+        name?.let { cal.add("X-WR-CALNAME", ContentLines.escape(it)).add("NAME", ContentLines.escape(it)) }
+        color?.let { cal.add("X-APPLE-CALENDAR-COLOR", hex(it)) }
+        val zones = LinkedHashSet<ZoneId>()
+        val comps = ArrayList<Comp>()
+        for (s in series) {
+            comps += component(s.master, null, now, zones)
+            for (o in s.overrides) comps += component(o, s.master, now, zones)
+        }
+        zones.filter { it != ZoneOffset.UTC && it.id != "UTC" && it.id != "Z" }.forEach { cal.children += IcsZones.definition(it) }
+        cal.children += comps
+        return ContentLines.write(cal.lines())
+    }
+
+    private fun component(i: Item, master: Item?, now: Instant, zones: MutableSet<ZoneId>): Comp {
+        val c = Comp(if (i.isTask) "VTODO" else "VEVENT")
+        c.add("UID", master?.uid ?: i.uid)
+        c.add("DTSTAMP", now.atOffset(ZoneOffset.UTC).format(LOCAL) + "Z")
+        fun put(name: String, t: TimeSpec) {
+            when (t) {
+                is TimeSpec.AllDay -> c.add(name, t.date.format(DATE), "VALUE" to "DATE")
+                is TimeSpec.Floating -> c.add(name, t.local.format(LOCAL))
+                is TimeSpec.Zoned -> if (t.zone == ZoneOffset.UTC || t.zone.id == "UTC") c.add(name, t.local.format(LOCAL) + "Z") else {
+                    zones += t.zone
+                    c.add(name, t.local.format(LOCAL), "TZID" to t.zone.id)
+                }
+            }
+        }
+        fun putList(name: String, list: List<TimeSpec>) {
+            // One line per kind of time, as a list.
+            for ((_, group) in list.groupBy { Triple(it.isAllDay, it.zoneId, it is TimeSpec.Floating) }) {
+                val first = group.first()
+                val values = group.joinToString(",") { t ->
+                    when (t) {
+                        is TimeSpec.AllDay -> t.date.format(DATE)
+                        is TimeSpec.Zoned -> t.local.format(LOCAL) + if (t.zone == ZoneOffset.UTC) "Z" else ""
+                        is TimeSpec.Floating -> t.local.format(LOCAL)
+                    }
+                }
+                when (first) {
+                    is TimeSpec.AllDay -> c.add(name, values, "VALUE" to "DATE")
+                    is TimeSpec.Zoned -> if (first.zone == ZoneOffset.UTC) c.add(name, values) else {
+                        zones += first.zone
+                        c.add(name, values, "TZID" to first.zone.id)
+                    }
+                    is TimeSpec.Floating -> c.add(name, values)
+                }
+            }
+        }
+        i.recurrenceId?.let { put("RECURRENCE-ID", it) }
+        if (i.extra[EXTRA_NO_START] == null) put("DTSTART", i.start)
+        if (i.isTask) i.due?.let { put("DUE", it) } else put("DTEND", i.end)
+        if (i.recurrenceId == null) {
+            i.rules.forEach { c.add("RRULE", RRuleCodec.format(it)) }
+            if (i.rdates.isNotEmpty()) putList("RDATE", i.rdates)
+            if (i.exdates.isNotEmpty()) putList("EXDATE", i.exdates)
+        }
+        if (i.title.isNotEmpty()) c.add("SUMMARY", ContentLines.escape(i.title))
+        if (i.description.isNotEmpty()) c.add("DESCRIPTION", ContentLines.escape(i.description))
+        if (i.location.isNotEmpty()) c.add("LOCATION", ContentLines.escape(i.location))
+        if (i.url.isNotEmpty()) c.add("URL", i.url)
+        when (i.status) {
+            Status.NONE -> Unit
+            Status.NEEDS_ACTION -> c.add("STATUS", "NEEDS-ACTION")
+            Status.IN_PROCESS -> c.add("STATUS", "IN-PROCESS")
+            else -> c.add("STATUS", i.status.name)
+        }
+        if (!i.isTask) c.add("TRANSP", if (i.busy) "OPAQUE" else "TRANSPARENT")
+        if (i.privacy != Privacy.PUBLIC) c.add("CLASS", i.privacy.name)
+        i.organizer?.let { c.add("ORGANIZER", "mailto:$it") }
+        for (a in i.attendees) {
+            val params = ArrayList<Pair<String, String>>()
+            if (a.name.isNotEmpty()) params += "CN" to a.name
+            params += "PARTSTAT" to a.partstat.name.replace('_', '-')
+            if (a.optional) params += "ROLE" to "OPT-PARTICIPANT"
+            i.extra[EXTRA_ATTENDEE + a.email.lowercase()]?.split(';')?.forEach { kv ->
+                val k = kv.substringBefore('='); if (k.isNotEmpty()) params += k to kv.substringAfter('=', "")
+            }
+            c.props += Prop("ATTENDEE", params, "mailto:${a.email}")
+        }
+        if (i.categories.isNotEmpty()) c.add("CATEGORIES", i.categories.joinToString(",") { ContentLines.escape(it) })
+        if (i.priority != 0) c.add("PRIORITY", i.priority.toString())
+        if (i.isTask && i.percent != 0) c.add("PERCENT-COMPLETE", i.percent.toString())
+        i.completedAt?.let { c.add("COMPLETED", it.atOffset(ZoneOffset.UTC).format(LOCAL) + "Z") }
+        i.parentUid?.let { c.add("RELATED-TO", it) }
+        if (i.sequence != 0) c.add("SEQUENCE", i.sequence.toString())
+        i.created?.let { c.add("CREATED", it.atOffset(ZoneOffset.UTC).format(LOCAL) + "Z") }
+        i.modified?.let { c.add("LAST-MODIFIED", it.atOffset(ZoneOffset.UTC).format(LOCAL) + "Z") }
+        i.icon?.let { c.add("X-WM-ICON", ContentLines.escape(it)) }
+        i.color?.let { c.add("X-WM-COLOR", hex(it)) }
+        // What was read and not understood goes back out as it came in.
+        i.extra[EXTRA_PROPS]?.split('\n')?.forEach { line -> Prop.parse(line)?.let { c.props += it } }
+        for (a in i.alarms) {
+            val v = Comp("VALARM").add("ACTION", "DISPLAY").add("DESCRIPTION", ContentLines.escape(i.title.ifEmpty { "Reminder" }))
+            if (a.at != null) v.add("TRIGGER", a.at.atOffset(ZoneOffset.UTC).format(LOCAL) + "Z", "VALUE" to "DATE-TIME")
+            else if (a.fromEnd) v.add("TRIGGER", formatDuration(Duration.ofMinutes(-a.minutesBefore.toLong())), "RELATED" to "END")
+            else v.add("TRIGGER", formatDuration(Duration.ofMinutes(-a.minutesBefore.toLong())))
+            a.level?.let { v.add("X-WM-LEVEL", it.name) }
+            c.children += v
+        }
+        i.extra[EXTRA_COMPS]?.let { text -> c.children += ContentLines.parse(text.replace("\n", "\r\n")) }
+        return c
+    }
+}
+
+/** What to do with an event a file brings that is already in some calendar (same UID). */
+enum class ImportMode {
+    /** Leave the one already here as it is. */
+    SKIP_EXISTING,
+
+    /** The file's copy wins. */
+    REPLACE,
+
+    /** Add the file's copy beside it, as a separate event. */
+    KEEP_BOTH,
+}
+
+/** What an import did, or would do. */
+data class ImportResult(val added: Int = 0, val updated: Int = 0, val same: Int = 0, val elsewhere: Int = 0, val removed: Int = 0)

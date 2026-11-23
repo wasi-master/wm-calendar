@@ -437,4 +437,157 @@
     <string name="welcome_depth">How many settings to show</string>
     <string name="welcome_done">Start</string>
     <string name="welcome_later">Reminder Health, under Settings, Notifications, checks all of this again at any time.</string>
+
+    <!-- Files, subscriptions, sync, backup -->
+    <string name="page_sync">Sync and subscriptions</string>
+    <string name="page_sync_sum">Calendars from addresses, Sync Health, Wi-Fi only</string>
+    <string name="page_backup">Backup</string>
+    <string name="page_backup_sum">Automatic backups to a folder, restore</string>
+    <string name="g_network">Network</string>
+    <string name="g_subscriptions">Subscriptions</string>
+    <string name="s_sync_wifi">Sync on Wi-Fi only</string>
+    <string name="s_sync_wifi_sum">Background refreshes wait for an unmetered network. Sync now still works anywhere.</string>
+    <string name="s_sub_refresh">How often to check for changes</string>
+    <string name="s_sub_refresh_sum">For new subscriptions. Each one can differ, in Sync Health.</string>
+    <string name="g_backup_where">Where</string>
+    <string name="g_backup_when">When</string>
+    <string name="g_backup_now">Now</string>
+    <string name="s_backup_folder">Backup folder</string>
+    <string name="s_backup_auto">Automatic backup</string>
+    <string name="s_backup_auto_sum">Your calendars on this phone and your settings, as files any calendar app can open</string>
+    <string name="s_backup_keep">Backups to keep</string>
+    <string name="c_daily">Daily</string>
+    <string name="c_weekly">Weekly</string>
+    <string name="backup_folder_none">None chosen. Pick a folder, on this phone, a memory card or a cloud drive.</string>
+    <string name="backup_now">Back up now</string>
+    <string name="backup_now_sum">Writes a backup to the folder and checks it reads back</string>
+    <string name="backup_now_needs_folder">Choose a backup folder first</string>
+    <string name="backup_now_go">Back up</string>
+    <string name="backup_done">Backed up as %s</string>
+    <string name="backup_failed">Backup failed: %s</string>
+    <string name="backup_last">Last backup</string>
+    <string name="backup_never">None yet</string>
+    <string name="restore_title">Restore from a backup</string>
+    <string name="restore_sum">Brings back calendars and, if you choose, settings. Events already here stay.</string>
+    <string name="restore_pick">Choose file</string>
+    <string name="restore_from">Backup from %s</string>
+    <string name="restore_subscription">Subscription, subscribed again on restore</string>
+    <string name="restore_settings">Also restore settings</string>
+    <string name="restore_settings_sum">Replaces your current settings with the backup’s</string>
+    <string name="restore_note">Each calendar goes into the calendar of the same name, or a new one. Nothing here is deleted.</string>
+    <string name="restore_go">Restore</string>
+    <plurals name="restore_done">
+        <item quantity="one">Restored %d event</item>
+        <item quantity="other">Restored %d events</item>
+    </plurals>
+
+    <string name="import_title">Import</string>
+    <string name="import_file">Import a file</string>
+    <string name="import_where">Where they go</string>
+    <string name="import_new_calendar">New calendar “%s”</string>
+    <string name="import_existing">Events already in a calendar</string>
+    <string name="import_existing_sum">Matched by their ID, so the same event imported twice is not doubled</string>
+    <string name="import_skip">Leave them as they are</string>
+    <string name="import_replace">Use the file’s copy</string>
+    <string name="import_both">Keep both</string>
+    <string name="import_what">What happens</string>
+    <string name="import_sample">First events</string>
+    <string name="import_go">Import</string>
+    <string name="import_empty">This file has no events in it</string>
+    <string name="import_not_backup">This zip is not a WM Calendar backup</string>
+    <string name="import_skipped">%d other entries (journals, free/busy) left out</string>
+    <string name="imported">Imported</string>
+    <string name="file_unreadable">This file could not be opened</string>
+    <string name="file_too_big">This file is larger than 50 MB</string>
+    <plurals name="import_events">
+        <item quantity="one">%d event</item>
+        <item quantity="other">%d events</item>
+    </plurals>
+    <plurals name="import_repeating">
+        <item quantity="one">%d of them repeats</item>
+        <item quantity="other">%d of them repeat</item>
+    </plurals>
+    <plurals name="import_will_add">
+        <item quantity="one">Adds %d event</item>
+        <item quantity="other">Adds %d events</item>
+    </plurals>
+    <plurals name="import_will_update">
+        <item quantity="one">Updates %d already here</item>
+        <item quantity="other">Updates %d already here</item>
+    </plurals>
+    <plurals name="import_already">
+        <item quantity="one">%d already here, left as it is</item>
+        <item quantity="other">%d already here, left as they are</item>
+    </plurals>
+    <plurals name="import_elsewhere">
+        <item quantity="one">%d already in another calendar, left there</item>
+        <item quantity="other">%d already in other calendars, left there</item>
+    </plurals>
+    <plurals name="import_done">
+        <item quantity="one">Imported %d event</item>
+        <item quantity="other">Imported %d events</item>
+    </plurals>
+    <plurals name="exported">
+        <item quantity="one">Exported %1$d event from “%2$s”</item>
+        <item quantity="other">Exported %1$d events from “%2$s”</item>
+    </plurals>
+    <string name="export_ics">Export as .ics</string>
+    <string name="share_event">Share</string>
+
+    <string name="add_local">Calendar on this phone</string>
+    <string name="on_this_phone">On this phone</string>
+    <string name="calendar_remind">Remind me of its events</string>
+    <string name="color_custom">Any colour</string>
+    <string name="copied">Copied</string>
+    <string name="just_now">just now</string>
+    <plurals name="minutes_ago">
+        <item quantity="one">%d min ago</item>
+        <item quantity="other">%d min ago</item>
+    </plurals>
+    <plurals name="hours_ago">
+        <item quantity="one">%d hour ago</item>
+        <item quantity="other">%d hours ago</item>
+    </plurals>
+    <plurals name="days_ago">
+        <item quantity="one">%d day ago</item>
+        <item quantity="other">%d days ago</item>
+    </plurals>
+
+    <string name="subscribe_title">Subscribe by address</string>
+    <string name="subscribe_row_sum">Holidays, fixtures, a school or team calendar: any webcal or .ics link</string>
+    <string name="subscribe_address">Address</string>
+    <string name="subscribe_address_sum">A webcal:// or .ics link. Google Calendar’s public or secret iCal address works too.</string>
+    <string name="subscribe_check">Check</string>
+    <string name="subscribe_found">Found</string>
+    <string name="subscribe_remind">Remind me of these events</string>
+    <string name="subscribe_remind_sum">Off: they show, but never ring. Uses the file’s own reminders.</string>
+    <string name="subscribe_go">Subscribe</string>
+    <string name="subscribed">Subscribed to “%s”</string>
+    <string name="unsubscribe">Unsubscribe</string>
+    <string name="unsubscribe_sum">Removes the calendar and its events from this phone</string>
+    <string name="unsubscribe_confirm">Unsubscribe from “%s”? Its events leave this phone; subscribing again brings them back.</string>
+    <string name="unsubscribed">Unsubscribed from “%s”</string>
+
+    <string name="sync_title">Sync Health</string>
+    <string name="sync_row_sum">%d subscriptions: when each last came in, and what went wrong</string>
+    <string name="sync_none">No calendars come from elsewhere yet. Subscribe to one by its address, or connect an account when that arrives.</string>
+    <string name="sync_all">Sync all now</string>
+    <string name="sync_state">State</string>
+    <string name="sync_running">Syncing…</string>
+    <string name="sync_ok">Up to date as of %s</string>
+    <string name="sync_never">Not synced yet</string>
+    <string name="sync_problem">Last sync failed</string>
+    <string name="sync_ago">Updated %s</string>
+    <string name="sync_next">Next check</string>
+    <string name="sync_due_now">Due now</string>
+    <string name="sync_now">Sync now</string>
+    <string name="sync_now_go">Sync</string>
+    <string name="sync_done">Synced</string>
+    <string name="sync_failed">Sync failed</string>
+    <string name="sync_unchanged">No change</string>
+    <string name="sync_counts">%1$d added, %2$d changed, %3$d removed</string>
+    <string name="sync_log">Recent syncs of %s</string>
+    <string name="sync_use_new">Use the smaller file</string>
+    <string name="sync_use_new_sum">The file now has %d events, far fewer than before. If that is right, use it; if not, keep waiting.</string>
+    <string name="sync_use_new_go">Use it</string>
 </resources>

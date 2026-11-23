@@ -1,19 +1,21 @@
 package com.wasimaster.wmcalendar.ui.calendars
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,42 +32,104 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.wasimaster.wmcalendar.BuildConfig
 import com.wasimaster.wmcalendar.R
+import com.wasimaster.wmcalendar.Wiring
+import com.wasimaster.wmcalendar.engine.AlertOwner
 import com.wasimaster.wmcalendar.engine.Collection
 import com.wasimaster.wmcalendar.engine.SourceKind
+import com.wasimaster.wmcalendar.engine.ics.IcsCodec
 import com.wasimaster.wmcalendar.ui.LocalHost
-import com.wasimaster.wmcalendar.ui.editor.EVENT_COLORS
+import com.wasimaster.wmcalendar.ui.common.CALENDAR_COLORS
+import com.wasimaster.wmcalendar.ui.common.ColorPicker
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Event
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.FileDownload
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Link
 import com.wasimaster.wmsuite.settings.SettingsGroup
 import com.wasimaster.wmsuite.settings.WmRow
 import com.wasimaster.wmsuite.settings.WmScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Duration
+import java.time.Instant
 
-/** Calendars: add, rename, recolour, delete (with undo). Anything that can be added can be changed and removed here. */
+/**
+ * Calendars: add one (on this phone, by address, or from a file), rename, recolour, export,
+ * delete or unsubscribe. Anything that can be added can be changed and removed here.
+ */
 @Composable
-fun CalendarsScreen(onBack: () -> Unit) {
+fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
     val host = LocalHost.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val calendars by host.store.collections.collectAsState()
     val accounts by host.store.accounts.collectAsState()
     var editing by remember { mutableStateOf<Collection?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf<Collection?>(null) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        // The root sees it and opens the import screen.
+        Wiring.pendingImport.value = uri
+    }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
+        val c = exporting ?: return@rememberLauncherForActivityResult
+        exporting = null
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val r = runCatching {
+                val series = host.store.exportSeries(listOf(c.id))
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(IcsCodec.encode(series, c.title, c.shownColor).toByteArray()) }
+                }
+                series.size
+            }
+            host.say(r.fold({ context.resources.getQuantityString(R.plurals.exported, it, it, c.title) }, { it.message ?: "" }))
+        }
+    }
     WmScreen(
         title = stringResource(R.string.calendars), onBack = onBack, route = "calendars",
         fab = {
-            FloatingActionButton(onClick = {
-                val account = accounts.firstOrNull { it.kind == SourceKind.LOCAL }?.id ?: host.store.localAccount(host.context.getString(R.string.starter_account))
-                editing = Collection(accountId = account, source = SourceKind.LOCAL, name = "", color = EVENT_COLORS[calendars.size % EVENT_COLORS.size].first.toInt())
-            }) { Icon(Icons.Outlined.Add, stringResource(R.string.add_calendar)) }
+            Box {
+                FloatingActionButton(onClick = { menu = true }) { Icon(Icons.Outlined.Add, stringResource(R.string.add_calendar)) }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.add_local)) }, leadingIcon = { Icon(Icons.Outlined.Event, null) }, onClick = {
+                        menu = false
+                        val account = accounts.firstOrNull { it.kind == SourceKind.LOCAL }?.id ?: host.store.localAccount(context.getString(R.string.starter_account))
+                        editing = Collection(accountId = account, source = SourceKind.LOCAL, name = "", color = CALENDAR_COLORS[(calendars.size * 5) % CALENDAR_COLORS.size].first.toInt())
+                    })
+                    if (!BuildConfig.OFFLINE) DropdownMenuItem(text = { Text(stringResource(R.string.subscribe_title)) }, leadingIcon = { Icon(Icons.Outlined.Link, null) }, onClick = {
+                        menu = false
+                        open("subscribe")
+                    })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.import_file)) }, leadingIcon = { Icon(Icons.Outlined.FileDownload, null) }, onClick = {
+                        menu = false
+                        pickFile.launch(arrayOf("text/calendar", "text/x-vcalendar", "application/ics", "application/zip", "application/octet-stream", "*/*"))
+                    })
+                }
+            }
         },
     ) {
         for ((accountId, list) in calendars.groupBy { it.accountId }) {
-            SettingsGroup(accounts.firstOrNull { it.id == accountId }?.label ?: "") {
+            val account = accounts.firstOrNull { it.id == accountId }
+            SettingsGroup(account?.label ?: "") {
                 for (c in list) item(key = c.id) {
+                    val sub = c.source == SourceKind.ICS_URL
+                    val subtitle = when {
+                        sub && account?.lastError != null -> stringResource(R.string.sync_problem)
+                        sub && account?.lastSuccess != null -> stringResource(R.string.sync_ago, ago(account.lastSuccess!!))
+                        c.source == SourceKind.LOCAL -> stringResource(R.string.on_this_phone)
+                        else -> null
+                    }
                     WmRow(
                         title = c.title,
-                        subtitle = null,
+                        subtitle = subtitle,
                         leading = { Box(Modifier.size(20.dp).clip(CircleShape).background(Color(c.shownColor))) },
                         onClick = { editing = c },
                     )
@@ -73,47 +137,84 @@ fun CalendarsScreen(onBack: () -> Unit) {
             }
         }
     }
-    editing?.let { c -> CalendarDialog(c, canDelete = c.id != 0L && calendars.size > 1, onDone = { next ->
-        editing = null
-        if (next != null) scope.launch { host.store.saveCollection(next) }
-    }, onDelete = {
-        editing = null
-        scope.launch { host.offerUndo(host.store.deleteCollection(c.id)) }
-    }) }
+    editing?.let { c ->
+        CalendarDialog(
+            c, canDelete = c.id != 0L && (c.source != SourceKind.LOCAL || calendars.count { it.source == SourceKind.LOCAL } > 1),
+            onDone = { next ->
+                editing = null
+                if (next != null) scope.launch { host.store.saveCollection(next) }
+            },
+            onDelete = {
+                editing = null
+                if (c.source == SourceKind.ICS_URL) scope.launch {
+                    host.store.accountStore.remove(c.accountId)
+                    host.say(context.getString(R.string.unsubscribed, c.title))
+                } else scope.launch { host.offerUndo(host.store.deleteCollection(c.id)) }
+            },
+            onExport = {
+                editing = null
+                exporting = c
+                export.launch(c.title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifEmpty { "calendar" } + ".ics")
+            },
+            onSync = { editing = null; open("sync") },
+        )
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** "5 min", "3 h", "2 days". */
 @Composable
-private fun CalendarDialog(c: Collection, canDelete: Boolean, onDone: (Collection?) -> Unit, onDelete: () -> Unit) {
+private fun ago(t: Instant): String {
+    val d = Duration.between(t, Instant.now())
+    return when {
+        d.toMinutes() < 1 -> stringResource(R.string.just_now)
+        d.toMinutes() < 60 -> pluralStringResource(R.plurals.minutes_ago, d.toMinutes().toInt(), d.toMinutes().toInt())
+        d.toHours() < 48 -> pluralStringResource(R.plurals.hours_ago, d.toHours().toInt(), d.toHours().toInt())
+        else -> pluralStringResource(R.plurals.days_ago, d.toDays().toInt(), d.toDays().toInt())
+    }
+}
+
+@Composable
+private fun CalendarDialog(c: Collection, canDelete: Boolean, onDone: (Collection?) -> Unit, onDelete: () -> Unit, onExport: () -> Unit, onSync: () -> Unit) {
     var name by remember { mutableStateOf(c.title) }
     var color by remember { mutableStateOf(c.shownColor) }
+    var remind by remember { mutableStateOf(c.alertOwner == AlertOwner.WM) }
     var confirm by remember { mutableStateOf(false) }
+    val sub = c.source == SourceKind.ICS_URL
     AlertDialog(
         onDismissRequest = { onDone(null) },
         title = { Text(stringResource(if (c.id == 0L) R.string.add_calendar else R.string.calendar)) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.calendar_name)) })
-                FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((v, _) in EVENT_COLORS) {
-                        val on = v.toInt() == color
-                        Box(Modifier.size(34.dp).clip(CircleShape).background(Color(v)).then(if (on) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier).clickable { color = v.toInt() })
+                ColorPicker(color, { color = it }, Modifier.padding(top = 16.dp))
+                if (c.id != 0L) {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                        androidx.compose.material3.Switch(remind, { remind = it })
+                        Text(stringResource(R.string.calendar_remind), Modifier.padding(start = 12.dp).align(androidx.compose.ui.Alignment.CenterVertically))
                     }
+                    TextButton(onClick = onExport, modifier = Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.export_ics)) }
+                    if (sub) TextButton(onClick = onSync) { Text(stringResource(R.string.sync_title)) }
                 }
-                if (canDelete) TextButton(onClick = { confirm = true }, modifier = Modifier.padding(top = 12.dp)) { Text(stringResource(R.string.delete_calendar), color = MaterialTheme.colorScheme.error) }
+                if (canDelete) TextButton(onClick = { confirm = true }) {
+                    Text(stringResource(if (sub) R.string.unsubscribe else R.string.delete_calendar), color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(enabled = name.isNotBlank(), onClick = {
-                onDone(if (c.id == 0L) c.copy(name = name.trim(), color = color) else c.copy(nameOverride = name.trim().takeIf { it != c.name }, colorOverride = color.takeIf { it != c.color }))
+                val owner = if (remind) AlertOwner.WM else AlertOwner.NONE
+                onDone(
+                    if (c.id == 0L) c.copy(name = name.trim(), color = color)
+                    else c.copy(nameOverride = name.trim().takeIf { it != c.name }, colorOverride = color.takeIf { it != c.color }, alertOwner = owner),
+                )
             }) { Text(stringResource(R.string.save)) }
         },
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text(stringResource(R.string.cancel)) } },
     )
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        text = { Text(stringResource(R.string.delete_calendar_confirm, c.title)) },
-        confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text(stringResource(R.string.delete)) } },
+        text = { Text(stringResource(if (sub) R.string.unsubscribe_confirm else R.string.delete_calendar_confirm, c.title)) },
+        confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text(stringResource(if (sub) R.string.unsubscribe else R.string.delete), color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.cancel)) } },
     )
 }

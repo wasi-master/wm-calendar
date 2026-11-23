@@ -43,6 +43,8 @@ import com.wasimaster.wmcalendar.settings.Looks
 import com.wasimaster.wmcalendar.settings.Page
 import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.ui.LocalHost
+import com.wasimaster.wmcalendar.ui.files.BackupRows
+import com.wasimaster.wmcalendar.ui.files.SyncRows
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.RestartAlt
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Search
 import com.wasimaster.wmsuite.settings.ActionRow
@@ -108,13 +110,19 @@ fun SettingsPageScreen(page: Page, onBack: () -> Unit, open: (String) -> Unit) {
         for ((group, list) in groups) {
             SettingsGroup(stringResource(group)) {
                 for (s in list) {
-                    if (s.control is Control.Custom && s.key != S.secondZone.key) continue
+                    if (s.control is Control.Custom && s.key != S.secondZone.key && s.key != S.backupFolder.key) continue
                     item(visible = p.visible(s), level = s.level) { AutoRow(s) }
                 }
             }
         }
         if (page == Page.NOTIFICATIONS) SettingsGroup(stringResource(R.string.health_title)) {
             item { NavRow(title = stringResource(R.string.health_title), subtitle = stringResource(R.string.health_row_sum), route = "health") { open("health") } }
+        }
+        if (page == Page.SYNC) SyncRows(open)
+        if (page == Page.BACKUP) BackupRows(open)
+        if (page == Page.SYNC || page == Page.BACKUP) androidx.compose.runtime.DisposableEffect(Unit) {
+            // Wi-Fi only, and backup timing, apply to the background jobs as soon as the page is left.
+            onDispose { com.wasimaster.wmcalendar.sync.Jobs.schedule(context) }
         }
         if (page == Page.ABOUT) AboutRows()
     }
@@ -158,6 +166,7 @@ fun AutoRow(s: Setting<*>) {
         }
         Control.Custom -> when (s.key) {
             S.secondZone.key -> ZoneRow(s as Setting<String>, title, summary)
+            S.backupFolder.key -> com.wasimaster.wmcalendar.ui.files.BackupFolderRow()
         }
     }
 }
@@ -221,7 +230,7 @@ fun SettingsSearchScreen(open: (String) -> Unit, onBack: () -> Unit) {
     val p = LocalHost.current.prefs
     var q by remember { mutableStateOf("") }
     val index = remember {
-        S.all.filter { it.control !is Control.Custom || it.key == S.secondZone.key }.map { s ->
+        S.all.filter { it.control !is Control.Custom || it.key == S.secondZone.key || it.key == S.backupFolder.key }.map { s ->
             val words = buildList {
                 add(context.getString(s.title))
                 if (s.summary != 0) add(context.getString(s.summary))

@@ -10,7 +10,7 @@ tasks.register("unitTests") {
     group = "verification"
     description = "Runs the unit tests of every module."
     dependsOn(
-        ":engine:test", ":data:test",
+        ":engine:test", ":data:test", ":sync:test",
         ":platform:testDebugUnitTest", ":prefs:testDebugUnitTest", ":reminders:testDebugUnitTest", ":ui:kit:testDebugUnitTest", ":ui:grids:testDebugUnitTest",
         ":app:testDebugUnitTest",
     )

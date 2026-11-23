@@ -9,6 +9,9 @@ import com.wasimaster.wmcalendar.prefs.PrefStore
 import com.wasimaster.wmcalendar.reminders.ReminderConfig
 import com.wasimaster.wmcalendar.reminders.Reminders
 import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmcalendar.sync.Jobs
+import com.wasimaster.wmcalendar.sync.OkHttp
+import com.wasimaster.wmcalendar.sync.SyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -40,6 +43,9 @@ class CalendarApp : Application() {
             store.ensureStarterCalendar(getString(R.string.starter_account), getString(R.string.starter_calendar), 0xFF1E5BC6.toInt())
             runCatching { Reminders.rearm(this@CalendarApp, "start") }
             Reminders.scheduleAudit(this@CalendarApp)
+            // A setup the app was killed in the middle of leaves nothing behind.
+            runCatching { store.accountStore.sweepUnfinished() }
+            Jobs.schedule(this@CalendarApp)
             // Every change to events re-plans reminders, once the burst of a drag or an import settles.
             store.changes.drop(1).debounce(1200).collect { runCatching { Reminders.rearm(this@CalendarApp, "change") } }
         }
@@ -52,7 +58,19 @@ object Wiring {
     /** An event a notification asked to open: the item and its occurrence's wall time. */
     val pendingOpen = MutableStateFlow<Pair<Long, LocalDateTime?>?>(null)
 
+    /** A calendar file or backup another app asked to open. */
+    val pendingImport = MutableStateFlow<android.net.Uri?>(null)
+
+    /** A webcal address another app asked to subscribe to. */
+    val pendingSubscribe = MutableStateFlow<String?>(null)
+
+    @Volatile private var engine: SyncEngine? = null
+
     fun store(context: Context): CalendarStore = CalendarDb.store(context)
+
+    fun sync(context: Context): SyncEngine = engine ?: synchronized(this) {
+        engine ?: SyncEngine(store(context), OkHttp()).also { engine = it }
+    }
 
     fun prefs(context: Context): PrefStore = prefs ?: synchronized(this) {
         prefs ?: PrefStore(context.applicationContext, S).also { prefs = it }

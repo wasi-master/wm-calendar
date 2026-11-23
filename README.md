@@ -29,6 +29,16 @@ WM Calendar rings its own reminders instead of leaving them to the system.
 
 **Reminder Health** (Settings, Notifications) reads every switch on the phone that can silence or delay a reminder: notification permission, reminder types turned off, exact alarms, full screen permission, battery optimisation, background restriction and Android's standby ranking. Each one opens the system screen that fixes it. On phones whose maker adds its own app killer, it links to the steps for that maker. It can send a real test reminder and shows how late it rang, and it lists the next reminders and what rang recently.
 
+## Files, subscriptions and backups
+
+- **Import** any .ics file: from a mail, a browser, a file manager or Settings. Before anything is written it shows how many events the file holds, which are already here, and what will be added or updated. An event imported twice is not doubled, because events are matched by their ID. One Undo takes an import back.
+- **Export** any calendar as an .ics file, or **share** one event, which other calendar apps can add.
+- Files from Google, Outlook, Apple, Thunderbird and Nextcloud read correctly, including Outlook's Windows time zone names and vendor-prefixed zone names. What WM Calendar does not use itself (extra attendee details, vendor properties, e-mail alarms) is kept and written back out unchanged.
+- **Subscribe** to a calendar by its address (webcal or https): holidays, fixtures, a school's term dates, a published work calendar. The address is checked first, so you see the calendar's name and events before subscribing, and a link to a web page instead of a calendar says so. A Google Calendar embed link is turned into its calendar file. Each subscription has its own refresh interval, and is only downloaded again when the server says it changed. Its events do not ring unless you ask them to.
+- If a subscription's file suddenly loses most of its events, the old copy is kept until you choose; a server's bad day does not empty a calendar.
+- **Sync Health** (Settings, Sync and subscriptions) shows for each subscription when it last came in, what went wrong if anything, when it is next due, and a log of every run. A failing one waits longer each time before trying again.
+- **Backups** go to a folder you choose, daily or weekly, keeping as many as you set. Each backup is a zip of plain .ics files plus your settings, so it opens in any calendar app. Each copy is read back and checked before older ones are deleted. Restoring brings calendars back into calendars of the same name and leaves everything already here alone.
+
 ## First run
 
 A single page asks for what reminders need, which calendar new events go to, and how many settings to show. Each part can be skipped and changed later.

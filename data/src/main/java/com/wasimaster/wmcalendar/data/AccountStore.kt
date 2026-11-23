@@ -1,0 +1,104 @@
+package com.wasimaster.wmcalendar.data
+
+import com.wasimaster.wmcalendar.engine.AccountState
+import com.wasimaster.wmcalendar.engine.Collection
+import com.wasimaster.wmcalendar.engine.SourceKind
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import java.time.Instant
+
+/** One run of one account's sync, for Sync Health. */
+data class SyncRun(
+    val accountId: Long,
+    val at: Instant,
+    val ok: Boolean,
+    val message: String?,
+    val added: Int = 0,
+    val updated: Int = 0,
+    val removed: Int = 0,
+    val durationMs: Long = 0,
+)
+
+/**
+ * Accounts' own records: the settings a source keeps (an address, a validator, an interval)
+ * and the log of their runs. Kept beside the store, under the same database.
+ */
+class AccountStore(private val sql: Sql, private val store: CalendarStore, private val clock: () -> Instant = Instant::now) {
+
+    fun extra(accountId: Long): Map<String, String> {
+        val text = sql.one("SELECT extra FROM account WHERE id = ?", accountId) { it.string(0) } ?: return emptyMap()
+        return runCatching { Json.parseToJsonElement(text).jsonObject.mapValues { (it.value as? JsonPrimitive)?.content ?: it.value.toString() } }.getOrDefault(emptyMap())
+    }
+
+    fun setExtra(accountId: Long, values: Map<String, String?>) = sql.transaction {
+        val next = extra(accountId).toMutableMap()
+        for ((k, v) in values) if (v == null) next.remove(k) else next[k] = v
+        sql.exec("UPDATE account SET extra = ? WHERE id = ?", JsonObject(next.mapValues { JsonPrimitive(it.value) }).toString(), accountId)
+    }
+
+    /** Records how a run went, and the account's state after it. */
+    fun record(run: SyncRun) {
+        sql.transaction {
+            sql.exec(
+                "INSERT INTO sync_log(account_id, ts, ok, message, added, updated, removed, duration_ms) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                run.accountId, run.at.toEpochMilli(), run.ok, run.message, run.added, run.updated, run.removed, run.durationMs,
+            )
+            if (run.ok) sql.exec("UPDATE account SET last_success = ?, last_error = NULL, state = 'OK' WHERE id = ?", run.at.toEpochMilli(), run.accountId)
+            else sql.exec("UPDATE account SET last_error = ? WHERE id = ?", run.message, run.accountId)
+            // A hundred runs per account is plenty to see a pattern.
+            sql.exec(
+                "DELETE FROM sync_log WHERE account_id = ? AND id NOT IN (SELECT id FROM sync_log WHERE account_id = ? ORDER BY id DESC LIMIT 100)",
+                run.accountId, run.accountId,
+            )
+        }
+        store.reloadAccounts()
+    }
+
+    fun log(accountId: Long, limit: Int = 30): List<SyncRun> = sql.query(
+        "SELECT account_id, ts, ok, message, added, updated, removed, duration_ms FROM sync_log WHERE account_id = ? ORDER BY id DESC LIMIT ?", accountId, limit,
+    ) { SyncRun(it.long(0), Instant.ofEpochMilli(it.long(1)), it.long(2) != 0L, it.string(3), it.int(4), it.int(5), it.int(6), it.long(7)) }
+
+    fun setState(accountId: Long, state: AccountState) {
+        sql.exec("UPDATE account SET state = ? WHERE id = ?", state.name, accountId)
+        store.reloadAccounts()
+    }
+
+    /**
+     * Adds an account and its one calendar together. If either cannot be written, neither is:
+     * a failed setup leaves nothing behind.
+     */
+    suspend fun addWithCalendar(kind: SourceKind, label: String, baseUrl: String, extra: Map<String, String>, calendar: (Long) -> Collection): Pair<Long, Long> {
+        val accountId = sql.transaction {
+            sql.insert(
+                "INSERT INTO account(kind, label, base_url, state, extra) VALUES(?, ?, ?, 'SETUP', ?)",
+                kind.name, label, baseUrl, JsonObject(extra.mapValues { JsonPrimitive(it.value) }).toString(),
+            )
+        }
+        return try {
+            val cid = store.saveCollection(calendar(accountId), actor = "setup")
+            sql.exec("UPDATE account SET state = 'OK' WHERE id = ?", accountId)
+            store.reloadAccounts()
+            accountId to cid
+        } catch (t: Throwable) {
+            remove(accountId)
+            throw t
+        }
+    }
+
+    /** Removes an account, its calendars and their events, and its log. */
+    suspend fun remove(accountId: Long) {
+        for (c in store.collections.value.filter { it.accountId == accountId }) store.deleteCollection(c.id, actor = "setup")
+        sql.transaction {
+            sql.exec("DELETE FROM sync_log WHERE account_id = ?", accountId)
+            sql.exec("DELETE FROM account WHERE id = ?", accountId)
+        }
+        store.reloadAccounts()
+    }
+
+    /** Accounts left half made by a setup that never finished (the app was killed mid-way). */
+    suspend fun sweepUnfinished() {
+        sql.query("SELECT id FROM account WHERE state = 'SETUP'") { it.long(0) }.forEach { remove(it) }
+    }
+}

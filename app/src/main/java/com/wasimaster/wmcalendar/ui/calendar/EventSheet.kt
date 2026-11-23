@@ -82,6 +82,7 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Delete
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Edit
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Group
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.History
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Share
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.LocationOn
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.MoreVert
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Notes
@@ -191,6 +192,11 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                         if (!i.readOnly) DropdownMenuItem(text = { Text(stringResource(R.string.move_to_calendar)) }, leadingIcon = { Icon(Icons.Outlined.SwapHoriz, null) }, onClick = {
                             more = false
                             moveMenu = true
+                        })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.share_event)) }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
+                            more = false
+                            val summary = (i.title.ifBlank { context.getString(R.string.no_title) }) + "\n" + timeRange(i, use24) + (if (i.location.isNotBlank()) "\n" + i.location else "")
+                            scope.launch { com.wasimaster.wmcalendar.ui.files.Files.shareSeries(context, host.store, i.masterId, summary) }
                         })
                         DropdownMenuItem(text = { Text(stringResource(R.string.history)) }, leadingIcon = { Icon(Icons.Outlined.History, null) }, onClick = {
                             more = false

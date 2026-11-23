@@ -17,6 +17,9 @@ import com.wasimaster.wmcalendar.engine.Route
 import com.wasimaster.wmcalendar.engine.SourceKind
 import com.wasimaster.wmcalendar.engine.TimeSpec
 import com.wasimaster.wmcalendar.engine.UndoToken
+import com.wasimaster.wmcalendar.engine.ics.IcsSeries
+import com.wasimaster.wmcalendar.engine.ics.ImportMode
+import com.wasimaster.wmcalendar.engine.ics.ImportResult
 import com.wasimaster.wmcalendar.engine.wallMillis
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +75,12 @@ class CalendarStore(
     }
 
     // ---- reading ----
+
+    /** Re-reads the account list after its rows changed outside a mutation. */
+    fun reloadAccounts() = reloadLists()
+
+    /** Sources' settings and sync logs. */
+    val accountStore: AccountStore by lazy { AccountStore(sql, this, clock) }
 
     private fun reloadLists() {
         _accounts.value = sql.query("SELECT ${Rows.ACCOUNT_COLUMNS} FROM account ORDER BY id") { Rows.account(it) }
@@ -479,6 +488,125 @@ class CalendarStore(
         sql.exec("UPDATE collection SET visible = ? WHERE id = ?", visible, id)
         reloadLists()
     }
+
+    // ---- files and subscriptions ----
+
+    /** The series with [uid], wherever it is: its master's id and calendar. */
+    private fun findSeries(uid: String): Pair<Long, Long>? =
+        sql.one("SELECT id, collection_id FROM item WHERE uid = ? AND master_id IS NULL AND deleted = 0 ORDER BY id LIMIT 1", uid) { it.long(0) to it.long(1) }
+
+    private fun normal(i: Item) = i.copy(id = 0, collectionId = 0, masterId = null, created = null, modified = null)
+
+    private fun sameSeries(masterId: Long, incoming: IcsSeries): Boolean {
+        val (m, o) = seriesNow(masterId)
+        if (normal(m) != normal(incoming.master)) return false
+        val mine = o.associateBy { it.recurrenceId!!.local }
+        return mine.size == incoming.overrides.size && incoming.overrides.all { x -> mine[x.recurrenceId!!.local]?.let { normal(it) == normal(x) } == true }
+    }
+
+    private enum class Fate { ADD, UPDATE, SAME, ELSEWHERE }
+
+    private fun fate(collectionId: Long, s: IcsSeries, mode: ImportMode): Pair<Fate, Long?> {
+        if (mode == ImportMode.KEEP_BOTH) return Fate.ADD to null
+        val (id, coll) = findSeries(s.uid) ?: return Fate.ADD to null
+        return when {
+            sameSeries(id, s) && coll == collectionId -> Fate.SAME to id
+            coll != collectionId && mode == ImportMode.SKIP_EXISTING -> Fate.ELSEWHERE to id
+            coll != collectionId -> Fate.UPDATE to id
+            mode == ImportMode.SKIP_EXISTING -> Fate.SAME to id
+            else -> Fate.UPDATE to id
+        }
+    }
+
+    /** What importing [series] into [collectionId] would do, without doing it. */
+    suspend fun previewImport(collectionId: Long, series: List<IcsSeries>, mode: ImportMode): ImportResult = withContext(io) {
+        val fates = series.map { fate(collectionId, it, mode).first }
+        ImportResult(
+            added = fates.count { it == Fate.ADD }, updated = fates.count { it == Fate.UPDATE },
+            same = fates.count { it == Fate.SAME }, elsewhere = fates.count { it == Fate.ELSEWHERE },
+        )
+    }
+
+    /** Imports [series] into [collectionId] as one undoable step. */
+    suspend fun import(collectionId: Long, series: List<IcsSeries>, mode: ImportMode, label: String, actor: String = "import"): Pair<ImportResult, UndoToken?> = withContext(io) {
+        var r = ImportResult()
+        if (series.isEmpty()) return@withContext r to null
+        val (_, token) = mutate(actor, label) {
+            for (s in series) {
+                val (fate, existing) = fate(collectionId, s, mode)
+                when (fate) {
+                    Fate.SAME, Fate.ELSEWHERE -> r = if (fate == Fate.SAME) r.copy(same = r.same + 1) else r.copy(elsewhere = r.elsewhere + 1)
+                    Fate.ADD -> {
+                        val uid = if (mode == ImportMode.KEEP_BOTH && findSeries(s.uid) != null) EditPlanner.newUid() else s.uid
+                        writeSeries(this, collectionId, s, uid, null)
+                        r = r.copy(added = r.added + 1)
+                    }
+                    Fate.UPDATE -> {
+                        writeSeries(this, collectionId, s, s.uid, existing)
+                        r = r.copy(updated = r.updated + 1)
+                    }
+                }
+            }
+        }
+        r to token.takeIf { r.added + r.updated > 0 }
+    }
+
+    /** Writes one series: a new one, or over the series [existing], keeping its id so reminders and history follow. */
+    private fun writeSeries(tx: Tx, collectionId: Long, s: IcsSeries, uid: String, existing: Long?): Long {
+        val id = if (existing == null) {
+            tx.insert(s.master.copy(id = 0, collectionId = collectionId, uid = uid, masterId = null, recurrenceId = null))
+        } else {
+            overridesOf(existing).forEach { tx.delete(it.id) }
+            tx.update(s.master.copy(id = existing, collectionId = collectionId, uid = uid, masterId = null, recurrenceId = null))
+            existing
+        }
+        if (s.master.isRecurring) for (o in s.overrides) tx.insert(o.copy(id = 0, collectionId = collectionId, uid = uid, masterId = id))
+        return id
+    }
+
+    /**
+     * Makes [collectionId] hold exactly [series], changing only what differs: the way a
+     * subscription is refreshed. Not offered as an undo, since the next refresh would redo it.
+     */
+    suspend fun replaceContents(collectionId: Long, series: List<IcsSeries>, label: String, actor: String = "sync"): ImportResult = withContext(io) {
+        var r = ImportResult()
+        mutate(actor, label) {
+            val incoming = series.associateBy { it.uid }
+            val mine = sql.query("SELECT id, uid FROM item WHERE collection_id = ? AND master_id IS NULL AND deleted = 0", collectionId) { it.long(0) to (it.string(1) ?: "") }
+            for ((id, uid) in mine) if (uid !in incoming) {
+                overridesOf(id).forEach { delete(it.id) }
+                delete(id)
+                r = r.copy(removed = r.removed + 1)
+            }
+            val byUid = mine.associate { it.second to it.first }
+            for (s in series) {
+                val existing = byUid[s.uid]
+                when {
+                    existing == null -> {
+                        // The same UID in another calendar is another copy; this one stays apart.
+                        writeSeries(this, collectionId, s, s.uid, null); r = r.copy(added = r.added + 1)
+                    }
+                    sameSeries(existing, s) -> r = r.copy(same = r.same + 1)
+                    else -> {
+                        writeSeries(this, collectionId, s, s.uid, existing); r = r.copy(updated = r.updated + 1)
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    /** Every series in [collectionIds], ready to write to a file. */
+    suspend fun exportSeries(collectionIds: Iterable<Long>): List<IcsSeries> = withContext(io) {
+        collectionIds.flatMap { cid ->
+            sql.query("SELECT id FROM item WHERE collection_id = ? AND master_id IS NULL AND deleted = 0 ORDER BY start_local", cid) { it.long(0) }
+                .mapNotNull { id -> loadItem(id)?.let { IcsSeries(it, overridesOf(id)) } }
+        }
+    }
+
+    /** How many series [collectionId] holds. */
+    fun seriesCount(collectionId: Long): Int =
+        sql.long("SELECT COUNT(*) FROM item WHERE collection_id = ? AND master_id IS NULL AND deleted = 0", collectionId)?.toInt() ?: 0
 
     // ---- accounts ----
 

@@ -31,6 +31,7 @@ includeBuild("vendor/wm-suite")
 // Plain Kotlin, no Android: the calendar's logic and its store.
 include(":engine")
 include(":data")
+include(":sync")
 
 // Android libraries.
 include(":platform")

@@ -115,6 +115,7 @@ dependencies {
     implementation(project(":data"))
     implementation(project(":platform"))
     implementation(project(":reminders"))
+    implementation(project(":sync"))
     implementation(project(":prefs"))
     implementation(project(":ui:kit"))
     implementation(project(":ui:grids"))
@@ -124,6 +125,7 @@ dependencies {
     implementation("com.wasimaster.wmsuite:settings-ui")
     implementation("com.wasimaster.wmsuite:icons")
     implementation("com.wasimaster.wmsuite:calendar-core")
+    implementation("com.wasimaster.wmsuite:sinks")
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

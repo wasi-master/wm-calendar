@@ -1,0 +1,63 @@
+package com.wasimaster.wmcalendar.ui.files
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import com.wasimaster.wmcalendar.R
+import com.wasimaster.wmcalendar.data.CalendarStore
+import com.wasimaster.wmcalendar.engine.ics.IcsCodec
+import com.wasimaster.wmcalendar.engine.ics.IcsSeries
+import java.io.File
+import java.io.IOException
+
+/** Files in and out: reading what another app hands over, and sharing events as .ics. */
+object Files {
+    private const val MAX = 50L * 1024 * 1024
+
+    /** Reads [uri] whole, up to 50 MB. */
+    fun read(context: Context, uri: Uri): ByteArray {
+        val stream = context.contentResolver.openInputStream(uri) ?: throw IOException(context.getString(R.string.file_unreadable))
+        return stream.use { s ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val n = s.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > MAX) throw IOException(context.getString(R.string.file_too_big))
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
+    }
+
+    /** The name the file was given, for showing. */
+    fun name(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment
+
+    fun isZip(bytes: ByteArray) = bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+
+    /** Shares one event (with its changed occurrences) as an .ics file other calendars can add. */
+    suspend fun shareSeries(context: Context, store: CalendarStore, masterId: Long, summary: String) {
+        val (m, o) = store.series(masterId) ?: return
+        val text = IcsCodec.encode(listOf(IcsSeries(m, o)))
+        val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val file = File(dir, (m.title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifEmpty { "event" }).take(60) + ".ics")
+        file.writeText(text)
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+        val send = Intent(Intent.ACTION_SEND).setType("text/calendar")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_TEXT, summary)
+            .putExtra(Intent.EXTRA_SUBJECT, m.title)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(m.title, uri)
+        context.startActivity(Intent.createChooser(send, context.getString(R.string.share_event)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}

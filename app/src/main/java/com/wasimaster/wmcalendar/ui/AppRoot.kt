@@ -53,6 +53,9 @@ import com.wasimaster.wmcalendar.Wiring
 import com.wasimaster.wmcalendar.engine.DayRange
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.ui.health.HealthScreen
+import com.wasimaster.wmcalendar.ui.files.ImportScreen
+import com.wasimaster.wmcalendar.ui.files.SubscribeScreen
+import com.wasimaster.wmcalendar.ui.files.SyncHealthScreen
 import com.wasimaster.wmcalendar.ui.onboarding.WelcomeScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
@@ -98,6 +101,13 @@ private fun Graph() {
     val host = LocalHost.current
     val motion = LocalMotion.current
     val start = remember { if (host.prefs[S.onboarded]) "calendar" else "welcome" }
+    // A file or a webcal link another app handed over.
+    LaunchedEffect(Unit) {
+        Wiring.pendingImport.filterNotNull().collect { nav.navigate("import") }
+    }
+    LaunchedEffect(Unit) {
+        Wiring.pendingSubscribe.filterNotNull().collect { nav.navigate("subscribe") }
+    }
     // A tapped reminder: find its occurrence and open it over the calendar.
     LaunchedEffect(Unit) {
         Wiring.pendingOpen.filterNotNull().collect { (id, occ) ->
@@ -151,7 +161,10 @@ private fun Graph() {
                 val host = LocalHost.current
                 SearchScreen(onBack = { nav.popBackStack() }, onOpen = { host.openRequest = it; nav.popBackStack() })
             }
-            composable("calendars") { CalendarsScreen(onBack = { nav.popBackStack() }) }
+            composable("calendars") { CalendarsScreen(onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
+            composable("import") { ImportScreen(onBack = { nav.popBackStack() }) }
+            composable("subscribe") { SubscribeScreen(onBack = { nav.popBackStack() }) }
+            composable("sync") { SyncHealthScreen(onBack = { nav.popBackStack() }, onSubscribe = { nav.navigate("subscribe") }) }
             composable("history/{uid}") { e -> HistoryScreen(e.arguments?.getString("uid").orEmpty(), onBack = { nav.popBackStack() }) }
             composable("settings") { SettingsHome(open = { nav.navigate(it) }, onBack = { nav.popBackStack() }) }
             composable("settings/search") { SettingsSearchScreen(open = { nav.navigate(it) }, onBack = { nav.popBackStack() }) }

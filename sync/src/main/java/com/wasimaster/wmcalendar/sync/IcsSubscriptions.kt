@@ -1,0 +1,163 @@
+package com.wasimaster.wmcalendar.sync
+
+import com.wasimaster.wmcalendar.data.CalendarStore
+import com.wasimaster.wmcalendar.data.SyncRun
+import com.wasimaster.wmcalendar.engine.Account
+import com.wasimaster.wmcalendar.engine.AlertOwner
+import com.wasimaster.wmcalendar.engine.Collection
+import com.wasimaster.wmcalendar.engine.SourceKind
+import com.wasimaster.wmcalendar.engine.ics.IcsCalendar
+import com.wasimaster.wmcalendar.engine.ics.IcsCodec
+import java.io.IOException
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.Charset
+import java.time.Instant
+import java.time.ZoneId
+
+/** Why a fetch could not be used, in words for the person. */
+class SyncProblem(message: String, val kind: Kind) : Exception(message) {
+    enum class Kind { NETWORK, NOT_FOUND, AUTH, NOT_A_CALENDAR, SERVER, SHRANK, DUPLICATE }
+}
+
+/**
+ * Calendars read from an address (webcal, https): holidays, sports fixtures, a school's term
+ * dates, a published work calendar. Read-only here; refreshed on their own interval, and only
+ * downloaded again when the server says the file changed.
+ */
+object IcsSubscriptions {
+    const val REFRESH = "refresh_min"
+    const val ETAG = "etag"
+    const val LAST_MODIFIED = "last_modified"
+    const val FAILS = "fails"
+    const val LAST_TRY = "last_try"
+    const val HELD = "held"
+    const val COUNT = "count"
+    const val DEFAULT_REFRESH = 360
+
+    /** What an address points to, read before subscribing, to show and to name it. */
+    data class Probe(val url: String, val calendar: IcsCalendar, val etag: String?, val lastModified: String?)
+
+    /**
+     * The address to fetch: webcal and webcals read as https, a missing scheme as https, and a
+     * Google Calendar embed or settings link turned into its public calendar file.
+     */
+    fun normalise(input: String): String {
+        var s = input.trim().replace(" ", "%20")
+        s = when {
+            s.startsWith("webcals://", true) -> "https://" + s.substring(10)
+            s.startsWith("webcal://", true) -> "https://" + s.substring(9)
+            !s.contains("://") -> "https://$s"
+            else -> s
+        }
+        Regex("""calendar\.google\.com/calendar/(?:u/\d+/)?embed\?(?:.*&)?src=([^&]+)""").find(s)?.let { m ->
+            val id = URLDecoder.decode(m.groupValues[1], "UTF-8")
+            return "https://calendar.google.com/calendar/ical/" + java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20") + "/public/basic.ics"
+        }
+        return s
+    }
+
+    /** The same calendar's key whatever way its address was typed: one subscription per calendar. */
+    fun key(url: String): String {
+        val u = runCatching { URI(normalise(url)) }.getOrNull() ?: return "ics:" + url.trim().lowercase()
+        val host = (u.host ?: "").lowercase().removePrefix("www.")
+        val path = (u.rawPath ?: "").trimEnd('/')
+        return "ics:$host$path" + (u.rawQuery?.let { "?$it" } ?: "")
+    }
+
+    /** Fetches [input] once and reads it, for the subscribe screen. */
+    fun probe(http: Http, input: String, zone: ZoneId): Probe {
+        val url = normalise(input)
+        val res = fetch(http, url, emptyMap(), input.trim().startsWith("webcal://", true))
+        val body = res.body ?: throw SyncProblem("The server sent nothing", SyncProblem.Kind.SERVER)
+        return Probe(res.finalUrl, read(body, res, zone), res.header("ETag"), res.header("Last-Modified"))
+    }
+
+    private fun fetch(http: Http, url: String, headers: Map<String, String>, wasWebcal: Boolean): HttpResponse {
+        val res = try {
+            http.get(url, headers)
+        } catch (e: IOException) {
+            // webcal:// says nothing about TLS; some servers only speak plain http.
+            if (wasWebcal && url.startsWith("https://")) {
+                try {
+                    http.get("http://" + url.removePrefix("https://"), headers)
+                } catch (_: IOException) {
+                    throw SyncProblem(e.message ?: "No connection", SyncProblem.Kind.NETWORK)
+                }
+            } else throw SyncProblem(e.message ?: "No connection", SyncProblem.Kind.NETWORK)
+        }
+        when (res.code) {
+            in 200..299, 304 -> return res
+            401, 403 -> throw SyncProblem("The server refused access (${res.code}). A private calendar needs its secret address.", SyncProblem.Kind.AUTH)
+            404, 410 -> throw SyncProblem("Nothing at this address any more (${res.code})", SyncProblem.Kind.NOT_FOUND)
+            else -> throw SyncProblem("The server answered ${res.code}", SyncProblem.Kind.SERVER)
+        }
+    }
+
+    private fun read(body: ByteArray, res: HttpResponse, zone: ZoneId): IcsCalendar {
+        val charset = res.header("Content-Type")?.let { Regex("charset=([^;]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.trim() }
+            ?.let { runCatching { Charset.forName(it) }.getOrNull() } ?: Charsets.UTF_8
+        val text = String(body, charset)
+        if (!text.contains("BEGIN:VCALENDAR", ignoreCase = true) && !text.contains("BEGIN:VEVENT", ignoreCase = true)) {
+            throw SyncProblem(
+                if (text.trimStart().startsWith("<")) "This address opens a web page, not a calendar file. Look for an iCal or .ics link." else "This is not a calendar file",
+                SyncProblem.Kind.NOT_A_CALENDAR,
+            )
+        }
+        return IcsCodec.decode(text, zone)
+    }
+
+    /** Subscribes: account, calendar and first contents together, or nothing at all. */
+    suspend fun add(store: CalendarStore, probe: Probe, name: String, color: Int, refreshMinutes: Int, remind: Boolean, clock: () -> Instant = Instant::now): Long {
+        val key = key(probe.url)
+        store.collections.value.firstOrNull { it.key == key }?.let {
+            throw SyncProblem("Already subscribed, as “${it.title}”", SyncProblem.Kind.DUPLICATE)
+        }
+        val (accountId, collectionId) = store.accountStore.addWithCalendar(
+            SourceKind.ICS_URL, name, probe.url,
+            mapOf(REFRESH to refreshMinutes.toString()) + listOfNotNull(probe.etag?.let { ETAG to it }, probe.lastModified?.let { LAST_MODIFIED to it }),
+        ) { acct ->
+            Collection(
+                accountId = acct, source = SourceKind.ICS_URL, name = name, color = color, readOnly = true, key = key, remoteId = probe.url,
+                alertOwner = if (remind) AlertOwner.WM else AlertOwner.NONE,
+            )
+        }
+        try {
+            val r = store.replaceContents(collectionId, probe.calendar.series, "Subscribe to “$name”")
+            store.accountStore.setExtra(accountId, mapOf(COUNT to probe.calendar.series.size.toString(), LAST_TRY to clock().toEpochMilli().toString()))
+            store.accountStore.record(SyncRun(accountId, clock(), true, null, r.added, r.updated, r.removed))
+        } catch (t: Throwable) {
+            store.accountStore.remove(accountId)
+            throw t
+        }
+        return accountId
+    }
+
+    /**
+     * Fetches [account]'s file if it changed and makes its calendar match. A file that has
+     * suddenly lost most of its events is held, not applied, until the person says to use it:
+     * a server's bad day should not empty a calendar.
+     */
+    suspend fun refresh(store: CalendarStore, http: Http, account: Account, zone: ZoneId, force: Boolean, acceptShrink: Boolean, clock: () -> Instant): RefreshOutcome {
+        val extra = store.accountStore.extra(account.id)
+        val coll = store.collections.value.firstOrNull { it.accountId == account.id } ?: throw SyncProblem("Its calendar is gone", SyncProblem.Kind.NOT_FOUND)
+        val headers = if (force || acceptShrink) emptyMap() else buildMap {
+            extra[ETAG]?.let { put("If-None-Match", it) }
+            extra[LAST_MODIFIED]?.let { put("If-Modified-Since", it) }
+        }
+        val res = fetch(http, account.baseUrl, headers, false)
+        if (res.code == 304) return RefreshOutcome(unchanged = true)
+        val cal = read(res.body ?: ByteArray(0), res, zone)
+        val before = store.seriesCount(coll.id)
+        val now = cal.series.size
+        if (!acceptShrink && before >= 10 && now < before / 2) {
+            store.accountStore.setExtra(account.id, mapOf(HELD to now.toString()))
+            throw SyncProblem("The file now has $now events instead of $before. The old copy is kept until you choose.", SyncProblem.Kind.SHRANK)
+        }
+        val r = store.replaceContents(coll.id, cal.series, "Refresh “${coll.title}”")
+        store.accountStore.setExtra(account.id, mapOf(ETAG to res.header("ETag"), LAST_MODIFIED to res.header("Last-Modified"), HELD to null, COUNT to now.toString()))
+        return RefreshOutcome(added = r.added, updated = r.updated, removed = r.removed)
+    }
+
+    data class RefreshOutcome(val unchanged: Boolean = false, val added: Int = 0, val updated: Int = 0, val removed: Int = 0)
+}

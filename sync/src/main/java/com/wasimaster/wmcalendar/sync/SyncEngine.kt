@@ -1,0 +1,75 @@
+package com.wasimaster.wmcalendar.sync
+
+import com.wasimaster.wmcalendar.data.CalendarStore
+import com.wasimaster.wmcalendar.data.SyncRun
+import com.wasimaster.wmcalendar.engine.Account
+import com.wasimaster.wmcalendar.engine.AccountState
+import com.wasimaster.wmcalendar.engine.SourceKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Runs every account's sync on its own schedule, one run per account at a time. A failing
+ * account waits longer each time (15 minutes, then 30, then an hour, up to its own interval),
+ * and every run, good or bad, goes in the log Sync Health shows.
+ */
+class SyncEngine(
+    private val store: CalendarStore,
+    private val http: Http,
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
+    private val clock: () -> Instant = Instant::now,
+) {
+    private val locks = ConcurrentHashMap<Long, Mutex>()
+
+    private val syncable = setOf(SourceKind.ICS_URL)
+
+    fun accounts(): List<Account> = store.accounts.value.filter { it.kind in syncable && it.state != AccountState.DISABLED && it.state != AccountState.SETUP }
+
+    /** When [account] should next be synced. */
+    fun nextDue(account: Account): Instant {
+        val extra = store.accountStore.extra(account.id)
+        val refresh = Duration.ofMinutes((extra[IcsSubscriptions.REFRESH]?.toLongOrNull() ?: IcsSubscriptions.DEFAULT_REFRESH.toLong()).coerceAtLeast(15))
+        val lastTry = extra[IcsSubscriptions.LAST_TRY]?.toLongOrNull()?.let(Instant::ofEpochMilli) ?: return Instant.EPOCH
+        val fails = extra[IcsSubscriptions.FAILS]?.toIntOrNull() ?: 0
+        val wait = if (fails == 0) refresh else minOf(refresh, Duration.ofMinutes(15L shl (fails - 1).coerceAtMost(8)))
+        return lastTry.plus(wait)
+    }
+
+    /** Syncs every account that is due, or all of them when [force]. */
+    suspend fun syncAll(force: Boolean = false): List<SyncRun> = accounts().filter { force || nextDue(it) <= clock() }.map { sync(it.id, force) }
+
+    /** Syncs one account now. [acceptShrink] applies a file that lost most of its events. */
+    suspend fun sync(accountId: Long, force: Boolean = true, acceptShrink: Boolean = false): SyncRun = withContext(Dispatchers.IO) {
+        locks.getOrPut(accountId) { Mutex() }.withLock {
+            val account = store.accounts.value.firstOrNull { it.id == accountId } ?: return@withLock SyncRun(accountId, clock(), false, "No such account")
+            val started = clock()
+            val run = try {
+                val r = when (account.kind) {
+                    SourceKind.ICS_URL -> IcsSubscriptions.refresh(store, http, account, zone(), force, acceptShrink, clock)
+                    else -> throw SyncProblem("Not a source that syncs", SyncProblem.Kind.SERVER)
+                }
+                store.accountStore.setExtra(accountId, mapOf(IcsSubscriptions.FAILS to null))
+                SyncRun(accountId, started, true, if (r.unchanged) "unchanged" else null, r.added, r.updated, r.removed, Duration.between(started, clock()).toMillis())
+            } catch (e: SyncProblem) {
+                failed(accountId, started, e.message)
+            } catch (e: Exception) {
+                failed(accountId, started, e.message ?: e.javaClass.simpleName)
+            }
+            store.accountStore.setExtra(accountId, mapOf(IcsSubscriptions.LAST_TRY to clock().toEpochMilli().toString()))
+            store.accountStore.record(run)
+            run
+        }
+    }
+
+    private fun failed(accountId: Long, started: Instant, message: String?): SyncRun {
+        val fails = (store.accountStore.extra(accountId)[IcsSubscriptions.FAILS]?.toIntOrNull() ?: 0) + 1
+        store.accountStore.setExtra(accountId, mapOf(IcsSubscriptions.FAILS to fails.toString()))
+        return SyncRun(accountId, started, false, message, durationMs = Duration.between(started, clock()).toMillis())
+    }
+}
