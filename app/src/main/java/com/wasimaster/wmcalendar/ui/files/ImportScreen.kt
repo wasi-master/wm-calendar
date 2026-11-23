@@ -106,7 +106,9 @@ private fun CalendarImport(l: Loaded.Calendar, onDone: () -> Unit) {
     val calendars by host.store.collections.collectAsState()
     val writable = calendars.filter { !it.readOnly && it.holdsEvents }
     val NEW = "new"
-    var target by remember { mutableStateOf(if (l.cal.name != null || writable.isEmpty()) NEW else writable.first().id.toString()) }
+    // A file named like a calendar here goes back into it; any other file gets a calendar of its own.
+    val sameName = writable.firstOrNull { l.cal.name != null && it.title.equals(l.cal.name, ignoreCase = true) }
+    var target by remember { mutableStateOf(sameName?.id?.toString() ?: if (l.cal.name != null || writable.isEmpty()) NEW else writable.first().id.toString()) }
     var mode by remember { mutableStateOf(ImportMode.SKIP_EXISTING) }
     var preview by remember { mutableStateOf<ImportResult?>(null) }
     var busy by remember { mutableStateOf(false) }

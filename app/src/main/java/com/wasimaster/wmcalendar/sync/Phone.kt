@@ -1,0 +1,148 @@
+package com.wasimaster.wmcalendar.sync
+
+import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.CalendarContract
+import android.provider.ContactsContract
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.wasimaster.wmcalendar.R
+import com.wasimaster.wmcalendar.Wiring
+import com.wasimaster.wmcalendar.engine.AlertOwner
+import com.wasimaster.wmcalendar.engine.CollectionKeys
+import com.wasimaster.wmcalendar.engine.SourceKind
+import com.wasimaster.wmcalendar.platform.device.Birthdays
+import com.wasimaster.wmcalendar.platform.device.DeviceCalendars
+import com.wasimaster.wmcalendar.platform.device.DeviceMirror
+import com.wasimaster.wmcalendar.reminders.Reminders
+import com.wasimaster.wmcalendar.settings.S
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDateTime
+import java.time.LocalDate
+
+/** An event another app asked to add (ACTION_INSERT), before the editor opens. */
+data class Prefill(
+    val title: String = "",
+    val location: String = "",
+    val description: String = "",
+    val start: LocalDateTime? = null,
+    val end: LocalDateTime? = null,
+    val allDay: Boolean = false,
+    val rrule: String? = null,
+    val emails: List<String> = emptyList(),
+    val busy: Boolean = true,
+)
+
+/**
+ * The phone's own calendars and contacts: mirrored while the app runs (an observer, with a
+ * short wait so a sync's burst of writes is one run), and when it does not (a job woken by
+ * the provider's changes).
+ */
+object Phone {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var pending: Job? = null
+    private var observing = false
+
+    fun start(context: Context) {
+        val app = context.applicationContext
+        rekeySubscriptions(app)
+        observe(app)
+        scheduleWatch(app)
+        scope.launch { run(app) }
+    }
+
+    /** A mirror run and the birthdays, as the settings say. */
+    suspend fun run(context: Context) {
+        val p = Wiring.prefs(context)
+        val store = Wiring.store(context)
+        store.foldDuplicates = p[S.foldDuplicates]
+        if (p[S.deviceCalendars] && DeviceCalendars.canRead(context)) {
+            val mirror = Wiring.mirror(context)
+            mirror.defaultOwner = when (p[S.deviceAlerts]) {
+                "wm" -> AlertOwner.WM
+                "system" -> AlertOwner.SYSTEM
+                // Until asked: leave them to the app that already rings them, if any.
+                else -> if (DeviceMirror.otherReminderApps(context).isEmpty()) AlertOwner.WM else AlertOwner.SYSTEM
+            }
+            mirror.run()
+        } else if (!p[S.deviceCalendars]) {
+            // Turned off: the mirror's calendars leave; the phone's own copies are untouched.
+            store.collections.value.filter { it.source == SourceKind.DEVICE }.map { it.accountId }.distinct().forEach { store.accountStore.remove(it) }
+        }
+        Birthdays.sync(
+            context, store, p[S.birthdays],
+            Birthdays.Labels(
+                calendar = context.getString(R.string.birthdays), birthday = { context.getString(R.string.birthday_of, it) },
+                anniversary = { context.getString(R.string.anniversary_of, it) }, born = { context.getString(R.string.born_in, it) },
+                account = context.getString(R.string.contacts),
+            ),
+        )
+    }
+
+    /** Applies the reminders choice to every phone calendar. */
+    suspend fun applyAlertOwner(context: Context, wm: Boolean) {
+        val store = Wiring.store(context)
+        for (c in store.collections.value.filter { it.source == SourceKind.DEVICE }) {
+            val owner = if (wm) AlertOwner.WM else AlertOwner.SYSTEM
+            if (c.alertOwner != owner) store.saveCollection(c.copy(alertOwner = owner), actor = "setup")
+        }
+        Reminders.rearm(context, "owner")
+    }
+
+    private fun observe(context: Context) {
+        if (observing) return
+        observing = true
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                pending?.cancel()
+                pending = scope.launch {
+                    delay(2000)
+                    runCatching { run(context) }
+                }
+            }
+        }
+        runCatching { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer) }
+        runCatching { context.contentResolver.registerContentObserver(ContactsContract.Data.CONTENT_URI, true, observer) }
+    }
+
+    /** A job the provider wakes when anything in it changes, while the app is not running. */
+    fun scheduleWatch(context: Context) {
+        val c = Constraints.Builder()
+            .addContentUriTrigger(CalendarContract.Events.CONTENT_URI, true)
+            .addContentUriTrigger(CalendarContract.Calendars.CONTENT_URI, true)
+            .setTriggerContentUpdateDelay(java.time.Duration.ofSeconds(5))
+            .setTriggerContentMaxDelay(java.time.Duration.ofMinutes(2))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork("device-watch", ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<DeviceWorker>().setConstraints(c).build())
+    }
+
+    /** Subscriptions made before keys knew Google's links get the key they would get now. */
+    private fun rekeySubscriptions(context: Context) = scope.launch {
+        val store = Wiring.store(context)
+        for (c in store.collections.value.filter { it.source == SourceKind.ICS_URL }) {
+            val key = c.remoteId?.let { CollectionKeys.ics(IcsSubscriptions.normalise(it)) } ?: continue
+            if (key != c.key) store.saveCollection(c.copy(key = key), actor = "setup")
+        }
+    }
+}
+
+class DeviceWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        runCatching { Phone.run(applicationContext) }
+        runCatching { Reminders.rearm(applicationContext, "device") }
+        // A content trigger fires once; set it again for the next change.
+        Phone.scheduleWatch(applicationContext)
+        return Result.success()
+    }
+}

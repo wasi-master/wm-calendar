@@ -87,6 +87,16 @@ class AccountStore(private val sql: Sql, private val store: CalendarStore, priva
         }
     }
 
+    /** The account of [kind] with [label] and [baseUrl], made if there is none. For sources that need no setup. */
+    fun ensure(kind: SourceKind, label: String, baseUrl: String): Long {
+        val id = sql.transaction {
+            sql.long("SELECT id FROM account WHERE kind = ? AND label = ? AND base_url = ?", kind.name, label, baseUrl)
+                ?: sql.insert("INSERT INTO account(kind, label, base_url, state) VALUES(?, ?, ?, 'OK')", kind.name, label, baseUrl)
+        }
+        store.reloadAccounts()
+        return id
+    }
+
     /** Removes an account, its calendars and their events, and its log. */
     suspend fun remove(accountId: Long) {
         for (c in store.collections.value.filter { it.accountId == accountId }) store.deleteCollection(c.id, actor = "setup")

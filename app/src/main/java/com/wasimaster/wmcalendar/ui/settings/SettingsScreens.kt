@@ -122,7 +122,10 @@ fun SettingsPageScreen(page: Page, onBack: () -> Unit, open: (String) -> Unit) {
         if (page == Page.BACKUP) BackupRows(open)
         if (page == Page.SYNC || page == Page.BACKUP) androidx.compose.runtime.DisposableEffect(Unit) {
             // Wi-Fi only, and backup timing, apply to the background jobs as soon as the page is left.
-            onDispose { com.wasimaster.wmcalendar.sync.Jobs.schedule(context) }
+            onDispose {
+                com.wasimaster.wmcalendar.sync.Jobs.schedule(context)
+                host.scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.wasimaster.wmcalendar.sync.Phone.run(context) } }
+            }
         }
         if (page == Page.ABOUT) AboutRows()
     }

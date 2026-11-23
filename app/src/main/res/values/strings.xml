@@ -569,7 +569,6 @@
     <string name="unsubscribed">Unsubscribed from “%s”</string>
 
     <string name="sync_title">Sync Health</string>
-    <string name="sync_row_sum">%d subscriptions: when each last came in, and what went wrong</string>
     <string name="sync_none">No calendars come from elsewhere yet. Subscribe to one by its address, or connect an account when that arrives.</string>
     <string name="sync_all">Sync all now</string>
     <string name="sync_state">State</string>
@@ -590,4 +589,42 @@
     <string name="sync_use_new">Use the smaller file</string>
     <string name="sync_use_new_sum">The file now has %d events, far fewer than before. If that is right, use it; if not, keep waiting.</string>
     <string name="sync_use_new_go">Use it</string>
+
+    <!-- Phone calendars -->
+    <string name="g_phone">This phone</string>
+    <string name="s_device_calendars">Calendars from this phone</string>
+    <string name="s_device_calendars_sum">Google, Samsung, Outlook, DAVx5 and other accounts on this phone show here, and changes made here go back to them</string>
+    <string name="s_birthdays">Birthdays from contacts</string>
+    <string name="s_birthdays_sum">Birthdays and anniversaries saved in your contacts, every year</string>
+    <string name="s_fold">Show the same event once</string>
+    <string name="s_fold_sum">An invitation that sits in two of your calendars is drawn once</string>
+    <string name="s_device_alerts">Reminders for this phone’s calendars</string>
+    <string name="s_device_alerts_sum">Another calendar app may already ring them; only one should</string>
+    <string name="c_ask">Ask</string>
+    <string name="c_alerts_wm">WM Calendar rings them</string>
+    <string name="c_alerts_system">Leave them to the other app</string>
+    <string name="phone_show">Show calendars from this phone</string>
+    <string name="phone_show_sum">Your Google and other accounts’ calendars, alongside the ones here. Tap to allow.</string>
+    <string name="welcome_phone_ok">Shown. Changes made here go back to their accounts.</string>
+    <string name="phone_only">On this phone</string>
+    <string name="owner_title">Who rings reminders for this phone’s calendars?</string>
+    <string name="owner_wm">WM Calendar</string>
+    <string name="owner_wm_sum">With Reminder Health, snooze and alarms. %s will still ring too unless you turn its notifications off.</string>
+    <string name="owner_wm_sum_alone">Nothing else on this phone rings them</string>
+    <string name="owner_system">Leave them to %s</string>
+    <string name="owner_system_sum">WM Calendar shows them but stays quiet</string>
+    <string name="shadows_title">Hidden copies</string>
+    <string name="shadow_sum">Same calendar as “%1$s”, reached through %2$s. Shown once.</string>
+    <string name="shadow_explain">This calendar reaches the phone two ways. Only one copy is shown and rings, so nothing appears twice. Use this copy instead of the one shown now?</string>
+    <string name="shadow_use">Use this copy</string>
+    <string name="shadow_swapped">Switched copies</string>
+    <string name="birthdays">Birthdays</string>
+    <string name="contacts">Contacts</string>
+    <string name="birthday_of">%s’s birthday</string>
+    <string name="anniversary_of">%s’s anniversary</string>
+    <string name="born_in">Born %d</string>
+    <plurals name="sync_row_sum">
+        <item quantity="one">%d subscription: when it last came in, and what went wrong</item>
+        <item quantity="other">%d subscriptions: when each last came in, and what went wrong</item>
+    </plurals>
 </resources>

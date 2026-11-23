@@ -24,8 +24,8 @@ sealed interface EditorTarget {
         override fun route() = "editor?master=$masterId&occ=$occurrence"
     }
 
-    data class New(val start: java.time.LocalDateTime?, val end: java.time.LocalDateTime?, val allDay: Boolean) : EditorTarget {
-        override fun route() = "editor?" + listOfNotNull(start?.let { "start=$it" }, end?.let { "end=$it" }, "allDay=$allDay").joinToString("&")
+    data class New(val start: java.time.LocalDateTime?, val end: java.time.LocalDateTime?, val allDay: Boolean, val prefill: Boolean = false) : EditorTarget {
+        override fun route() = "editor?" + listOfNotNull(start?.let { "start=$it" }, end?.let { "end=$it" }, "allDay=$allDay", if (prefill) "prefill=true" else null).joinToString("&")
     }
 }
 

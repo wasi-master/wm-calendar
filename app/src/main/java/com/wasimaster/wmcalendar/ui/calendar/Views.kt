@@ -163,7 +163,7 @@ fun MonthView(
     // Today, from anywhere: back to this month.
     LaunchedEffect(TodaySignal.serial) {
         if (TodaySignal.serial == 0) return@LaunchedEffect
-        val target = MONTH_CENTER + (YearMonth.from(host.today).let { (it.year - base.year) * 12 + it.monthValue - base.monthValue })
+        val target = MONTH_CENTER + (YearMonth.from(TodaySignal.target ?: host.today).let { (it.year - base.year) * 12 + it.monthValue - base.monthValue })
         if (kotlin.math.abs(target - pager.currentPage) <= 2) pager.animateScrollToPage(target, animationSpec = motion.glide()) else pager.scrollToPage(target)
     }
     val describe = rememberDescribe()

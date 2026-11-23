@@ -5,11 +5,39 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import android.provider.CalendarContract
+import com.wasimaster.wmcalendar.platform.device.DeviceMirror
 import com.wasimaster.wmcalendar.reminders.Reminders
+import com.wasimaster.wmcalendar.sync.Prefill
 import com.wasimaster.wmcalendar.ui.AppRoot
 import java.time.LocalDateTime
 
 class MainActivity : ComponentActivity() {
+    /** What another app sent with ACTION_INSERT, in CalendarContract's extras. */
+    private fun prefill(i: Intent): Prefill {
+        fun time(key: String) = i.getLongExtra(key, -1L).takeIf { it > 0 }?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime() }
+        return Prefill(
+            title = i.getStringExtra(CalendarContract.Events.TITLE) ?: i.getStringExtra(Intent.EXTRA_SUBJECT) ?: "",
+            location = i.getStringExtra(CalendarContract.Events.EVENT_LOCATION) ?: "",
+            description = i.getStringExtra(CalendarContract.Events.DESCRIPTION) ?: i.getStringExtra(Intent.EXTRA_TEXT) ?: "",
+            start = time(CalendarContract.EXTRA_EVENT_BEGIN_TIME),
+            end = time(CalendarContract.EXTRA_EVENT_END_TIME),
+            allDay = i.getBooleanExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, false),
+            rrule = i.getStringExtra(CalendarContract.Events.RRULE),
+            emails = i.getStringExtra(Intent.EXTRA_EMAIL)?.split(',', ';')?.map { it.trim() }?.filter { '@' in it }.orEmpty(),
+            busy = i.getIntExtra(CalendarContract.Events.AVAILABILITY, CalendarContract.Events.AVAILABILITY_BUSY) != CalendarContract.Events.AVAILABILITY_FREE,
+        )
+    }
+
+    /** A provider event another app pointed at: its copy here, opened. */
+    private fun openProviderEvent(eventId: Long, edit: Boolean) {
+        val store = Wiring.store(this)
+        Thread {
+            val item = DeviceMirror.itemFor(store, eventId)
+            if (item != null) Wiring.pendingOpen.value = (item.masterId ?: item.id) to item.recurrenceId?.local
+        }.start()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -25,10 +53,27 @@ class MainActivity : ComponentActivity() {
     /** A tapped reminder opens its event; a calendar file opens the import; a webcal link, subscribing. */
     private fun take(intent: Intent?) {
         when (intent?.action) {
+            Intent.ACTION_INSERT, Intent.ACTION_EDIT -> {
+                // Another app (a mail, a booking, Maps) adding an event: the editor opens with what it sent.
+                val data = intent.data
+                if (intent.action == Intent.ACTION_EDIT && data != null && data.authority == CalendarContract.AUTHORITY) {
+                    data.lastPathSegment?.toLongOrNull()?.let { openProviderEvent(it, edit = true); return }
+                }
+                Wiring.pendingInsert.value = prefill(intent)
+                return
+            }
             Intent.ACTION_VIEW -> {
                 val data = intent.data ?: return
                 if (data.scheme.equals("webcal", true) || data.scheme.equals("webcals", true)) Wiring.pendingSubscribe.value = data.toString()
-                else Wiring.pendingImport.value = data
+                else if (data.authority == CalendarContract.AUTHORITY) {
+                    val segs = data.pathSegments
+                    when {
+                        segs.firstOrNull() == "time" -> segs.getOrNull(1)?.toLongOrNull()?.let {
+                            Wiring.pendingDate.value = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                        }
+                        segs.firstOrNull() == "events" -> segs.getOrNull(1)?.toLongOrNull()?.let { openProviderEvent(it, edit = false) }
+                    }
+                } else Wiring.pendingImport.value = data
                 return
             }
             Intent.ACTION_SEND -> {

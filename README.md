@@ -29,6 +29,15 @@ WM Calendar rings its own reminders instead of leaving them to the system.
 
 **Reminder Health** (Settings, Notifications) reads every switch on the phone that can silence or delay a reminder: notification permission, reminder types turned off, exact alarms, full screen permission, battery optimisation, background restriction and Android's standby ranking. Each one opens the system screen that fixes it. On phones whose maker adds its own app killer, it links to the steps for that maker. It can send a real test reminder and shows how late it rang, and it lists the next reminders and what rang recently.
 
+## This phone's calendars
+
+- Calendars from the phone's accounts (Google, Samsung, Outlook, DAVx5 and the rest) show alongside the ones here, with search, history and reminders like any other. Events made or changed here go back to their account, so its own sync carries them on.
+- One calendar reaching the phone two ways (Google's sync and a subscription, or Google and DAVx5) is shown once. The other copy is kept hidden under Calendars, Hidden copies, where you can switch which copy is used.
+- An invitation that sits in two of your calendars is drawn once (Settings, Sync and subscriptions).
+- Where another calendar app already rings these calendars' reminders, WM Calendar asks once which of the two should, so nothing rings twice.
+- Birthdays and anniversaries from contacts can show as a calendar of their own, repeating every year.
+- WM Calendar can be the phone's default calendar app: other apps' "add to calendar" opens its editor filled in, and links to an event or a day open here.
+
 ## Files, subscriptions and backups
 
 - **Import** any .ics file: from a mail, a browser, a file manager or Settings. Before anything is written it shows how many events the file holds, which are already here, and what will be added or updated. An event imported twice is not doubled, because events are matched by their ID. One Undo takes an import back.

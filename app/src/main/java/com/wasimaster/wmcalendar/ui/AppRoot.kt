@@ -108,6 +108,19 @@ private fun Graph() {
     LaunchedEffect(Unit) {
         Wiring.pendingSubscribe.filterNotNull().collect { nav.navigate("subscribe") }
     }
+    LaunchedEffect(Unit) {
+        Wiring.pendingInsert.filterNotNull().collect { pre ->
+            val s = pre.start ?: LocalDateTime.now().withMinute(0).plusHours(1)
+            nav.navigate(EditorTarget.New(s, pre.end ?: if (pre.allDay) s.plusDays(1) else null, pre.allDay, prefill = true).route())
+        }
+    }
+    LaunchedEffect(Unit) {
+        Wiring.pendingDate.filterNotNull().collect { day ->
+            Wiring.pendingDate.value = null
+            if (!nav.popBackStack("calendar", inclusive = false)) nav.navigate("calendar")
+            com.wasimaster.wmcalendar.ui.calendar.TodaySignal.bump(day)
+        }
+    }
     // A tapped reminder: find its occurrence and open it over the calendar.
     LaunchedEffect(Unit) {
         Wiring.pendingOpen.filterNotNull().collect { (id, occ) ->
@@ -135,13 +148,14 @@ private fun Graph() {
                 )
             }
             composable(
-                "editor?master={master}&occ={occ}&start={start}&end={end}&allDay={allDay}",
+                "editor?master={master}&occ={occ}&start={start}&end={end}&allDay={allDay}&prefill={prefill}",
                 arguments = listOf(
                     navArgument("master") { type = NavType.LongType; defaultValue = 0L },
                     navArgument("occ") { type = NavType.StringType; nullable = true; defaultValue = null },
                     navArgument("start") { type = NavType.StringType; nullable = true; defaultValue = null },
                     navArgument("end") { type = NavType.StringType; nullable = true; defaultValue = null },
                     navArgument("allDay") { type = NavType.BoolType; defaultValue = false },
+                    navArgument("prefill") { type = NavType.BoolType; defaultValue = false },
                 ),
             ) { entry ->
                 val a = entry.arguments!!
@@ -149,7 +163,7 @@ private fun Graph() {
                 val target = if (master != 0L) {
                     EditorTarget.Existing(master, LocalDateTime.parse(a.getString("occ")))
                 } else {
-                    EditorTarget.New(a.getString("start")?.let(LocalDateTime::parse), a.getString("end")?.let(LocalDateTime::parse), a.getBoolean("allDay"))
+                    EditorTarget.New(a.getString("start")?.let(LocalDateTime::parse), a.getString("end")?.let(LocalDateTime::parse), a.getBoolean("allDay"), a.getBoolean("prefill"))
                 }
                 EditorScreen(target, onDone = { nav.popBackStack() })
             }

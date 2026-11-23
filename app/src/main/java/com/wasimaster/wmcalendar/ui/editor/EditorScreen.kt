@@ -167,8 +167,14 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
                 val s = target.start ?: LocalDateTime.now().withMinute(0).plusHours(1)
                 val e = target.end ?: s.plusMinutes(p[S.defaultLength].toLong())
                 val cal = writable.firstOrNull { it.id.toString() == p[S.defaultCalendar] } ?: writable.first()
-                Draft(allDay = target.allDay, start = s, end = if (target.allDay) e.toLocalDate().plusDays(if (e.toLocalDate() > s.toLocalDate()) 0 else 1).atStartOfDay() else e,
+                val base = Draft(allDay = target.allDay, start = s, end = if (target.allDay) e.toLocalDate().plusDays(if (e.toLocalDate() > s.toLocalDate()) 0 else 1).atStartOfDay() else e,
                     zone = host.zone, collectionId = cal.id, alarms = if (target.allDay) cal.defaultAllDayAlarms else cal.defaultAlarms)
+                // What another app sent with the request to add an event.
+                val pre = if (target.prefill) com.wasimaster.wmcalendar.Wiring.pendingInsert.value.also { com.wasimaster.wmcalendar.Wiring.pendingInsert.value = null } else null
+                if (pre == null) base else base.copy(
+                    title = pre.title, location = pre.location, notes = pre.description, busy = pre.busy,
+                    rules = pre.rrule?.let { com.wasimaster.wmsuite.calendar.RRuleCodec.parseOrNull(it) }?.let { listOf(it) } ?: emptyList(),
+                )
             }
             is EditorTarget.Existing -> {
                 val (m, overrides) = host.store.series(target.masterId) ?: return@LaunchedEffect onDone()

@@ -41,7 +41,14 @@ import com.wasimaster.wmcalendar.R
 import com.wasimaster.wmcalendar.Wiring
 import com.wasimaster.wmcalendar.engine.AlertOwner
 import com.wasimaster.wmcalendar.engine.Collection
+import com.wasimaster.wmcalendar.engine.Route
 import com.wasimaster.wmcalendar.engine.SourceKind
+import com.wasimaster.wmcalendar.platform.device.Birthdays
+import com.wasimaster.wmcalendar.platform.device.DeviceCalendars
+import com.wasimaster.wmcalendar.platform.device.DeviceMirror
+import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmcalendar.sync.Phone
+import com.wasimaster.wmsuite.settings.ToggleSetting
 import com.wasimaster.wmcalendar.engine.ics.IcsCodec
 import com.wasimaster.wmcalendar.ui.LocalHost
 import com.wasimaster.wmcalendar.ui.common.CALENDAR_COLORS
@@ -93,8 +100,24 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
             host.say(r.fold({ context.resources.getQuantityString(R.plurals.exported, it, it, c.title) }, { it.message ?: "" }))
         }
     }
+    val p = host.prefs
+    var permTick by remember { mutableStateOf(0) }
+    val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        permTick++
+        scope.launch { Phone.run(context) }
+    }
+    val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) p[S.birthdays] = true
+        scope.launch { Phone.run(context) }
+    }
+    var swapping by remember { mutableStateOf<Collection?>(null) }
     WmScreen(
         title = stringResource(R.string.calendars), onBack = onBack, route = "calendars",
+        actions = {
+            androidx.compose.material3.IconButton(onClick = { pickFile.launch(arrayOf("text/calendar", "text/x-vcalendar", "application/ics", "application/zip", "application/octet-stream", "*/*")) }) {
+                Icon(Icons.Outlined.FileDownload, stringResource(R.string.import_file))
+            }
+        },
         fab = {
             Box {
                 FloatingActionButton(onClick = { menu = true }) { Icon(Icons.Outlined.Add, stringResource(R.string.add_calendar)) }
@@ -116,15 +139,54 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
             }
         },
     ) {
-        for ((accountId, list) in calendars.groupBy { it.accountId }) {
+        val canRead = remember(permTick) { DeviceCalendars.canRead(context) }
+        val devices = calendars.filter { it.source == SourceKind.DEVICE }
+        SettingsGroup(stringResource(R.string.g_phone)) {
+            if (p[S.deviceCalendars] && !canRead) item {
+                WmRow(
+                    title = stringResource(R.string.phone_show), subtitle = stringResource(R.string.phone_show_sum),
+                    onClick = { askCalendar.launch(arrayOf(android.Manifest.permission.READ_CALENDAR, android.Manifest.permission.WRITE_CALENDAR)) },
+                )
+            }
+            item {
+                ToggleSetting(title = stringResource(R.string.s_birthdays), subtitle = stringResource(R.string.s_birthdays_sum), checked = p[S.birthdays] && Birthdays.canRead(context)) { on ->
+                    if (on && !Birthdays.canRead(context)) askContacts.launch(android.Manifest.permission.READ_CONTACTS)
+                    else {
+                        p[S.birthdays] = on
+                        scope.launch { Phone.run(context) }
+                    }
+                }
+            }
+        }
+        if (devices.isNotEmpty() && p[S.deviceAlerts] == "ask") {
+            val others = remember { DeviceMirror.otherReminderApps(context).map { appLabel(context, it) } }
+            SettingsGroup(stringResource(R.string.owner_title)) {
+                item {
+                    WmRow(
+                        title = stringResource(R.string.owner_wm),
+                        subtitle = if (others.isEmpty()) stringResource(R.string.owner_wm_sum_alone) else stringResource(R.string.owner_wm_sum, others.joinToString(", ")),
+                        onClick = { p[S.deviceAlerts] = "wm"; scope.launch { Phone.applyAlertOwner(context, wm = true) } },
+                    )
+                }
+                if (others.isNotEmpty()) item {
+                    WmRow(
+                        title = stringResource(R.string.owner_system, others.joinToString(", ")), subtitle = stringResource(R.string.owner_system_sum),
+                        onClick = { p[S.deviceAlerts] = "system"; scope.launch { Phone.applyAlertOwner(context, wm = false) } },
+                    )
+                }
+            }
+        }
+        val active = calendars.filter { it.route == Route.ACTIVE }
+        for ((accountId, list) in active.groupBy { it.accountId }) {
             val account = accounts.firstOrNull { it.id == accountId }
-            SettingsGroup(account?.label ?: "") {
+            SettingsGroup(account?.let { accountTitle(it) } ?: "") {
                 for (c in list) item(key = c.id) {
                     val sub = c.source == SourceKind.ICS_URL
                     val subtitle = when {
                         sub && account?.lastError != null -> stringResource(R.string.sync_problem)
                         sub && account?.lastSuccess != null -> stringResource(R.string.sync_ago, ago(account.lastSuccess!!))
                         c.source == SourceKind.LOCAL -> stringResource(R.string.on_this_phone)
+                        c.source == SourceKind.DEVICE && c.readOnly -> stringResource(R.string.read_only)
                         else -> null
                     }
                     WmRow(
@@ -136,10 +198,37 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
                 }
             }
         }
+        val shadows = calendars.filter { it.route == Route.SHADOW }
+        if (shadows.isNotEmpty()) SettingsGroup(stringResource(R.string.shadows_title)) {
+            for (c in shadows) item(key = "s${c.id}") {
+                val twin = active.firstOrNull { it.key == c.key }
+                WmRow(
+                    title = c.title,
+                    subtitle = stringResource(R.string.shadow_sum, twin?.title ?: "", accounts.firstOrNull { it.id == c.accountId }?.let { accountTitle(it) } ?: ""),
+                    leading = { Box(Modifier.size(20.dp).clip(CircleShape).background(Color(c.shownColor).copy(alpha = 0.5f))) },
+                    onClick = { swapping = c },
+                )
+            }
+        }
+    }
+    swapping?.let { c ->
+        val twin = calendars.firstOrNull { it.key == c.key && it.route == Route.ACTIVE }
+        AlertDialog(
+            onDismissRequest = { swapping = null },
+            title = { Text(c.title) },
+            text = { Text(stringResource(R.string.shadow_explain)) },
+            confirmButton = {
+                TextButton(enabled = twin != null, onClick = {
+                    swapping = null
+                    if (twin != null) scope.launch { host.store.swapRoute(twin.id, c.id); host.say(context.getString(R.string.shadow_swapped)) }
+                }) { Text(stringResource(R.string.shadow_use)) }
+            },
+            dismissButton = { TextButton(onClick = { swapping = null }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
     editing?.let { c ->
         CalendarDialog(
-            c, canDelete = c.id != 0L && (c.source != SourceKind.LOCAL || calendars.count { it.source == SourceKind.LOCAL } > 1),
+            c, canDelete = c.id != 0L && c.source != SourceKind.DEVICE && c.source != SourceKind.CONTACTS && (c.source != SourceKind.LOCAL || calendars.count { it.source == SourceKind.LOCAL } > 1),
             onDone = { next ->
                 editing = null
                 if (next != null) scope.launch { host.store.saveCollection(next) }
@@ -160,6 +249,27 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
         )
     }
 }
+
+/** "you@gmail.com · Google", "Phone". */
+@Composable
+private fun accountTitle(a: com.wasimaster.wmcalendar.engine.Account): String = when (a.kind) {
+    SourceKind.DEVICE -> {
+        val kind = when (a.baseUrl) {
+            "com.google" -> "Google"
+            "com.osp.app.signin", "com.samsung.android.calendar" -> "Samsung"
+            "bitfire.at.davdroid", "at.bitfire.davdroid", "com.davdroid" -> "DAVx5"
+            "at.bitfire.icsdroid" -> "ICSx5"
+            "com.microsoft.office.outlook.USER_ACCOUNT", "com.microsoft.exchange" -> "Outlook"
+            "LOCAL" -> stringResource(R.string.phone_only)
+            else -> a.baseUrl.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        }
+        if (a.label.isBlank() || a.label == a.baseUrl) kind else "${a.label} · $kind"
+    }
+    else -> a.label
+}
+
+private fun appLabel(context: android.content.Context, pkg: String): String =
+    runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
 
 /** "5 min", "3 h", "2 days". */
 @Composable

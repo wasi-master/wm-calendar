@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.wasimaster.wmcalendar.R
 import com.wasimaster.wmcalendar.engine.CollectionType
@@ -54,6 +55,10 @@ fun WelcomeScreen(onDone: () -> Unit) {
         onPauseOrDispose { }
     }
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        tick++
+        host.scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.wasimaster.wmcalendar.sync.Phone.run(context) } }
+    }
     val collections by host.store.collections.collectAsState()
     val writable = collections.filter { !it.readOnly && it.type != CollectionType.TASKS }
     fun finish() {
@@ -91,6 +96,16 @@ fun WelcomeScreen(onDone: () -> Unit) {
                     stringResource(if (battery) R.string.health_battery_ok else R.string.welcome_battery_ask),
                     if (battery) Verdict.OK else Verdict.WARN,
                 ) { Probes.open(context, Probes.batterySettings(context)) }
+            }
+        }
+        val phone = remember(tick) { com.wasimaster.wmcalendar.platform.device.DeviceCalendars.canRead(context) }
+        SettingsGroup(stringResource(R.string.g_phone)) {
+            item {
+                Check(
+                    stringResource(R.string.phone_show),
+                    stringResource(if (phone) R.string.welcome_phone_ok else R.string.phone_show_sum),
+                    if (phone) Verdict.OK else Verdict.WARN,
+                ) { if (!phone) askCalendar.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) }
             }
         }
         if (writable.isNotEmpty()) SettingsGroup(stringResource(R.string.welcome_where)) {

@@ -182,6 +182,15 @@ object S : SettingsRegistry() {
     /** Done once: the first-run checklist was walked or skipped. */
     val onboarded = add(Setting("onboarded", false, Codecs.bool, Page.ABOUT.route, R.string.g_settings, R.string.welcome_title, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
 
+    // ---- Phone calendars ----
+    val deviceCalendars = toggle("device_calendars", true, Page.SYNC, R.string.g_phone, R.string.s_device_calendars, R.string.s_device_calendars_sum, portability = Portability.DEVICE)
+    val birthdays = toggle("birthdays", false, Page.SYNC, R.string.g_phone, R.string.s_birthdays, R.string.s_birthdays_sum, portability = Portability.DEVICE)
+    val foldDuplicates = toggle("fold_duplicates", true, Page.SYNC, R.string.g_phone, R.string.s_fold, R.string.s_fold_sum, level = SettingLevel.STANDARD)
+    val deviceAlerts = choice(
+        "device_alerts", "ask", listOf("ask" to R.string.c_ask, "wm" to R.string.c_alerts_wm, "system" to R.string.c_alerts_system),
+        Page.NOTIFICATIONS, R.string.g_reminders, R.string.s_device_alerts, R.string.s_device_alerts_sum, level = SettingLevel.STANDARD,
+    )
+
     // ---- Sync ----
     val syncWifiOnly = toggle("sync_wifi_only", false, Page.SYNC, R.string.g_network, R.string.s_sync_wifi, R.string.s_sync_wifi_sum, level = SettingLevel.STANDARD, portability = Portability.DEVICE)
     val subscriptionRefresh = stepper("subscription_refresh", 360, listOf(30, 60, 180, 360, 720, 1440, 10080), Page.SYNC, R.string.g_subscriptions, R.string.s_sub_refresh, R.string.s_sub_refresh_sum) { refreshLabel(it) }

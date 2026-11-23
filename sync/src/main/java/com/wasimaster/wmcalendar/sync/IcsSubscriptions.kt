@@ -58,12 +58,7 @@ object IcsSubscriptions {
     }
 
     /** The same calendar's key whatever way its address was typed: one subscription per calendar. */
-    fun key(url: String): String {
-        val u = runCatching { URI(normalise(url)) }.getOrNull() ?: return "ics:" + url.trim().lowercase()
-        val host = (u.host ?: "").lowercase().removePrefix("www.")
-        val path = (u.rawPath ?: "").trimEnd('/')
-        return "ics:$host$path" + (u.rawQuery?.let { "?$it" } ?: "")
-    }
+    fun key(url: String): String = com.wasimaster.wmcalendar.engine.CollectionKeys.ics(normalise(url))
 
     /** Fetches [input] once and reads it, for the subscribe screen. */
     fun probe(http: Http, input: String, zone: ZoneId): Probe {

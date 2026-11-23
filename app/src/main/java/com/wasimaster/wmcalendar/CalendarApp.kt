@@ -9,7 +9,10 @@ import com.wasimaster.wmcalendar.prefs.PrefStore
 import com.wasimaster.wmcalendar.reminders.ReminderConfig
 import com.wasimaster.wmcalendar.reminders.Reminders
 import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmcalendar.platform.device.DeviceMirror
 import com.wasimaster.wmcalendar.sync.Jobs
+import com.wasimaster.wmcalendar.sync.Phone
+import com.wasimaster.wmcalendar.sync.Prefill
 import com.wasimaster.wmcalendar.sync.OkHttp
 import com.wasimaster.wmcalendar.sync.SyncEngine
 import kotlinx.coroutines.CoroutineScope
@@ -46,8 +49,14 @@ class CalendarApp : Application() {
             // A setup the app was killed in the middle of leaves nothing behind.
             runCatching { store.accountStore.sweepUnfinished() }
             Jobs.schedule(this@CalendarApp)
-            // Every change to events re-plans reminders, once the burst of a drag or an import settles.
-            store.changes.drop(1).debounce(1200).collect { runCatching { Reminders.rearm(this@CalendarApp, "change") } }
+            store.foldDuplicates = prefs[S.foldDuplicates]
+            Phone.start(this@CalendarApp)
+            // Every change to events re-plans reminders and goes out to the phone's calendars,
+            // once the burst of a drag or an import settles.
+            store.changes.drop(1).debounce(1200).collect {
+                runCatching { Reminders.rearm(this@CalendarApp, "change") }
+                runCatching { Phone.run(this@CalendarApp) }
+            }
         }
     }
 }
@@ -64,7 +73,18 @@ object Wiring {
     /** A webcal address another app asked to subscribe to. */
     val pendingSubscribe = MutableStateFlow<String?>(null)
 
+    /** An event another app asked to add, with what it already knows. */
+    val pendingInsert = MutableStateFlow<Prefill?>(null)
+
+    /** A day another app asked to show. */
+    val pendingDate = MutableStateFlow<java.time.LocalDate?>(null)
+
     @Volatile private var engine: SyncEngine? = null
+    @Volatile private var mirror: DeviceMirror? = null
+
+    fun mirror(context: Context): DeviceMirror = mirror ?: synchronized(this) {
+        mirror ?: DeviceMirror(context.applicationContext, store(context)).also { mirror = it }
+    }
 
     fun store(context: Context): CalendarStore = CalendarDb.store(context)
 

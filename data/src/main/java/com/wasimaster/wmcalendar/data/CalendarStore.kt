@@ -99,6 +99,9 @@ class CalendarStore(
     /** An item now, on the calling thread: for receivers and workers that are already off the main thread. */
     fun itemNow(id: Long): Item? = loadItem(id)
 
+    /** Whether one meeting found in two calendars is shown once. */
+    @Volatile var foldDuplicates: Boolean = true
+
     /** The record of every reminder. */
     val ledger: ReminderLedger by lazy { ReminderLedger(sql, this, clock) }
 
@@ -127,10 +130,14 @@ class CalendarStore(
             b.toEpochMilli(), a.toEpochMilli(), wb, wa,
         ) { it.long(0) }
         val out = ArrayList<Instance>()
-        for (id in masters) {
+        // The same meeting in two calendars (an invite in work and personal) is drawn once.
+        val seen = if (foldDuplicates) HashSet<Pair<String, LocalDateTime>>() else null
+        for (id in masters.sortedBy { m -> shown[loadItem(m)?.collectionId]?.let { if (it.readOnly) 1 else 0 } ?: 2 }) {
             val master = loadItem(id) ?: continue
             val coll = shown[master.collectionId] ?: continue
-            out += Expansion.occurrences(master, if (master.isRecurring) overridesOf(id) else emptyList(), range, zone, coll)
+            val list = Expansion.occurrences(master, if (master.isRecurring) overridesOf(id) else emptyList(), range, zone, coll)
+            if (seen == null || master.uid.startsWith("device:")) out += list
+            else for (i in list) if (seen.add(master.uid to i.startLocal)) out += i
         }
         out.sortWith(compareBy<Instance>({ it.startDay }, { !it.allDay }, { it.start }, { -it.durationMinutes }, { it.title }))
         return out
@@ -487,6 +494,56 @@ class CalendarStore(
         // Showing or hiding is a view choice, not a change to the calendar: no journal entry.
         sql.exec("UPDATE collection SET visible = ? WHERE id = ?", visible, id)
         reloadLists()
+    }
+
+    // ---- sources' own bookkeeping ----
+
+    /**
+     * Sets [values] in an item's [Item.extra] without a journal entry or a change of its
+     * own: a source noting the id the other side gave it.
+     */
+    fun annotate(itemId: Long, values: Map<String, String?>) = synchronized(lock) {
+        val item = loadItem(itemId) ?: return@synchronized
+        val extra = item.extra.toMutableMap()
+        for ((k, v) in values) if (v == null) extra.remove(k) else extra[k] = v
+        val next = item.copy(extra = extra)
+        sql.exec("UPDATE item SET json = ?, dirty = 0 WHERE id = ?", ItemCodec.encode(next), itemId)
+        cache[itemId] = next
+    }
+
+    /** One change from the journal, for a source pushing local edits out. */
+    data class JournalRow(val id: Long, val actor: String, val itemId: Long, val op: String, val before: Item?)
+
+    /** Item changes after journal row [after], oldest first. */
+    fun journalSince(after: Long, limit: Int = 5000): List<JournalRow> = sql.query(
+        "SELECT id, actor, entity_id, op, before FROM journal WHERE id > ? AND entity = 'item' ORDER BY id LIMIT ?", after, limit,
+    ) { JournalRow(it.long(0), it.string(1) ?: "", it.long(2), it.string(3) ?: "", it.string(4)?.let(ItemCodec::decode)) }
+
+    fun lastJournalId(): Long = sql.long("SELECT MAX(id) FROM journal") ?: 0L
+
+    /** The item in [collectionId] that a source knows by [key] = [value] in its extra, if any. */
+    fun itemsWithExtra(collectionId: Long, key: String): Map<String, Long> =
+        sql.query("SELECT id FROM item WHERE collection_id = ? AND deleted = 0", collectionId) { it.long(0) }
+            .mapNotNull { id -> loadItem(id)?.extra?.get(key)?.let { it to id } }.toMap()
+
+    /** A small value kept between runs. */
+    fun meta(key: String): String? = sql.one("SELECT value FROM meta WHERE key = ?", key) { it.string(0) }
+
+    fun setMeta(key: String, value: String?) {
+        if (value == null) sql.exec("DELETE FROM meta WHERE key = ?", key) else sql.exec("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", key, value)
+    }
+
+    /**
+     * Makes [shadowId] the copy of its calendar that is shown and rings, and [activeId] the
+     * shadow: the switch between "Google's own sync" and "connect directly".
+     */
+    suspend fun swapRoute(activeId: Long, shadowId: Long) = withContext(io) {
+        val a = _collections.value.firstOrNull { it.id == activeId } ?: return@withContext
+        val b = _collections.value.firstOrNull { it.id == shadowId } ?: return@withContext
+        mutate("you", "Use the other copy of “${a.title}”") {
+            saveCollection(a.copy(route = Route.SHADOW))
+            saveCollection(b.copy(route = Route.ACTIVE, visible = true))
+        }
     }
 
     // ---- files and subscriptions ----

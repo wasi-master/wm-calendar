@@ -167,6 +167,14 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         }
     }
 
+    // Another app asked for a day: go there in whatever view is showing.
+    LaunchedEffect(TodaySignal.serial) {
+        val day = TodaySignal.target ?: return@LaunchedEffect
+        selected = day.toString()
+        shownMonth = YearMonth.from(day)
+        if (kind.isGrid) gridState.goTo(day, motion.glide())
+    }
+
     host.openRequest?.let { req ->
         LaunchedEffect(req) {
             detail = req
@@ -315,7 +323,12 @@ object TodaySignal {
     var serial by mutableStateOf(0)
         private set
 
-    fun bump() {
+    /** The day to go to; null for today. */
+    var target: LocalDate? = null
+        private set
+
+    fun bump(day: LocalDate? = null) {
+        target = day
         serial++
     }
 }
@@ -374,7 +387,7 @@ private fun Drawer(current: ViewKind, offered: List<ViewKind>, onView: (ViewKind
                 Text(stringResource(R.string.edit), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clip(CircleShape).clickable { open("calendars") }.padding(8.dp))
             }
             val scope = rememberCoroutineScope()
-            for (c in calendars) {
+            for (c in calendars.filter { it.route == com.wasimaster.wmcalendar.engine.Route.ACTIVE }) {
                 Row(
                     Modifier.fillMaxWidth().clickable { scope.launch { host.store.setVisible(c.id, !c.visible) } }.padding(horizontal = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,

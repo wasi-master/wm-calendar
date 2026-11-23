@@ -110,7 +110,7 @@ fun SyncRows(open: (String) -> Unit) {
     val host = LocalHost.current
     val subs = host.store.accounts.value.count { it.kind == SourceKind.ICS_URL }
     SettingsGroup(stringResource(R.string.sync_title)) {
-        item { NavRow(title = stringResource(R.string.sync_title), subtitle = stringResource(R.string.sync_row_sum, subs), route = "sync") { open("sync") } }
+        item { NavRow(title = stringResource(R.string.sync_title), subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.sync_row_sum, subs, subs), route = "sync") { open("sync") } }
         if (!BuildConfig.OFFLINE) item { NavRow(title = stringResource(R.string.subscribe_title), subtitle = stringResource(R.string.subscribe_row_sum), route = "subscribe") { open("subscribe") } }
     }
 }
