@@ -18,6 +18,12 @@ It is in early development. This file lists what works today.
 - Every change can be undone, and each event keeps its own history of changes.
 - Search covers every event ever saved, not only recent ones.
 
+## Widgets and shortcuts
+
+- Four home-screen widgets: **Schedule** (the coming days, event by event, with a button for a new event), **Today**, **Next event** (with how long until it) and **Month** (today ringed, days with events marked, each day opens there). They follow the theme's colours, light and dark, with a solid, see-through or no backdrop and their own text size (Settings, Widgets). They redraw at every change, every quarter hour, at midnight and when the clock or time zone changes.
+- Two Quick Settings tiles: **New event**, and **Next event**, which shows the next event's name and how soon it starts.
+- Long-press the app icon for New event, Today and Search.
+
 ## Making it yours
 
 - **Theme studio** (Settings, Look and theme): ready-made looks (Wallpaper, Paper, Midnight, Forest, Terminal, Sunrise), any accent colour at all, a true-black theme, typeface, corner roundness and how events are drawn, with a small calendar above that changes as you do. Every change can be undone. A look can be saved as a `.wmtheme` file and opened on another phone; opening one changes only the look.

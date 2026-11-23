@@ -19,6 +19,7 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.EditCalendar
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Info
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Notifications
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Sync
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Widgets
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Backup
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Palette
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Tune
@@ -38,6 +39,7 @@ enum class Page(val route: String, @StringRes val title: Int, @StringRes val sum
     NOTIFICATIONS("settings/notifications", R.string.page_notifications, R.string.page_notifications_sum, Icons.Outlined.Notifications, 0xFFB0462A),
     SYNC("settings/sync", R.string.page_sync, R.string.page_sync_sum, Icons.Outlined.Sync, 0xFF2F6B5B),
     BACKUP("settings/backup", R.string.page_backup, R.string.page_backup_sum, Icons.Outlined.Backup, 0xFF6B5A2F),
+    WIDGETS("settings/widgets", R.string.page_widgets, R.string.page_widgets_sum, Icons.Outlined.Widgets, 0xFF3F51B5),
     EXTRAS("settings/extras", R.string.page_extras, R.string.page_extras_sum, Icons.Outlined.Bedtime, 0xFF5E4A8F),
     MOTION("settings/motion", R.string.page_motion, R.string.page_motion_sum, Icons.Outlined.Animation, 0xFF9C3F5E),
     ACCESSIBILITY("settings/accessibility", R.string.page_accessibility, R.string.page_accessibility_sum, Icons.Outlined.Accessibility, 0xFF2E6B2F),
@@ -200,6 +202,11 @@ object S : SettingsRegistry() {
         "device_alerts", "ask", listOf("ask" to R.string.c_ask, "wm" to R.string.c_alerts_wm, "system" to R.string.c_alerts_system),
         Page.NOTIFICATIONS, R.string.g_reminders, R.string.s_device_alerts, R.string.s_device_alerts_sum, level = SettingLevel.STANDARD,
     )
+
+    // ---- Widgets ----
+    val widgetDays = stepper("widget_days", 7, listOf(1, 2, 3, 5, 7, 14, 30), Page.WIDGETS, R.string.g_widgets, R.string.s_widget_days, level = SettingLevel.BASIC) { if (it == 1) "1 day" else "$it days" }
+    val widgetBackdrop = choice("widget_backdrop", "solid", listOf("solid" to R.string.c_solid, "translucent" to R.string.c_translucent, "none" to R.string.c_none), Page.WIDGETS, R.string.g_widgets, R.string.s_widget_backdrop)
+    val widgetText = slider("widget_text", 13f, 10f..18f, 7, Page.WIDGETS, R.string.g_widgets, R.string.s_widget_text) { "%.0f sp".format(it) }
 
     // ---- Sync ----
     val syncWifiOnly = toggle("sync_wifi_only", false, Page.SYNC, R.string.g_network, R.string.s_sync_wifi, R.string.s_sync_wifi_sum, level = SettingLevel.STANDARD, portability = Portability.DEVICE)

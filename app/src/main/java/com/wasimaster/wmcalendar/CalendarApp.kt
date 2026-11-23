@@ -51,11 +51,14 @@ class CalendarApp : Application() {
             Jobs.schedule(this@CalendarApp)
             store.foldDuplicates = prefs[S.foldDuplicates]
             Phone.start(this@CalendarApp)
+            com.wasimaster.wmcalendar.widgets.WidgetClock.start(this@CalendarApp)
+            com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(this@CalendarApp)
             // Every change to events re-plans reminders and goes out to the phone's calendars,
             // once the burst of a drag or an import settles.
             store.changes.drop(1).debounce(1200).collect {
                 runCatching { Reminders.rearm(this@CalendarApp, "change") }
                 runCatching { Phone.run(this@CalendarApp) }
+                com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(this@CalendarApp)
             }
         }
     }
@@ -75,6 +78,9 @@ object Wiring {
 
     /** An event another app asked to add, with what it already knows. */
     val pendingInsert = MutableStateFlow<Prefill?>(null)
+
+    /** A screen a shortcut asked for. */
+    val pendingRoute = MutableStateFlow<String?>(null)
 
     /** A day another app asked to show. */
     val pendingDate = MutableStateFlow<java.time.LocalDate?>(null)

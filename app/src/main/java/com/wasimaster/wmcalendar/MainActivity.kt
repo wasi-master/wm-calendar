@@ -53,6 +53,12 @@ class MainActivity : ComponentActivity() {
     /** A tapped reminder opens its event; a calendar file opens the import; a webcal link, subscribing. */
     private fun take(intent: Intent?) {
         when (intent?.action) {
+            "com.wasimaster.wmcalendar.TODAY" -> {
+                Wiring.pendingDate.value = java.time.LocalDate.now(); return
+            }
+            "com.wasimaster.wmcalendar.SEARCH" -> {
+                Wiring.pendingRoute.value = "search"; return
+            }
             Intent.ACTION_INSERT, Intent.ACTION_EDIT -> {
                 // Another app (a mail, a booking, Maps) adding an event: the editor opens with what it sent.
                 val data = intent.data

@@ -1,0 +1,117 @@
+package com.wasimaster.wmcalendar.widgets
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.CalendarContract
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
+import androidx.glance.action.Action
+import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.updateAll
+import androidx.glance.text.FontWeight
+import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
+import com.wasimaster.wmcalendar.MainActivity
+import com.wasimaster.wmcalendar.Wiring
+import com.wasimaster.wmcalendar.engine.DayRange
+import com.wasimaster.wmcalendar.engine.Instance
+import com.wasimaster.wmcalendar.reminders.Reminders
+import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmcalendar.ui.kit.Accent
+import java.time.LocalDate
+import java.time.ZoneId
+import androidx.glance.color.ColorProvider as DayNight
+
+/** What widgets draw with: the theme's colours for day and night, and the chosen backdrop. */
+class WidgetColors(
+    val background: ColorProvider,
+    val surface: ColorProvider,
+    val text: ColorProvider,
+    val textMid: ColorProvider,
+    val primary: ColorProvider,
+    val onPrimary: ColorProvider,
+    val today: ColorProvider,
+    val onToday: ColorProvider,
+    val textSize: Float,
+)
+
+object WidgetKit {
+    fun colors(context: Context): WidgetColors {
+        val p = Wiring.prefs(context)
+        val dynamic = p[S.dynamicColor] && Build.VERSION.SDK_INT >= 31
+        val accent = if (p[S.accent] == "custom") Color(p[S.customAccent]) else Color(Accent.of(p[S.accent]).light)
+        val day: ColorScheme = if (dynamic) dynamicLightColorScheme(context) else lightColorScheme(primary = accent, surface = Color(0xFFF7F8FA), surfaceContainer = Color(0xFFEBEEF2), onSurface = Color(0xFF171C21), onSurfaceVariant = Color(0xFF424850))
+        val night: ColorScheme = if (dynamic) dynamicDarkColorScheme(context) else darkColorScheme(primary = lerp(accent, Color.White, 0.45f), surface = Color(0xFF101418), surfaceContainer = Color(0xFF1C2024), onSurface = Color(0xFFE0E3E8), onSurfaceVariant = Color(0xFFC2C7CF))
+        val alpha = when (p[S.widgetBackdrop]) {
+            "translucent" -> 0.8f
+            "none" -> 0f
+            else -> 1f
+        }
+        fun pick(a: Float = 1f, role: (ColorScheme) -> Color) = DayNight(role(day).copy(alpha = a), role(night).copy(alpha = a))
+        val today = Color(0xFFE5533D)
+        return WidgetColors(
+            background = pick(alpha) { it.surface },
+            surface = pick(if (alpha == 0f) 0.55f else 1f) { it.surfaceContainer },
+            text = pick { it.onSurface },
+            textMid = pick { it.onSurfaceVariant },
+            primary = pick { it.primary },
+            onPrimary = pick { it.onPrimary },
+            today = DayNight(today, lerp(today, Color.White, 0.18f)),
+            onToday = DayNight(Color.White, Color.White),
+            textSize = p[S.widgetText],
+        )
+    }
+
+    fun style(color: ColorProvider, size: TextUnit, weight: FontWeight = FontWeight.Normal) = TextStyle(color = color, fontSize = size, fontWeight = weight)
+
+    /** Occurrences from [from] for [days] days, past ones of today left out. */
+    fun upcoming(context: Context, from: LocalDate, days: Int): List<Instance> {
+        val store = Wiring.store(context)
+        val zone = ZoneId.systemDefault()
+        val now = java.time.Instant.now()
+        return store.queryInstances(DayRange(from, from.plusDays(days.toLong() - 1)), zone).filter { it.end > now || it.allDay && it.endDay >= from }
+    }
+
+    private fun activity(context: Context) = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+    /** Opens the app on [day]. */
+    fun openDay(context: Context, day: LocalDate): Action = actionStartActivity(
+        activity(context).setAction(Intent.ACTION_VIEW)
+            .setData(Uri.parse("content://${CalendarContract.AUTHORITY}/time/${day.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()}")),
+    )
+
+    /** Opens one occurrence. */
+    fun openEvent(context: Context, i: Instance): Action = actionStartActivity(
+        activity(context).setAction("com.wasimaster.wmcalendar.OPEN_${i.itemId}_${i.key.occurrence}")
+            .putExtra(Reminders.EXTRA_OPEN_ITEM, i.masterId).putExtra(Reminders.EXTRA_OPEN_OCC, i.key.occurrence.toString()),
+    )
+
+    /** The editor, for a new event. */
+    fun newEvent(context: Context): Action = actionStartActivity(activity(context).setAction(Intent.ACTION_INSERT).setType("vnd.android.cursor.dir/event"))
+
+    fun openApp(context: Context): Action = actionStartActivity(activity(context))
+
+    /** Redraws every widget. */
+    suspend fun updateAll(context: Context) {
+        runCatching { AgendaWidget().updateAll(context) }
+        runCatching { TodayWidget().updateAll(context) }
+        runCatching { NextWidget().updateAll(context) }
+        runCatching { MonthWidget().updateAll(context) }
+    }
+
+    fun eventColor(i: Instance) = ColorProvider(Color(i.color))
+
+    fun tint(i: Instance) = DayNight(Color(i.color).copy(alpha = 0.16f), Color(i.color).copy(alpha = 0.28f))
+
+    val SMALL = 11.sp
+}

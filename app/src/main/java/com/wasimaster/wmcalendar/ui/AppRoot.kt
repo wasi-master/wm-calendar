@@ -109,6 +109,12 @@ private fun Graph() {
         Wiring.pendingSubscribe.filterNotNull().collect { nav.navigate("subscribe") }
     }
     LaunchedEffect(Unit) {
+        Wiring.pendingRoute.filterNotNull().collect { route ->
+            Wiring.pendingRoute.value = null
+            nav.navigate(route)
+        }
+    }
+    LaunchedEffect(Unit) {
         Wiring.pendingInsert.filterNotNull().collect { pre ->
             val s = pre.start ?: LocalDateTime.now().withMinute(0).plusHours(1)
             nav.navigate(EditorTarget.New(s, pre.end ?: if (pre.allDay) s.plusDays(1) else null, pre.allDay, prefill = true).route())

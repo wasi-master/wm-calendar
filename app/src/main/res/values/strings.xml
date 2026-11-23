@@ -671,4 +671,29 @@
     <string name="sets_save">Save shown as a set</string>
     <string name="sets_name">Name, like Work or Family</string>
     <string name="sets_remove">Remove the set “%s”? Its calendars stay.</string>
+
+    <!-- Widgets, tiles, shortcuts -->
+    <string name="page_widgets">Widgets</string>
+    <string name="page_widgets_sum">How many days, backdrop, text size</string>
+    <string name="g_widgets">Home screen widgets</string>
+    <string name="s_widget_days">Days in the schedule widget</string>
+    <string name="s_widget_backdrop">Backdrop</string>
+    <string name="s_widget_text">Text size</string>
+    <string name="c_solid">Solid</string>
+    <string name="c_translucent">See-through</string>
+    <string name="widget_agenda">Schedule</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_next">Next event</string>
+    <string name="widget_month">Month</string>
+    <string name="widget_agenda_desc">Your coming days, event by event</string>
+    <string name="widget_today_desc">Today’s events</string>
+    <string name="widget_next_desc">The next event and how long until it</string>
+    <string name="widget_month_desc">This month, with the days that have events marked</string>
+    <string name="widget_nothing">Nothing coming up</string>
+    <string name="widget_nothing_today">Nothing else today</string>
+    <string name="widget_now">Now</string>
+    <string name="widget_in_min">In %d min</string>
+    <string name="widget_in_h">In %1$d h %2$d min</string>
+    <string name="tile_next">Next event</string>
+    <string name="tomorrow">Tomorrow</string>
 </resources>

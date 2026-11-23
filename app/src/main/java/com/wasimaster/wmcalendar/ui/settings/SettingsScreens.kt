@@ -120,6 +120,9 @@ fun SettingsPageScreen(page: Page, onBack: () -> Unit, open: (String) -> Unit) {
         }
         if (page == Page.SYNC) SyncRows(open)
         if (page == Page.BACKUP) BackupRows(open)
+        if (page == Page.WIDGETS || page == Page.LOOK) androidx.compose.runtime.DisposableEffect(Unit) {
+            onDispose { com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context) }
+        }
         if (page == Page.SYNC || page == Page.BACKUP) androidx.compose.runtime.DisposableEffect(Unit) {
             // Wi-Fi only, and backup timing, apply to the background jobs as soon as the page is left.
             onDispose {

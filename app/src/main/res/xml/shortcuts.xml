@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new" android:enabled="true" android:icon="@drawable/ic_shortcut_add" android:shortcutShortLabel="@string/new_event">
+        <intent android:action="android.intent.action.INSERT" android:mimeType="vnd.android.cursor.dir/event" android:targetPackage="com.wasimaster.wmcalendar" android:targetClass="com.wasimaster.wmcalendar.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="today" android:enabled="true" android:icon="@drawable/ic_shortcut_today" android:shortcutShortLabel="@string/today">
+        <intent android:action="com.wasimaster.wmcalendar.TODAY" android:targetPackage="com.wasimaster.wmcalendar" android:targetClass="com.wasimaster.wmcalendar.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="search" android:enabled="true" android:icon="@drawable/ic_shortcut_search" android:shortcutShortLabel="@string/search">
+        <intent android:action="com.wasimaster.wmcalendar.SEARCH" android:targetPackage="com.wasimaster.wmcalendar" android:targetClass="com.wasimaster.wmcalendar.MainActivity" />
+    </shortcut>
+</shortcuts>
