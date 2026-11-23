@@ -68,7 +68,7 @@ fun SyncHealthScreen(onBack: () -> Unit, onSubscribe: () -> Unit) {
     val engine = remember { Wiring.sync(context) }
     val accounts by host.store.accounts.collectAsState()
     val calendars by host.store.collections.collectAsState()
-    val subs = accounts.filter { it.kind == SourceKind.ICS_URL }
+    val subs = accounts.filter { it.kind == SourceKind.ICS_URL || it.kind == SourceKind.CALDAV }
     var busy by remember { mutableStateOf(setOf<Long>()) }
     var tick by remember { mutableIntStateOf(0) }
     var removing by remember { mutableStateOf<Account?>(null) }
@@ -165,7 +165,11 @@ fun SyncHealthScreen(onBack: () -> Unit, onSubscribe: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
-                    scope.launch { host.store.accountStore.remove(a.id); host.say(context.getString(R.string.unsubscribed, a.label)) }
+                    scope.launch {
+                        host.store.accountStore.remove(a.id)
+                        com.wasimaster.wmcalendar.platform.Secrets.put(context, "dav:${a.id}", null)
+                        host.say(context.getString(R.string.unsubscribed, a.label))
+                    }
                 }) { Text(stringResource(R.string.unsubscribe), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },

@@ -177,6 +177,7 @@ private fun Graph() {
             composable("welcome") {
                 WelcomeScreen(onDone = { nav.navigate("calendar") { popUpTo("welcome") { inclusive = true } } })
             }
+            composable("caldav") { com.wasimaster.wmcalendar.ui.files.CalDavScreen(onBack = { nav.popBackStack() }) }
             composable("health") { HealthScreen(onBack = { nav.popBackStack() }) }
             composable("theme") { com.wasimaster.wmcalendar.ui.theme.ThemeStudio(onBack = { nav.popBackStack() }) }
             composable("search") {

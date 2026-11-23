@@ -24,10 +24,12 @@ class SyncEngine(
     private val http: Http,
     private val zone: () -> ZoneId = { ZoneId.systemDefault() },
     private val clock: () -> Instant = Instant::now,
+    /** The signed-in connection for a CalDAV account; null when its password is missing. */
+    private val davFor: (Account) -> com.wasimaster.wmcalendar.sync.dav.DavHttp? = { null },
 ) {
     private val locks = ConcurrentHashMap<Long, Mutex>()
 
-    private val syncable = setOf(SourceKind.ICS_URL)
+    private val syncable = setOf(SourceKind.ICS_URL, SourceKind.CALDAV)
 
     fun accounts(): List<Account> = store.accounts.value.filter { it.kind in syncable && it.state != AccountState.DISABLED && it.state != AccountState.SETUP }
 
@@ -41,6 +43,9 @@ class SyncEngine(
         return lastTry.plus(wait)
     }
 
+    /** Pushes and pulls the accounts that take edits (CalDAV) after a change here. */
+    suspend fun syncWritable(): List<SyncRun> = accounts().filter { it.kind == SourceKind.CALDAV }.map { sync(it.id, force = false) }
+
     /** Syncs every account that is due, or all of them when [force]. */
     suspend fun syncAll(force: Boolean = false): List<SyncRun> = accounts().filter { force || nextDue(it) <= clock() }.map { sync(it.id, force) }
 
@@ -52,6 +57,11 @@ class SyncEngine(
             val run = try {
                 val r = when (account.kind) {
                     SourceKind.ICS_URL -> IcsSubscriptions.refresh(store, http, account, zone(), force, acceptShrink, clock)
+                    SourceKind.CALDAV -> {
+                        val h = davFor(account) ?: throw SyncProblem("Sign in again: the password for this account is missing", SyncProblem.Kind.AUTH)
+                        val o = com.wasimaster.wmcalendar.sync.dav.CalDavSync(store, com.wasimaster.wmcalendar.sync.dav.Dav(h), zone()).sync(account)
+                        IcsSubscriptions.RefreshOutcome(unchanged = o.pushed + o.added + o.updated + o.removed == 0, added = o.added, updated = o.updated + o.pushed, removed = o.removed)
+                    }
                     else -> throw SyncProblem("Not a source that syncs", SyncProblem.Kind.SERVER)
                 }
                 store.accountStore.setExtra(accountId, mapOf(IcsSubscriptions.FAILS to null))

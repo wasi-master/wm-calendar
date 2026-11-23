@@ -424,8 +424,8 @@ class CalendarStore(
         mutate(actor, "Duplicate “${m.title.ifBlank { "event" }}”") {
             val uid = EditPlanner.newUid()
             val target = collectionId ?: m.collectionId
-            val id = insert(m.copy(id = 0, uid = uid, collectionId = target, sequence = 0, created = null, extra = m.extra - "RELATED-TO"))
-            o.forEach { insert(it.copy(id = 0, uid = uid, collectionId = target, masterId = id, created = null)) }
+            val id = insert(m.copy(id = 0, uid = uid, collectionId = target, sequence = 0, created = null, extra = unbound(m.extra) - "RELATED-TO"))
+            o.forEach { insert(it.copy(id = 0, uid = uid, collectionId = target, masterId = id, created = null, extra = unbound(it.extra))) }
             id
         }
     }
@@ -433,10 +433,15 @@ class CalendarStore(
     override suspend fun move(masterId: Long, collectionId: Long, actor: String): UndoToken = withContext(io) {
         val (m, o) = seriesNow(masterId)
         mutate(actor, "Move “${m.title.ifBlank { "event" }}”") {
-            update(m.copy(collectionId = collectionId))
-            o.forEach { update(it.copy(collectionId = collectionId)) }
+            // Where it lived on a server or in the phone stays behind; the journal keeps it for the source to delete.
+            if (collectionId == m.collectionId) return@mutate
+            update(m.copy(collectionId = collectionId, extra = unbound(m.extra)))
+            o.forEach { update(it.copy(collectionId = collectionId, extra = unbound(it.extra))) }
         }.second
     }
+
+    /** [extra] without the keys that tie an item to one server resource or phone row. */
+    private fun unbound(extra: Map<String, String>) = extra.filterKeys { k -> SOURCE_BOUND.none { k.startsWith(it) } }
 
     override suspend fun undo(token: UndoToken): UndoToken? = withContext(io) {
         val rows = sql.query(
@@ -683,6 +688,36 @@ class CalendarStore(
         r
     }
 
+    /**
+     * A server's changes to [collectionId]: [upserts] added or rewritten (matched by UID),
+     * and the series whose [hrefKey] in [Item.extra] is in [deleted] removed.
+     */
+    suspend fun applyRemote(collectionId: Long, upserts: List<IcsSeries>, deleted: Set<String>, hrefKey: String, label: String, actor: String = "sync"): ImportResult = withContext(io) {
+        if (upserts.isEmpty() && deleted.isEmpty()) return@withContext ImportResult()
+        var r = ImportResult()
+        mutate(actor, label) {
+            val mine = sql.query("SELECT id, uid FROM item WHERE collection_id = ? AND master_id IS NULL AND deleted = 0", collectionId) { it.long(0) to (it.string(1) ?: "") }
+            for ((id, _) in mine) {
+                val href = loadItem(id)?.extra?.get(hrefKey) ?: continue
+                if (href in deleted) {
+                    overridesOf(id).forEach { delete(it.id) }
+                    delete(id)
+                    r = r.copy(removed = r.removed + 1)
+                }
+            }
+            val byUid = mine.associate { it.second to it.first }
+            for (s in upserts) {
+                val existing = byUid[s.uid]?.takeIf { loadItem(it) != null }
+                when {
+                    existing == null -> { writeSeries(this, collectionId, s, s.uid, null); r = r.copy(added = r.added + 1) }
+                    sameSeries(existing, s) -> r = r.copy(same = r.same + 1)
+                    else -> { writeSeries(this, collectionId, s, s.uid, existing); r = r.copy(updated = r.updated + 1) }
+                }
+            }
+        }
+        r
+    }
+
     /** Every series in [collectionIds], ready to write to a file. */
     suspend fun exportSeries(collectionIds: Iterable<Long>): List<IcsSeries> = withContext(io) {
         collectionIds.flatMap { cid ->
@@ -715,5 +750,8 @@ class CalendarStore(
     companion object {
         /** Occurrences listed per series in the index before it is held as one wide row. */
         const val MAX_INDEXED = 4000
+
+        /** Extra keys naming where an item lives at its source; a copy or a move must not carry them. */
+        val SOURCE_BOUND = listOf("dav:", "device:", "google:", "graph:")
     }
 }

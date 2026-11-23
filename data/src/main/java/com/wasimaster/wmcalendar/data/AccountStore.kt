@@ -87,6 +87,25 @@ class AccountStore(private val sql: Sql, private val store: CalendarStore, priva
         }
     }
 
+    /** An account and several calendars together; nothing is left if any of it fails. */
+    suspend fun addWithCalendars(kind: SourceKind, label: String, baseUrl: String, user: String, extra: Map<String, String>, calendars: (Long) -> List<Collection>): Long {
+        val accountId = sql.transaction {
+            sql.insert(
+                "INSERT INTO account(kind, label, user, base_url, state, extra) VALUES(?, ?, ?, ?, 'SETUP', ?)",
+                kind.name, label, user, baseUrl, JsonObject(extra.mapValues { JsonPrimitive(it.value) }).toString(),
+            )
+        }
+        try {
+            for (c in calendars(accountId)) store.saveCollection(c, actor = "setup")
+            sql.exec("UPDATE account SET state = 'OK' WHERE id = ?", accountId)
+            store.reloadAccounts()
+        } catch (t: Throwable) {
+            remove(accountId)
+            throw t
+        }
+        return accountId
+    }
+
     /** The account of [kind] with [label] and [baseUrl], made if there is none. For sources that need no setup. */
     fun ensure(kind: SourceKind, label: String, baseUrl: String): Long {
         val id = sql.transaction {

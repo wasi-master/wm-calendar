@@ -718,4 +718,19 @@
     <string name="skip_holidays_weekends">Skip holidays and weekends</string>
     <string name="skip_next">Move to the next working day</string>
     <string name="skip_previous">Move to the working day before</string>
+
+    <!-- CalDAV -->
+    <string name="caldav_title">CalDAV account</string>
+    <string name="caldav_other">Other server</string>
+    <string name="caldav_server">Server address</string>
+    <string name="caldav_user">User name or e-mail</string>
+    <string name="caldav_password">Password</string>
+    <string name="caldav_password_sum">Kept encrypted on this phone, never in backups</string>
+    <string name="caldav_app_password">Use an app password made in your account’s security settings, not your main password</string>
+    <string name="caldav_connect">Connect</string>
+    <string name="caldav_found">Calendars found (%d)</string>
+    <string name="caldav_tasks_only">Tasks</string>
+    <string name="caldav_already">Already here as “%s”; added as a hidden copy</string>
+    <string name="caldav_add">Add</string>
+    <string name="caldav_added">Account added and synced</string>
 </resources>

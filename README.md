@@ -57,6 +57,13 @@ WM Calendar rings its own reminders instead of leaving them to the system.
 - Birthdays and anniversaries from contacts can show as a calendar of their own, repeating every year.
 - WM Calendar can be the phone's default calendar app: other apps' "add to calendar" opens its editor filled in, and links to an event or a day open here.
 
+## CalDAV accounts
+
+- Connect Nextcloud, iCloud, Fastmail, mailbox.org, Posteo, Yahoo, Zoho, GMX, WEB.DE or any other CalDAV server from Calendars, add, CalDAV account. For a known service you type only your user name and password. For any other server the address is enough, because WM Calendar finds the calendars from it.
+- It lists every calendar found and you choose which to add, and nothing is kept until you do. A calendar that already reaches the phone another way, through DAVx5 for example, is added as a hidden copy, so it is never shown twice.
+- Edits made here go up within seconds. Changes on the server come down at each sync, asking only for what changed where the server allows it. A write never replaces a newer copy on the server without knowing. When an event was changed in both places, the edit made on this phone wins, and the server's version stays in the event's history.
+- The password is kept encrypted on this phone, with a key that never leaves it, and is left out of Android's backups. Removing the account removes the password too.
+
 ## Files, subscriptions and backups
 
 - **Import** any .ics file: from a mail, a browser, a file manager or Settings. Before anything is written it shows how many events the file holds, which are already here, and what will be added or updated. An event imported twice is not doubled, because events are matched by their ID. One Undo takes an import back.
@@ -64,7 +71,7 @@ WM Calendar rings its own reminders instead of leaving them to the system.
 - Files from Google, Outlook, Apple, Thunderbird and Nextcloud read correctly, including Outlook's Windows time zone names and vendor-prefixed zone names. What WM Calendar does not use itself (extra attendee details, vendor properties, e-mail alarms) is kept and written back out unchanged.
 - **Subscribe** to a calendar by its address (webcal or https): holidays, fixtures, a school's term dates, a published work calendar. The address is checked first, so you see the calendar's name and events before subscribing, and a link to a web page instead of a calendar says so. A Google Calendar embed link is turned into its calendar file. Each subscription has its own refresh interval, and is only downloaded again when the server says it changed. Its events do not ring unless you ask them to.
 - If a subscription's file suddenly loses most of its events, the old copy is kept until you choose; a server's bad day does not empty a calendar.
-- **Sync Health** (Settings, Sync and subscriptions) shows for each subscription when it last came in, what went wrong if anything, when it is next due, and a log of every run. A failing one waits longer each time before trying again.
+- **Sync Health** (Settings, Sync and subscriptions) shows for each subscription and CalDAV account when it last came in, what went wrong if anything, when it is next due, and a log of every run. A failing one waits longer each time before trying again.
 - **Backups** go to a folder you choose, daily or weekly, keeping as many as you set. Each backup is a zip of plain .ics files plus your settings, so it opens in any calendar app. Each copy is read back and checked before older ones are deleted. Restoring brings calendars back into calendars of the same name and leaves everything already here alone.
 
 ## First run

@@ -15,6 +15,7 @@ import com.wasimaster.wmcalendar.sync.Phone
 import com.wasimaster.wmcalendar.sync.Prefill
 import com.wasimaster.wmcalendar.sync.OkHttp
 import com.wasimaster.wmcalendar.sync.SyncEngine
+import com.wasimaster.wmcalendar.Wiring.sync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -57,10 +58,17 @@ class CalendarApp : Application() {
             com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(this@CalendarApp)
             // Every change to events re-plans reminders and goes out to the phone's calendars,
             // once the burst of a drag or an import settles.
+            var pushedUpTo = store.lastJournalId()
             store.changes.drop(1).debounce(1200).collect {
                 runCatching { Reminders.rearm(this@CalendarApp, "change") }
                 runCatching { Phone.run(this@CalendarApp) }
                 com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(this@CalendarApp)
+                // Edits made here go up to CalDAV at once; a sync's own writes do not start another.
+                val fresh = store.journalSince(pushedUpTo)
+                if (fresh.isNotEmpty()) pushedUpTo = fresh.last().id
+                if (fresh.any { it.actor != "sync" && it.actor != "device" } && store.accounts.value.any { it.kind == com.wasimaster.wmcalendar.engine.SourceKind.CALDAV }) {
+                    runCatching { sync(this@CalendarApp).syncWritable() }
+                }
             }
         }
     }
@@ -97,7 +105,10 @@ object Wiring {
     fun store(context: Context): CalendarStore = CalendarDb.store(context)
 
     fun sync(context: Context): SyncEngine = engine ?: synchronized(this) {
-        engine ?: SyncEngine(store(context), OkHttp()).also { engine = it }
+        engine ?: SyncEngine(
+            store(context), OkHttp(),
+            davFor = { a -> com.wasimaster.wmcalendar.platform.Secrets.get(context.applicationContext, "dav:${a.id}")?.let { com.wasimaster.wmcalendar.sync.dav.OkDavHttp(a.user, it) } },
+        ).also { engine = it }
     }
 
     fun prefs(context: Context): PrefStore = prefs ?: synchronized(this) {
