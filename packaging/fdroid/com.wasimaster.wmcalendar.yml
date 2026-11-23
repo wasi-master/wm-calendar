@@ -1,0 +1,27 @@
+Categories:
+  - Time
+License: MIT
+AuthorName: Wasi Master
+SourceCode: https://github.com/wasi-master/wm-calendar
+IssueTracker: https://github.com/wasi-master/wm-calendar/issues
+
+AutoName: WM Calendar
+
+RepoType: git
+Repo: https://github.com/wasi-master/wm-calendar.git
+
+Builds:
+  - versionName: 0.1.0
+    versionCode: 1
+    commit: v0.1.0
+    subdir: app
+    submodules: true
+    gradle:
+      - yes
+    gradleprops:
+      - wmcalendar.fdroid=true
+
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags ^v.*$
+CurrentVersion: 0.1.0
+CurrentVersionCode: 1

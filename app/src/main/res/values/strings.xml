@@ -1108,6 +1108,7 @@
     <string name="insights_by_calendar">By calendar</string>
     <string name="insights_by_day">By day</string>
     <string name="insights_heat">Hours of the day</string>
+    <string name="insights_heat_peak">Fullest hour: %1$s at %2$s</string>
     <string name="zones_title">Time zones</string>
     <string name="zones_info">Tap an hour to see it in every zone. Lit hours are working hours there, on weekdays.</string>
     <string name="zones_day_before">Day before</string>

@@ -1,0 +1,7 @@
+WM Calendar shows your events by day, week, month, year or as a list, and keeps them on your phone. It works with no account at all, and it can also sync with the phone's own calendars, CalDAV servers such as Nextcloud, iCloud and Fastmail, Google Calendar and Outlook.
+
+Type an event the way you would say it, such as "Lunch with Sam tomorrow at 1", and it is read on the phone in English, German, Spanish or French. Reminders come from the app itself, with a health check that shows any that arrived late or not at all. Repeating events ask which occurrences a change covers before making it, and every change can be undone.
+
+It also has tasks, habits and countdowns, invitations you can answer or block, weather and public holidays in the month view, insights into where the time went, widgets and Quick Settings tiles. With a keyboard or mouse there are shortcuts, a command palette and right-click menus. Themes, views and most other things can be changed in Settings.
+
+Open source under the MIT licence. No ads, no tracking.

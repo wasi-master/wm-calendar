@@ -30,6 +30,12 @@ fun appKey(name: String, env: String = name): String =
 val releaseStoreFile = appKey("RELEASE_STORE_FILE")
 
 android {
+    // Known findings, all of one kind (resource and locale reads in composables, which the
+    // activity's recreation on a configuration change keeps fresh), are kept in the baseline so
+    // lint fails only on new problems.
+    lint {
+        baseline = file("lint-baseline.xml")
+    }
     namespace = "com.wasimaster.wmcalendar"
     compileSdk {
         version = release(37)

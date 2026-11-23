@@ -149,3 +149,8 @@ Online accounts need client ids, given as Gradle properties (or in `local.proper
 
 - `wmcalendar.googleClientId`: an iOS-type OAuth client. Google sends the sign-in back on its reversed id, which the build registers.
 - `wmcalendar.msClientId`: a public client with the redirect `wmcalendar://oauth`.
+
+Other builds:
+
+- `-Pwmcalendar.fdroid=true` for F-Droid. Its recipe is `packaging/fdroid/com.wasimaster.wmcalendar.yml`, and the store text is under `fastlane/`. The recipe builds the `vendor/wm-suite` submodule too, so the suite commit it points at has to be published first.
+- `-Pwmcalendar.offline=true` leaves out the INTERNET permission: local, phone, contacts and file calendars only.

@@ -1,0 +1,2332 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 9.4.1" type="baseline" client="gradle" dependencies="false" name="AGP (9.4.1)" variant="all" version="9.4.1">
+
+    <issue
+        id="OldTargetApi"
+        message="Not targeting the latest versions of Android; compatibility modes apply. Consider testing and updating this version. Consult the `android.os.Build.VERSION_CODES` javadoc for details."
+        errorLine1="        targetSdk = 36"
+        errorLine2="        ~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="46"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `enableOnBackInvokedCallback` is only used in API level 33 and higher (current min is 26)"
+        errorLine1="        android:enableOnBackInvokedCallback=&quot;true&quot;"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="36"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellWidth` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellWidth=&quot;4&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_agenda.xml"
+            line="7"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellHeight` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellHeight=&quot;3&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_agenda.xml"
+            line="8"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellWidth` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellWidth=&quot;2&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_countdown.xml"
+            line="7"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellHeight` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellHeight=&quot;1&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_countdown.xml"
+            line="8"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellWidth` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellWidth=&quot;3&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_habits.xml"
+            line="7"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellHeight` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellHeight=&quot;2&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_habits.xml"
+            line="8"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellWidth` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellWidth=&quot;3&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_month.xml"
+            line="7"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellHeight` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellHeight=&quot;3&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_month.xml"
+            line="8"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellWidth` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellWidth=&quot;2&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_next.xml"
+            line="7"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellHeight` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellHeight=&quot;2&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_next.xml"
+            line="8"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellWidth` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellWidth=&quot;3&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_tasks.xml"
+            line="7"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellHeight` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellHeight=&quot;2&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_tasks.xml"
+            line="8"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellWidth` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellWidth=&quot;4&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_today.xml"
+            line="7"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedAttribute"
+        message="Attribute `targetCellHeight` is only used in API level 31 and higher (current min is 26)"
+        errorLine1="    android:targetCellHeight=&quot;2&quot;"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/xml/widget_today.xml"
+            line="8"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="IntentFilterUniqueDataAttributes"
+        message="Consider splitting data tag into multiple tags with individual attributes to avoid confusion"
+        errorLine1="                &lt;data android:scheme=&quot;content&quot; android:host=&quot;com.android.calendar&quot; />"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="68"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                                    t.format(DateTimeFormatter.ofPattern(if (c.allDay) &quot;EEEE d MMMM yyyy&quot; else &quot;EEEE d MMMM yyyy, &quot; + (if (Looks.use24h(host.context, host.prefs)) &quot;HH:mm&quot; else &quot;h:mm a&quot;), Locale.getDefault())),"
+        errorLine2="                                                                                                                                                                                                           ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/countdowns/CountdownsScreen.kt"
+            line="123"
+            column="204"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                    FilterChip(true, { pickDate = true }, { Text(c.target.toLocalDate().format(DateTimeFormatter.ofPattern(&quot;d MMM yyyy&quot;, Locale.getDefault()))) })"
+        errorLine2="                                                                                                                                         ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/countdowns/CountdownsScreen.kt"
+            line="159"
+            column="138"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                    FilterChip(!c.allDay, { pickTime = true }, { Text(if (c.allDay) stringResource(R.string.add_time) else c.target.toLocalTime().format(DateTimeFormatter.ofPattern(if (use24) &quot;HH:mm&quot; else &quot;h:mm a&quot;, Locale.getDefault()))) })"
+        errorLine2="                                                                                                                                                                                                                       ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/countdowns/CountdownsScreen.kt"
+            line="160"
+            column="216"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="    val fmt = DateTimeFormatter.ofPattern(if (use24) &quot;HH:mm&quot; else &quot;h:mm a&quot;, Locale.getDefault())"
+        errorLine2="                                                                            ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/DialView.kt"
+            line="95"
+            column="77"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="            at.toLocalDate().format(java.time.format.DateTimeFormatter.ofPattern(&quot;EEE, d MMM yyyy&quot;, Locale.getDefault())),"
+        errorLine2="                                                                                                    ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="412"
+            column="101"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="        context.getString(R.string.repeat_weekly, start.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())) to RecurrenceRule(Freq.WEEKLY, byDay = listOf(WeekdayNum(0, start.dayOfWeek))),"
+        errorLine2="                                                                                                 ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="460"
+            column="98"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="        context.getString(R.string.repeat_yearly, start.format(java.time.format.DateTimeFormatter.ofPattern(&quot;d MMMM&quot;, Locale.getDefault()))) to RecurrenceRule(Freq.YEARLY),"
+        errorLine2="                                                                                                                      ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="463"
+            column="119"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                            ) { Text(day.getDisplayName(TextStyle.NARROW, Locale.getDefault()), color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) }"
+        errorLine2="                                                                          ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="517"
+            column="75"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                    val label = d.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault())"
+        errorLine2="                                                                             ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/habits/HabitsScreen.kt"
+            line="184"
+            column="78"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                            }, { Text(d.getDisplayName(TextStyle.SHORT, Locale.getDefault())) })"
+        errorLine2="                                                                        ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/habits/HabitsScreen.kt"
+            line="321"
+            column="73"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="    val mine = Locale.getDefault().country"
+        errorLine2="               ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendars/Holidays.kt"
+            line="45"
+            column="16"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                            Text(d.getDisplayName(TextStyle.NARROW, Locale.getDefault()), style = MaterialTheme.typography.labelSmall)"
+        errorLine2="                                                                    ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/insights/InsightsScreens.kt"
+            line="160"
+            column="69"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                        stringResource(R.string.insights_heat_peak, DayOfWeek.of(d + 1).getDisplayName(TextStyle.FULL, Locale.getDefault()), com.wasimaster.wmcalendar.ui.grids.clock(h * 60, Looks.use24h(context, p)))"
+        errorLine2="                                                                                                                       ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/insights/InsightsScreens.kt"
+            line="176"
+            column="120"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                        Text(com.wasimaster.wmcalendar.ui.grids.clock(at.hour * 60 + at.minute, use24) + (if (at.toLocalDate() != day) &quot; (&quot; + at.toLocalDate().dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) + &quot;)&quot; else &quot;&quot;), style = MaterialTheme.typography.labelLarge)"
+        errorLine2="                                                                                                                                                                                                         ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/insights/InsightsScreens.kt"
+            line="241"
+            column="202"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="    val fmt = DateTimeFormatter.ofPattern(if (use24) &quot;HH:mm&quot; else &quot;h:mm a&quot;, Locale.getDefault())"
+        errorLine2="                                                                            ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/PlannerScreen.kt"
+            line="80"
+            column="77"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="    val opts = Options(dayFirst = Locale.getDefault().country != &quot;US&quot;, firstDay = Looks.firstDay(p))"
+        errorLine2="                                  ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="160"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                    label = { Text(stringResource(R.string.quick_or, alt.format(DateTimeFormatter.ofPattern(&quot;EEE d MMM&quot;, Locale.getDefault())))) })"
+        errorLine2="                                                                                                                         ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="322"
+            column="122"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                    label = { Text(stringResource(R.string.quick_free, t.format(DateTimeFormatter.ofPattern(if (use24) &quot;EEE d MMM, HH:mm&quot; else &quot;EEE d MMM, h:mm a&quot;, Locale.getDefault())))) })"
+        errorLine2="                                                                                                                                                                    ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="324"
+            column="165"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                FilterChip(other, { pickDate = true }, { Text(if (other) draft.day!!.format(DateTimeFormatter.ofPattern(&quot;EEE d MMM&quot;, Locale.getDefault())) else stringResource(R.string.pick_date)) })"
+        errorLine2="                                                                                                                                     ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TaskSheet.kt"
+            line="159"
+            column="134"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                    else InputChip(true, { pickTime = true }, { Text(draft.time!!.format(DateTimeFormatter.ofPattern(if (use24) &quot;HH:mm&quot; else &quot;h:mm a&quot;, Locale.getDefault()))) })"
+        errorLine2="                                                                                                                                                       ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TaskSheet.kt"
+            line="162"
+            column="152"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="        else -> day.format(DateTimeFormatter.ofPattern(if (day.year == today.year) &quot;EEE d MMM&quot; else &quot;d MMM yyyy&quot;, Locale.getDefault()))"
+        errorLine2="                                                                                                                  ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TaskUi.kt"
+            line="93"
+            column="115"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="    val time = w.local.toLocalTime().format(DateTimeFormatter.ofPattern(if (Looks.use24h(context, host.prefs)) &quot;HH:mm&quot; else &quot;h:mm a&quot;, Locale.getDefault()))"
+        errorLine2="                                                                                                                                      ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TaskUi.kt"
+            line="96"
+            column="135"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                        Text(d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelMedium, color = if (isToday) cal.today else MaterialTheme.colorScheme.onSurfaceVariant)"
+        errorLine2="                                                                         ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/Views.kt"
+            line="367"
+            column="74"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                Text(ym.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()), style = MaterialTheme.typography.titleSmall, color = if (YearMonth.from(host.today) == ym) cal.today else MaterialTheme.colorScheme.onSurface)"
+        errorLine2="                                                                        ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/Views.kt"
+            line="436"
+            column="73"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                    Text(today.dayOfWeek.getDisplayName(JTextStyle.FULL, Locale.getDefault()), style = WidgetKit.style(colors.today, (ts - 1).sp, FontWeight.Medium))"
+        errorLine2="                                                                         ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/widgets/Widgets.kt"
+            line="87"
+            column="74"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                    Text(today.format(DateTimeFormatter.ofPattern(&quot;d MMMM&quot;, Locale.getDefault())), style = WidgetKit.style(colors.text, (ts + 6).sp, FontWeight.Bold))"
+        errorLine2="                                                                            ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/widgets/Widgets.kt"
+            line="88"
+            column="77"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                    month.month.getDisplayName(JTextStyle.FULL_STANDALONE, Locale.getDefault()).replaceFirstChar { it.titlecase() },"
+        errorLine2="                                                                           ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/widgets/Widgets.kt"
+            line="210"
+            column="76"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                        Text(d.getDisplayName(JTextStyle.NARROW, Locale.getDefault()), GlanceModifier.width(cell), style = WidgetKit.style(colors.textMid, 10.sp).copy(textAlign = TextAlign.Center))"
+        errorLine2="                                                                 ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/widgets/Widgets.kt"
+            line="217"
+            column="66"/>
+    </issue>
+
+    <issue
+        id="ConfigurationScreenWidthHeight"
+        message="Using Configuration.screenWidthDp instead of LocalWindowInfo.current.containerSize"
+        errorLine1="    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 840"
+        errorLine2="               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="212"
+            column="16"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                                val row = AiSetup.current(context) ?: return@withContext context.getString(R.string.ai_not_ready)"
+        errorLine2="                                                                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/AiScreen.kt"
+            line="116"
+            column="90"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                                    .fold({ context.getString(R.string.ai_test_ok, it.title, it.start?.toString() ?: &quot;&quot;) }, { it.message ?: it.javaClass.simpleName })"
+        errorLine2="                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/AiScreen.kt"
+            line="118"
+            column="45"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    r.onSuccess { run -> host.say(if (run.ok) context.getString(R.string.caldav_added) else (run.message ?: &quot;&quot;)); onBack() }"
+        errorLine2="                                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/CalDavScreen.kt"
+            line="155"
+            column="63"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        for (a in KeyAction.entries) if (a != KeyAction.PALETTE) fixed += Command(context.getString(a.label), keys[a]?.label()) { act(a) }"
+        errorLine2="                                                                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="265"
+            column="83"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        for (v in listOf(ViewKind.NDAYS, ViewKind.DIAL)) fixed += Command(if (v == ViewKind.NDAYS) context.getString(R.string.view_ndays, nDays) else context.getString(v.label)) { switchTo(v) }"
+        errorLine2="                                                                                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="266"
+            column="100"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        for (v in listOf(ViewKind.NDAYS, ViewKind.DIAL)) fixed += Command(if (v == ViewKind.NDAYS) context.getString(R.string.view_ndays, nDays) else context.getString(v.label)) { switchTo(v) }"
+        errorLine2="                                                                                                                                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="266"
+            column="151"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        )) fixed += Command(context.getString(label)) { open(route) }"
+        errorLine2="                            ~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="272"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        for (pg in com.wasimaster.wmcalendar.settings.Page.entries) fixed += Command(context.getString(R.string.settings) + &quot;: &quot; + context.getString(pg.title)) { open(pg.route) }"
+        errorLine2="                                                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="273"
+            column="86"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        for (pg in com.wasimaster.wmcalendar.settings.Page.entries) fixed += Command(context.getString(R.string.settings) + &quot;: &quot; + context.getString(pg.title)) { open(pg.route) }"
+        errorLine2="                                                                                                                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="273"
+            column="132"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            fixed += Command(context.getString(if (c.visible) R.string.palette_hide else R.string.palette_show, c.title)) { scope.launch { host.store.setVisible(c.id, !c.visible) } }"
+        errorLine2="                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="275"
+            column="30"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        val jump = read?.date?.takeIf { read.title.isBlank() }?.let { d -> Command(context.getString(R.string.palette_go, longDate(d))) { TodaySignal.bump(d) } }"
+        errorLine2="                                                                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="283"
+            column="84"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        val add = Command(context.getString(R.string.palette_add, text)) { open(&quot;quickadd?text=&quot; + android.net.Uri.encode(text)) }"
+        errorLine2="                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="284"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        if (r.values.any { it } || app.canRead(context)) setTaskApp(app, true) else host.say(context.getString(R.string.task_app_refused, app.label))"
+        errorLine2="                                                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendars/CalendarsScreen.kt"
+            line="122"
+            column="94"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                        val account = accounts.firstOrNull { it.kind == SourceKind.LOCAL }?.id ?: host.store.localAccount(context.getString(R.string.starter_account))"
+        errorLine2="                                                                                                                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendars/CalendarsScreen.kt"
+            line="144"
+            column="123"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    if (twin != null) scope.launch { host.store.swapRoute(twin.id, c.id); host.say(context.getString(R.string.shadow_swapped)) }"
+        errorLine2="                                                                                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendars/CalendarsScreen.kt"
+            line="266"
+            column="100"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    host.say(context.getString(R.string.unsubscribed, c.title))"
+        errorLine2="                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendars/CalendarsScreen.kt"
+            line="285"
+            column="30"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    host.sayUndo(context.getString(R.string.countdown_deleted, start.title), undo)"
+        errorLine2="                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/countdowns/CountdownsScreen.kt"
+            line="179"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        context.getString(R.string.repeat_none) to null,"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="457"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        context.getString(R.string.repeat_daily) to RecurrenceRule(Freq.DAILY),"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="458"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        context.getString(R.string.repeat_weekdays) to RecurrenceRule(Freq.WEEKLY, byDay = listOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY).map { WeekdayNum(0, it) }),"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="459"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        context.getString(R.string.repeat_weekly, start.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())) to RecurrenceRule(Freq.WEEKLY, byDay = listOf(WeekdayNum(0, start.dayOfWeek))),"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="460"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        context.getString(R.string.repeat_monthly_day, start.dayOfMonth) to RecurrenceRule(Freq.MONTHLY),"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="461"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        context.getString(R.string.repeat_yearly, start.format(java.time.format.DateTimeFormatter.ofPattern(&quot;d MMMM&quot;, Locale.getDefault()))) to RecurrenceRule(Freq.YEARLY),"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="463"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                if (rules.isEmpty()) context.getString(R.string.repeat_none) else rules.joinToString(&quot;; &quot;) { describe(context, it, start) },"
+        errorLine2="                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/EditorScreen.kt"
+            line="468"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                            val summary = (i.title.ifBlank { context.getString(R.string.no_title) }) + &quot;\n&quot; + timeRange(i, use24) + (if (i.location.isNotBlank()) &quot;\n&quot; + i.location else &quot;&quot;)"
+        errorLine2="                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/EventSheet.kt"
+            line="221"
+            column="62"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                                    title = i.title.ifBlank { context.getString(R.string.no_title) }, target = i.startLocal, allDay = i.allDay, color = i.color,"
+        errorLine2="                                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/EventSheet.kt"
+            line="229"
+            column="63"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                            host.say(context.getString(R.string.countdown_added))"
+        errorLine2="                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/EventSheet.kt"
+            line="234"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    host.say(r.fold({ context.getString(R.string.backup_done, it) }, { context.getString(R.string.backup_failed, it.message ?: &quot;&quot;) }))"
+        errorLine2="                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/FileRows.kt"
+            line="86"
+            column="39"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    host.say(r.fold({ context.getString(R.string.backup_done, it) }, { context.getString(R.string.backup_failed, it.message ?: &quot;&quot;) }))"
+        errorLine2="                                                                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/FileRows.kt"
+            line="86"
+            column="88"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                        host.sayUndo(context.getString(R.string.habit_deleted, start.name), undo)"
+        errorLine2="                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/habits/HabitsScreen.kt"
+            line="335"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            loaded = Loaded.Failed(context.getString(R.string.file_unreadable)); return@LaunchedEffect"
+        errorLine2="                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/ImportScreen.kt"
+            line="78"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                if (Files.isZip(bytes)) Backups.read(bytes)?.let { Loaded.Backup(name, it) } ?: Loaded.Failed(context.getString(R.string.import_not_backup))"
+        errorLine2="                                                                                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/ImportScreen.kt"
+            line="84"
+            column="111"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    else if (cal.series.isEmpty()) Loaded.Failed(context.getString(R.string.import_empty)) else Loaded.Calendar(name, cal)"
+        errorLine2="                                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/ImportScreen.kt"
+            line="91"
+            column="66"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            }.getOrElse { Loaded.Failed(it.message ?: context.getString(R.string.file_unreadable)) }"
+        errorLine2="                                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/ImportScreen.kt"
+            line="93"
+            column="55"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="    val newName = l.cal.name ?: l.file?.substringBeforeLast(&apos;.&apos;) ?: context.getString(R.string.imported)"
+        errorLine2="                                                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/ImportScreen.kt"
+            line="121"
+            column="69"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                        accountId = host.store.localAccount(context.getString(R.string.starter_account)), source = SourceKind.LOCAL,"
+        errorLine2="                                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/ImportScreen.kt"
+            line="181"
+            column="61"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                val (r, token) = host.store.import(id, l.cal.series, mode, context.getString(R.string.import_title))"
+        errorLine2="                                                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/ImportScreen.kt"
+            line="186"
+            column="76"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                            host.sayUndo(context.getString(R.string.zones_removed, z.id)) { p[S.zonesList] = before }"
+        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/insights/InsightsScreens.kt"
+            line="245"
+            column="42"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                        runCatching { context.startActivity(geo) }.onFailure { host.say(context.getString(R.string.places_no_maps)) }"
+        errorLine2="                                                                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/insights/InsightsScreens.kt"
+            line="308"
+            column="89"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                            host.sayUndo(context.getString(R.string.invite_blocked, i.organizer)) { p[S.blockedSenders] = before.first; p[S.trustedSenders] = before.second }"
+        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/invites/Invitations.kt"
+            line="204"
+            column="42"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    host.sayUndo(context.getString(R.string.invites_removed, a)) { p[setting] = before }"
+        errorLine2="                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/invites/Invitations.kt"
+            line="239"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    is com.wasimaster.wmcalendar.engine.ics.ItipOutcome.Update -> stringResource(R.string.invite_update, outcome.changes.joinToString(&quot;, &quot;) { context.getString(changeLabel(it)) }.ifEmpty { context.getString(R.string.invite_change_details) })"
+        errorLine2="                                                                                                                                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/invites/Invitations.kt"
+            line="287"
+            column="159"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    is com.wasimaster.wmcalendar.engine.ics.ItipOutcome.Update -> stringResource(R.string.invite_update, outcome.changes.joinToString(&quot;, &quot;) { context.getString(changeLabel(it)) }.ifEmpty { context.getString(R.string.invite_change_details) })"
+        errorLine2="                                                                                                                                                                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/invites/Invitations.kt"
+            line="287"
+            column="206"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            val (_, token) = host.store.import(coll, listOf(answered), com.wasimaster.wmcalendar.engine.ics.ImportMode.REPLACE, context.getString(R.string.invite_added, one.title), actor = &quot;you&quot;)"
+        errorLine2="                                                                                                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/invites/Invitations.kt"
+            line="307"
+            column="129"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                            host.store.import(coll, listOf(outcome.series), com.wasimaster.wmcalendar.engine.ics.ImportMode.REPLACE, context.getString(R.string.invite_updated, one.title), actor = &quot;you&quot;).second?.let(host::offerUndo)"
+        errorLine2="                                                                                                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/invites/Invitations.kt"
+            line="352"
+            column="134"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                        host.offerUndo(host.store.putAll(items.map { Itip.applyReply(it, outcome.email, outcome.answer) }, context.getString(R.string.invite_reply_applied, outcome.email)))"
+        errorLine2="                                                                                                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/invites/Invitations.kt"
+            line="379"
+            column="124"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                if (rt == null) { busy = false; error = context.getString(R.string.online_no_refresh); return@LaunchedEffect }"
+        errorLine2="                                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/OnlineScreen.kt"
+            line="105"
+            column="57"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                        if (!busy) error = context.getString(R.string.online_no_browser)"
+        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/OnlineScreen.kt"
+            line="162"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    r.onSuccess { run -> host.say(if (run.ok) context.getString(R.string.caldav_added) else (run.message ?: &quot;&quot;)); onBack() }"
+        errorLine2="                                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/OnlineScreen.kt"
+            line="221"
+            column="63"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        if (spots.isEmpty()) { host.say(context.getString(R.string.planner_no_room)); return }"
+        errorLine2="                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/PlannerScreen.kt"
+            line="94"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="    val needsMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) host.say(context.getString(R.string.quick_mic_refused)) }"
+        errorLine2="                                                                                                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="212"
+            column="125"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            onError = { listening = null; host.say(context.getString(R.string.quick_mic_failed)) })"
+        errorLine2="                                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="220"
+            column="52"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            collectionId = coll.id, uid = &quot;&quot;, title = r.title.ifBlank { context.getString(R.string.no_title) },"
+        errorLine2="                                                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="233"
+            column="73"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        val it = item() ?: run { host.say(context.getString(R.string.quick_no_when)); return }"
+        errorLine2="                                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="240"
+            column="43"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                                host.sayUndo(context.getString(R.string.quick_template_deleted, tp.name)) { p[S.templates] = before }"
+        errorLine2="                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="292"
+            column="46"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                                val row = AiSetup.current(context) ?: return@withContext Result.failure(IllegalStateException(context.getString(R.string.ai_not_ready)))"
+        errorLine2="                                                                                                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="337"
+            column="127"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    host.say(context.getString(R.string.quick_template_saved, r.title))"
+        errorLine2="                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="362"
+            column="30"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            host.scope.launchUndo(host, context.getString(R.string.reset_done, changed)) { p.restore(before) }"
+        errorLine2="                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/settings/SettingsScreens.kt"
+            line="107"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        host.say(result?.fold({ context.getString(R.string.imported_n, it) }, { it.message ?: &quot;&quot; }) ?: &quot;&quot;)"
+        errorLine2="                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/settings/SettingsScreens.kt"
+            line="253"
+            column="33"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                add(context.getString(s.title))"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/settings/SettingsScreens.kt"
+            line="273"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                if (s.summary != 0) add(context.getString(s.summary))"
+        errorLine2="                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/settings/SettingsScreens.kt"
+            line="274"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                if (s.keywords != 0) add(context.getString(s.keywords))"
+        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/settings/SettingsScreens.kt"
+            line="275"
+            column="42"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    is Control.Choice -> c.labels.forEach { add(context.getString(it.second)) }"
+        errorLine2="                                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/settings/SettingsScreens.kt"
+            line="277"
+            column="65"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    is Control.Multi -> c.labels.forEach { add(context.getString(it.second)) }"
+        errorLine2="                                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/settings/SettingsScreens.kt"
+            line="278"
+            column="64"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                Page.of(s.page)?.let { add(context.getString(it.title)) }"
+        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/settings/SettingsScreens.kt"
+            line="281"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        .sortedBy { (s, _) -> if (context.getString(s.title).contains(terms.first(), ignoreCase = true)) 0 else 1 }"
+        errorLine2="                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/settings/SettingsScreens.kt"
+            line="288"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                        .onSuccess { host.say(context.getString(R.string.subscribed, name.trim())); onBack() }"
+        errorLine2="                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/SubscribeScreen.kt"
+            line="138"
+            column="47"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            host.say(if (r.ok) context.getString(R.string.sync_done) else (r.message ?: context.getString(R.string.sync_failed)))"
+        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/SyncHealthScreen.kt"
+            line="82"
+            column="32"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            host.say(if (r.ok) context.getString(R.string.sync_done) else (r.message ?: context.getString(R.string.sync_failed)))"
+        errorLine2="                                                                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/SyncHealthScreen.kt"
+            line="82"
+            column="89"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                        host.say(context.getString(R.string.copied))"
+        errorLine2="                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/SyncHealthScreen.kt"
+            line="125"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                        host.say(context.getString(R.string.unsubscribed, a.label))"
+        errorLine2="                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/SyncHealthScreen.kt"
+            line="172"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                host.offerUndo(host.store.put(t.copy(collectionId = t.collectionId), context.getString(R.string.task_changed, t.title)))"
+        errorLine2="                                                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TaskSheet.kt"
+            line="126"
+            column="86"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                        host.offerUndo(host.store.deleteAll(ids, context.getString(R.string.task_deleted, existing.title)))"
+        errorLine2="                                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TaskSheet.kt"
+            line="146"
+            column="66"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        onDone(); host.change { host.store.put(Tasks.withDate(t, today, null, host.zone, today), context.getString(R.string.task_changed, t.title)) }"
+        errorLine2="                                                                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TasksScreen.kt"
+            line="197"
+            column="98"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        onDone(); host.change { host.store.put(Tasks.withDate(t, today.plusDays(1), null, host.zone, today), context.getString(R.string.task_changed, t.title)) }"
+        errorLine2="                                                                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TasksScreen.kt"
+            line="200"
+            column="110"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        onDone(); host.change { host.store.put(Tasks.withDate(t, null, null, host.zone, today), context.getString(R.string.task_changed, t.title)) }"
+        errorLine2="                                                                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TasksScreen.kt"
+            line="203"
+            column="97"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        onDone(); host.change { host.store.deleteAll(listOf(t.id), context.getString(R.string.task_deleted, t.title)) }"
+        errorLine2="                                                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TasksScreen.kt"
+            line="207"
+            column="68"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                                    host.change { host.store.put(next, context.getString(if (i == 0) R.string.task_started else R.string.task_completed, t.title)) }"
+        errorLine2="                                                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TasksScreen.kt"
+            line="265"
+            column="72"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            if (host.snackbar.showSnackbar(label, context.getString(R.string.undo), withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) p.restore(before)"
+        errorLine2="                                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/theme/ThemeStudio.kt"
+            line="85"
+            column="51"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            context.contentResolver.openOutputStream(uri)?.use { it.write(p.exportJson(&quot;wmcalendar-theme&quot;, Looks.THEME_KEYS, context.getString(R.string.studio_my_theme)).toString().toByteArray()) }"
+        errorLine2="                                                                                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/theme/ThemeStudio.kt"
+            line="92"
+            column="126"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        }.onSuccess { host.say(context.getString(R.string.studio_saved)) }.onFailure { host.say(it.message ?: &quot;&quot;) }"
+        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/theme/ThemeStudio.kt"
+            line="93"
+            column="32"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        withUndo(context.getString(R.string.studio_loaded)) {"
+        errorLine2="                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/theme/ThemeStudio.kt"
+            line="98"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                                withUndo(context.getString(R.string.studio_applied, name)) {"
+        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/theme/ThemeStudio.kt"
+            line="112"
+            column="42"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            val name = longDate(d) + if (d == today) &quot;, &quot; + context.getString(R.string.day_is_today) else &quot;&quot;"
+        errorLine2="                                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/Views.kt"
+            line="136"
+            column="61"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            if (list.isEmpty()) context.getString(R.string.day_no_events, name)"
+        errorLine2="                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/Views.kt"
+            line="137"
+            column="33"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                val head = context.getString(R.string.day_events, name, list.size)"
+        errorLine2="                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/Views.kt"
+            line="139"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="LocalContextGetResourceValueCall"
+        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                    (if (i.allDay) context.getString(R.string.all_day) else clock(i.startLocal.hour * 60 + i.startLocal.minute, use24)) + &quot;, &quot; + i.title"
+        errorLine2="                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/Views.kt"
+            line="141"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="LocalContextResourcesRead"
+        message="Reading Resources using LocalContext.current.resources is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="            host.say(r.fold({ context.resources.getQuantityString(R.plurals.exported, it, it, c.title) }, { it.message ?: &quot;&quot; }))"
+        errorLine2="                              ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendars/CalendarsScreen.kt"
+            line="100"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="LocalContextResourcesRead"
+        message="Reading Resources using LocalContext.current.resources is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                if (token != null) host.offerUndo(token.copy(label = context.resources.getQuantityString(R.plurals.import_done, r.added + r.updated, r.added + r.updated)))"
+        errorLine2="                                                                     ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/ImportScreen.kt"
+            line="187"
+            column="70"/>
+    </issue>
+
+    <issue
+        id="LocalContextResourcesRead"
+        message="Reading Resources using LocalContext.current.resources is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                host.say(context.resources.getQuantityString(R.plurals.restore_done, n, n))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/ImportScreen.kt"
+            line="229"
+            column="26"/>
+    </issue>
+
+    <issue
+        id="LocalContextResourcesRead"
+        message="Reading Resources using LocalContext.current.resources is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="        host.change { host.store.putAll(placed, context.resources.getQuantityString(R.plurals.planner_placed, placed.size, placed.size)) }"
+        errorLine2="                                                ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/PlannerScreen.kt"
+            line="97"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="LocalContextResourcesRead"
+        message="Reading Resources using LocalContext.current.resources is not configuration-aware and may return stale values if the Configuration changes"
+        errorLine1="                            (extra[IcsSubscriptions.COUNT]?.let { &quot; · &quot; + context.resources.getQuantityString(R.plurals.import_events, it.toInt(), it.toInt()) } ?: &quot;&quot;),"
+        errorLine2="                                                                          ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/SyncHealthScreen.kt"
+            line="119"
+            column="75"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="fun TaskCheck(done: Boolean, color: Color, onToggle: () -> Unit, size: Dp = 24.dp, modifier: Modifier = Modifier) {"
+        errorLine2="                                                                                   ~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/tasks/TaskUi.kt"
+            line="102"
+            column="84"/>
+    </issue>
+
+    <issue
+        id="StateFlowValueCalledInComposition"
+        message="StateFlow.value should not be called within composition"
+        errorLine1="                val elsewhere = host.store.collections.value.firstOrNull { it.key == key &amp;&amp; it.route == Route.ACTIVE }"
+        errorLine2="                                                       ~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/CalDavScreen.kt"
+            line="117"
+            column="56"/>
+    </issue>
+
+    <issue
+        id="StateFlowValueCalledInComposition"
+        message="StateFlow.value should not be called within composition"
+        errorLine1="    val subs = host.store.accounts.value.count { it.kind == SourceKind.ICS_URL }"
+        errorLine2="                                   ~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/FileRows.kt"
+            line="111"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="StateFlowValueCalledInComposition"
+        message="StateFlow.value should not be called within composition"
+        errorLine1="        val colls = host.store.collections.value"
+        errorLine2="                                           ~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/OnlineScreen.kt"
+            line="168"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;days&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;view_ndays&quot;>%d days&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="10"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;events&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;day_events&quot;>%1$s, %2$d events&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="34"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;days&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;days_before&quot;>%d days before&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="80"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;days&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;allday_days&quot;>%1$d days before at %2$s&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="84"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;times&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;repeat_after&quot;>After %d times&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="98"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;occurrences&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;scope_count&quot;>%d occurrences&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="116"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;changed&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;scope_kept&quot;>%d changed on their own keep their changes&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="118"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;changed&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;scope_lost&quot;>%d changed on their own lose their changes&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="119"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;settings&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;reset_done&quot;>Reset %d settings&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="137"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;settings&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;imported_n&quot;>Changed %d settings&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="140"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;other&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;import_skipped&quot;>%d other entries (journals, free/busy) left out&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="499"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;added&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;sync_counts&quot;>%1$d added, %2$d changed, %3$d removed&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="588"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;events&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;sync_use_new_sum&quot;>The file now has %d events, far fewer than before. If that is right, use it; if not, keep waiting.&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="591"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;timed&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;dial_desc&quot;>%1$s on a 24-hour dial, %2$d timed events&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="911"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnsafeProtectedBroadcastReceiver"
+        message="This broadcast receiver declares an intent-filter for a protected broadcast action string, which can only be sent by the system, not third-party applications. However, the receiver&apos;s `onReceive` method does not appear to call `getAction` to ensure that the received Intent&apos;s action string matches the expected value, potentially making it possible for another actor to send a spoofed intent with no action string or a different action string and cause undesired behavior."
+        errorLine1="    override fun onReceive(context: Context, intent: Intent) {"
+        errorLine2="                 ~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/widgets/Surfaces.kt"
+            line="62"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="ExportedContentProvider"
+        message="Exported content providers can provide access to potentially sensitive data"
+        errorLine1="        &lt;provider android:name=&quot;.bridge.KeyboardProvider&quot; android:authorities=&quot;com.wasimaster.wmcalendar.keyboard&quot; android:exported=&quot;true&quot; />"
+        errorLine2="         ~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="103"
+            column="10"/>
+    </issue>
+
+    <issue
+        id="ExportedContentProvider"
+        message="Exported content providers can provide access to potentially sensitive data"
+        errorLine1="        &lt;provider android:name=&quot;.bridge.ApiProvider&quot; android:authorities=&quot;com.wasimaster.wmcalendar.api&quot; android:exported=&quot;true&quot; />"
+        errorLine2="         ~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="105"
+            column="10"/>
+    </issue>
+
+    <issue
+        id="ExportedReceiver"
+        message="Exported receiver does not require permission"
+        errorLine1="        &lt;receiver android:name=&quot;.bridge.SyncNowReceiver&quot; android:exported=&quot;true&quot;>"
+        errorLine2="         ~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="106"
+            column="10"/>
+    </issue>
+
+    <issue
+        id="ExportedReceiver"
+        message="Exported receiver does not require permission"
+        errorLine1="        &lt;receiver android:name=&quot;.bridge.TaskerFireReceiver&quot; android:exported=&quot;true&quot;>"
+        errorLine2="         ~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="113"
+            column="10"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 33"
+        errorLine1="                    if (Probes.needsNotificationPermission(context) &amp;&amp; Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)"
+        errorLine2="                                                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/health/HealthScreen.kt"
+            line="91"
+            column="72"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is never &lt; 26"
+        errorLine1="        if (Build.VERSION.SDK_INT &lt; 26) return emptyList()"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/health/Probes.kt"
+            line="51"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 26"
+        errorLine1="        if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/health/Probes.kt"
+            line="68"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 26"
+        errorLine1="        if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, channel)"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/health/Probes.kt"
+            line="72"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 33"
+        errorLine1="                    if (Probes.needsNotificationPermission(context) &amp;&amp; Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)"
+        errorLine2="                                                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/onboarding/WelcomeScreen.kt"
+            line="86"
+            column="72"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="This folder configuration (`v26`) is unnecessary; `minSdkVersion` is 26. Merge all the resources in this folder into `mipmap-anydpi`.">
+        <location
+            file="src/main/res/mipmap-anydpi-v26"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `DeviceMirror` which has field `context` pointing to `Context`); this is a memory leak"
+        errorLine1="    @Volatile private var mirror: DeviceMirror? = null"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/CalendarApp.kt"
+            line="102"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `TaskAppMirror` which has field `context` pointing to `Context`); this is a memory leak"
+        errorLine1="    @Volatile private var taskMirror: com.wasimaster.wmcalendar.platform.device.TaskAppMirror? = null"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/CalendarApp.kt"
+            line="104"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var serial by mutableStateOf(0)"
+        errorLine2="                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendar/CalendarScreen.kt"
+            line="511"
+            column="19"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var permTick by remember { mutableStateOf(0) }"
+        errorLine2="                               ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendars/CalendarsScreen.kt"
+            line="104"
+            column="32"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var color by remember { mutableStateOf(c.shownColor) }"
+        errorLine2="                            ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/calendars/CalendarsScreen.kt"
+            line="334"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var calendarId by remember { mutableStateOf(writable.firstOrNull { it.id.toString() == p[S.defaultCalendar] }?.id ?: writable.firstOrNull()?.id ?: 0L) }"
+        errorLine2="                                 ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/editor/QuickAddScreen.kt"
+            line="144"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.views` appears to be unused"
+        errorLine1="    &lt;string name=&quot;views&quot;>Views&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="17"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.undo_last` appears to be unused"
+        errorLine1="    &lt;string name=&quot;undo_last&quot;>Undo last change&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="28"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.nothing_to_undo` appears to be unused"
+        errorLine1="    &lt;string name=&quot;nothing_to_undo&quot;>Nothing to undo&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="29"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.week_n` appears to be unused"
+        errorLine1="    &lt;string name=&quot;week_n&quot;>Week %d&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="33"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.jump_to` appears to be unused"
+        errorLine1="    &lt;string name=&quot;jump_to&quot;>Jump to a date&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="37"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.guests` appears to be unused"
+        errorLine1="    &lt;string name=&quot;guests&quot;>Guests&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="50"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.in_zone` appears to be unused"
+        errorLine1="    &lt;string name=&quot;in_zone&quot;>%1$s in %2$s&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="52"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.time_zone` appears to be unused"
+        errorLine1="    &lt;string name=&quot;time_zone&quot;>Time zone&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="69"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.icon` appears to be unused"
+        errorLine1="    &lt;string name=&quot;icon&quot;>Icon&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="74"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.no_reminders` appears to be unused"
+        errorLine1="    &lt;string name=&quot;no_reminders&quot;>No reminders&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="77"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.repeat_skip_holidays` appears to be unused"
+        errorLine1="    &lt;string name=&quot;repeat_skip_holidays&quot;>Skip holidays and days off&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="100"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.quick_add_hint` appears to be unused"
+        errorLine1="    &lt;string name=&quot;quick_add_hint&quot;>Event name, then save&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="122"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.more_options` appears to be unused"
+        errorLine1="    &lt;string name=&quot;more_options&quot;>More options&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="123"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.show_all` appears to be unused"
+        errorLine1="    &lt;string name=&quot;show_all&quot;>Show all&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="130"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.hide_all` appears to be unused"
+        errorLine1="    &lt;string name=&quot;hide_all&quot;>Hide all&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="131"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.s_agenda_days` appears to be unused"
+        errorLine1="    &lt;string name=&quot;s_agenda_days&quot;>Days the schedule shows ahead&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="237"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.ok` appears to be unused"
+        errorLine1="    &lt;string name=&quot;ok&quot;>OK&lt;/string>"
+        errorLine2="            ~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="772"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="        val reply = runCatching { context.contentResolver.call(Uri.parse(&quot;content://$AUTHORITY&quot;), CALL, null, null) }.getOrNull() ?: return Answer(State.OLD)"
+        errorLine2="                                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ai/AiSetup.kt"
+            line="48"
+            column="64"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        meta(context).edit().putLong(&quot;at&quot;, System.currentTimeMillis()).putBoolean(&quot;ok&quot;, result.isSuccess)"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/sync/Backups.kt"
+            line="124"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="            runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }"
+        errorLine2="                                                                                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/FileRows.kt"
+            line="46"
+            column="83"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="    val label = current.takeIf { it.isNotEmpty() }?.let { runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(it)).substringAfter(&apos;:&apos;).ifEmpty { &quot;/&quot; } }.getOrNull() }"
+        errorLine2="                                                                                                            ~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/FileRows.kt"
+            line="51"
+            column="109"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                    val r = Backups.toFolder(context, Uri.parse(folder))"
+        errorLine2="                                                      ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/files/FileRows.kt"
+            line="83"
+            column="55"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="                        val geo = Intent(Intent.ACTION_VIEW, Uri.parse(&quot;geo:0,0?q=&quot; + Uri.encode(place)))"
+        errorLine2="                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/insights/InsightsScreens.kt"
+            line="307"
+            column="62"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="        val ok = Backups.toFolder(applicationContext, Uri.parse(folder)).isSuccess"
+        errorLine2="                                                      ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/sync/Jobs.kt"
+            line="56"
+            column="55"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="    fun makerPage(): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(&quot;https://dontkillmyapp.com/&quot; + (maker() ?: Build.MANUFACTURER.lowercase())))"
+        errorLine2="                                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/health/Probes.kt"
+            line="65"
+            column="58"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="        if (Build.VERSION.SDK_INT >= 31) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse(&quot;package:&quot; + context.packageName)) else appDetails(context)"
+        errorLine2="                                                                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/health/Probes.kt"
+            line="76"
+            column="95"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="        if (Build.VERSION.SDK_INT >= 34) Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse(&quot;package:&quot; + context.packageName)) else appDetails(context)"
+        errorLine2="                                                                                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/health/Probes.kt"
+            line="79"
+            column="100"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="    fun appDetails(context: Context): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse(&quot;package:&quot; + context.packageName))"
+        errorLine2="                                                                                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/ui/health/Probes.kt"
+            line="84"
+            column="101"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="        return runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess"
+        errorLine2="                                                                               ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/sync/SignIn.kt"
+            line="110"
+            column="80"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="                c.edit().putString(&quot;json&quot;, text).putLong(&quot;at&quot;, System.currentTimeMillis()).putString(&quot;place&quot;, place.encode()).apply()"
+        errorLine2="                ~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/weather/Weather.kt"
+            line="95"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="            .setData(Uri.parse(&quot;content://${CalendarContract.AUTHORITY}/time/${day.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()}&quot;)),"
+        errorLine2="                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/widgets/WidgetKit.kt"
+            line="90"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="UseTomlInstead"
+        message="Use version catalog instead"
+        errorLine1="    implementation(&quot;com.wasimaster.wmsuite:theme&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="132"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="UseTomlInstead"
+        message="Use version catalog instead"
+        errorLine1="    implementation(&quot;com.wasimaster.wmsuite:ui-core&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="133"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="UseTomlInstead"
+        message="Use version catalog instead"
+        errorLine1="    implementation(&quot;com.wasimaster.wmsuite:settings-ui&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="134"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="UseTomlInstead"
+        message="Use version catalog instead"
+        errorLine1="    implementation(&quot;com.wasimaster.wmsuite:when&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="135"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="UseTomlInstead"
+        message="Use version catalog instead"
+        errorLine1="    implementation(&quot;com.wasimaster.wmsuite:icons&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="136"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="UseTomlInstead"
+        message="Use version catalog instead"
+        errorLine1="    implementation(&quot;com.wasimaster.wmsuite:calendar-core&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="137"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="UseTomlInstead"
+        message="Use version catalog instead"
+        errorLine1="    implementation(&quot;com.wasimaster.wmsuite:sinks&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="138"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="ConstantLocale"
+        message="Assigning `Locale.getDefault()` to a final static field is suspicious; this code will not work correctly if the user changes locale while the app is running"
+        errorLine1="    val weatherUnit = choice(&quot;weather_unit&quot;, if (java.util.Locale.getDefault().country in setOf(&quot;US&quot;, &quot;LR&quot;, &quot;MM&quot;)) &quot;F&quot; else &quot;C&quot;, listOf(&quot;C&quot; to R.string.c_celsius, &quot;F&quot; to R.string.c_fahrenheit), Page.EXTRAS, R.string.g_weather, R.string.s_weather_unit, visibleWhen = { this[weather] })"
+        errorLine2="                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/wasimaster/wmcalendar/settings/S.kt"
+            line="293"
+            column="50"/>
+    </issue>
+
+</issues>

@@ -170,7 +170,12 @@ fun InsightsScreen(onBack: () -> Unit) {
                 val max = r.heat.flatten().maxOrNull()?.coerceAtLeast(1) ?: 1
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
                     Text(stringResource(R.string.insights_heat), style = MaterialTheme.typography.labelLarge)
-                    Canvas(Modifier.fillMaxWidth().height(120.dp).padding(top = 8.dp)) {
+                    // Read aloud as the fullest hour, since the grid itself cannot be.
+                    val peak = r.heat.withIndex().flatMap { (d, row) -> row.withIndex().map { (h, m) -> Triple(d, h, m) } }.maxByOrNull { it.third }
+                    val spoken = peak?.takeIf { it.third > 0 }?.let { (d, h, _) ->
+                        stringResource(R.string.insights_heat_peak, DayOfWeek.of(d + 1).getDisplayName(TextStyle.FULL, Locale.getDefault()), com.wasimaster.wmcalendar.ui.grids.clock(h * 60, Looks.use24h(context, p)))
+                    }.orEmpty()
+                    Canvas(Modifier.fillMaxWidth().height(120.dp).padding(top = 8.dp).semantics { contentDescription = spoken }) {
                         val cw = size.width / 24f
                         val ch = size.height / 7f
                         order.forEachIndexed { row, d ->
@@ -224,8 +229,8 @@ fun ZonesScreen(onBack: () -> Unit, onNew: (LocalDateTime) -> Unit) {
         SettingsGroup(longDate(day), info = stringResource(R.string.zones_info)) {
             item("day") {
                 Row(Modifier.padding(horizontal = 8.dp)) {
-                    TextButton(onClick = { day = day.minusDays(1) }) { Text("‹ " + stringResource(R.string.zones_day_before)) }
-                    TextButton(onClick = { day = day.plusDays(1) }) { Text(stringResource(R.string.zones_day_after) + " ›") }
+                    TextButton(onClick = { day = day.minusDays(1) }) { Text(stringResource(R.string.zones_day_before)) }
+                    TextButton(onClick = { day = day.plusDays(1) }) { Text(stringResource(R.string.zones_day_after)) }
                 }
             }
             for (z in zones) item(z.id) {

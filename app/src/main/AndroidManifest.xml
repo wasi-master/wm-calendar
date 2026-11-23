@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
@@ -153,7 +154,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="${googleScheme}" android:path="/oauth2redirect" />
+                <!-- Google's reversed client id comes back as scheme:/oauth2redirect, with no host. -->
+                <data android:scheme="${googleScheme}" android:path="/oauth2redirect" tools:ignore="AppLinkUrlError" />
             </intent-filter>
         </activity>
         <receiver android:name=".widgets.TasksWidgetReceiver" android:exported="true" android:label="@string/tasks_title">
