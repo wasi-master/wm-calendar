@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -100,7 +101,7 @@ import kotlin.math.roundToInt
  * than as a window, so it can grow out of the event it came from.
  */
 @Composable
-fun EventSheet(instance: Instance?, onDismiss: () -> Unit, onEdit: (Instance) -> Unit, onHistory: (String) -> Unit) {
+fun EventSheet(instance: Instance?, onDismiss: () -> Unit, onEdit: (Instance) -> Unit, onHistory: (String) -> Unit, side: Boolean = false) {
     val motion = LocalMotion.current
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(instance != null, enter = fadeIn(motion.fadeIn()), exit = fadeOut(motion.fadeOut())) {
@@ -109,7 +110,17 @@ fun EventSheet(instance: Instance?, onDismiss: () -> Unit, onEdit: (Instance) ->
         // Holds the last event while the sheet slides away, so its content does not blank out.
         var shown by remember { mutableStateOf<Instance?>(null) }
         if (instance != null) shown = instance
-        AnimatedVisibility(
+        if (side) AnimatedVisibility(
+            // A wide window: the details stand in a pane at the side, the calendar still in view.
+            instance != null,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(420.dp),
+            enter = androidx.compose.animation.slideInHorizontally(motion.glide()) { it } + fadeIn(motion.fadeIn()),
+            exit = androidx.compose.animation.slideOutHorizontally(motion.glide()) { it } + fadeOut(motion.fadeOut()),
+        ) {
+            androidx.compose.material3.Surface(Modifier.fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 2.dp) {
+                Box(Modifier.verticalScroll(rememberScrollState())) { shown?.let { SheetBody(it, onDismiss, onEdit, onHistory) } }
+            }
+        } else AnimatedVisibility(
             instance != null,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(motion.glide()) { it } + fadeIn(motion.fadeIn()),

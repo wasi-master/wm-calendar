@@ -67,6 +67,14 @@ It is in early development. This file lists what works today.
 - Views can be switched from the month name at the top or from a bar along the bottom. Pinching sideways moves between year, month, week, three days and day.
 - The new-event button can sit on the right, the left or in the middle, for when something else on the screen covers it.
 
+## Big screens, keyboard and mouse
+
+- In a wide window (a tablet, an unfolded foldable, a desktop window) the side menu stays open beside the calendar, and an event's details open in a pane at the side instead of over the calendar (Settings, Navigation and layout, to turn the pane off).
+- With a keyboard: T goes to today, the arrow keys page back and on, N makes a new event, Q opens quick add, / searches, D, 3, W, M, Y and A switch views, Ctrl+Z undoes and Ctrl+, opens settings. Every key can be changed or taken away (Settings, Navigation and layout, Keyboard shortcuts), and Tasks and Invitations can be given keys of their own.
+- **Ctrl+K** finds any command by typing: views, screens, settings pages, showing or hiding a calendar. A date typed there ("dec 3", "next friday") jumps to it, and anything else can be added as an event through quick add.
+- With a mouse, the pointer turns into a hand over events, and a right click opens a menu: open, edit, duplicate or delete an event, or make one in the slot under the pointer.
+- Text dragged in from another window opens quick add with it; a calendar file dragged in opens the import.
+
 ## Reminders
 
 WM Calendar rings its own reminders instead of leaving them to the system.

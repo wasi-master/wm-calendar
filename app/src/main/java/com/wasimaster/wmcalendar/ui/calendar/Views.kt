@@ -185,7 +185,9 @@ fun MonthView(
             val range = DayRange(weeks.first(), weeks.last().plusDays(6))
             val list by remember(range, host.zone) { host.store.instances(range, host.zone) }.collectAsState(initial = emptyList())
             val marks = rememberMarks(range)
+            val menu = LocalCalendarMenu.current
             MonthPage(
+                onSecondary = menu?.let { m -> { i: Instance?, d: LocalDate -> m(i, nextSlot(d, host.now)) } },
                 month = month,
                 instances = list,
                 today = host.today,
@@ -266,6 +268,7 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
     }
 
     TimeGrid(
+        onSecondary = LocalCalendarMenu.current,
         state = state,
         instances = list,
         today = host.today,

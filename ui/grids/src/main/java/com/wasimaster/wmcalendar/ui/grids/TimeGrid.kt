@@ -29,6 +29,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
@@ -101,6 +106,8 @@ fun TimeGrid(
     defaultLength: Int = 60,
     secondZone: SecondZone? = null,
     tapEmptyCreates: Boolean = false,
+    /** A right click: the event under the pointer, if any, and the slot it is in. */
+    onSecondary: ((Instance?, LocalDateTime?) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val motion = LocalMotion.current
@@ -124,6 +131,8 @@ fun TimeGrid(
     val cbMove by rememberUpdatedState(onMove)
     val cbResize by rememberUpdatedState(onResize)
     val cbHeader by rememberUpdatedState(onDayHeaderTap)
+    val cbSecondary by rememberUpdatedState(onSecondary)
+    var hovering by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier) {
         val w = constraints.maxWidth.toFloat()
@@ -148,6 +157,17 @@ fun TimeGrid(
         state.scrollY = state.scrollY.coerceIn(0f, state.maxScrollY)
 
         val geo = GridGeo(w, gutter, headerH, allDayH, bodyTop, hourPx, style.firstHour, state)
+        // What is under a mouse pointer, read fresh each time: for the hand cursor and right clicks.
+        val mouseHit by rememberUpdatedState { p: Offset ->
+            when {
+                p.y < headerH -> null
+                p.y < bodyTop -> geo.barAt(p, spanBars, laneH)
+                else -> geo.dayAt(p.x)?.let { d -> geo.blockAt(p, d, placed(d))?.instance }
+            }
+        }
+        val mouseSlot by rememberUpdatedState { p: Offset ->
+            if (p.y < bodyTop) null else geo.dayAt(p.x)?.atTime(LocalTime.MIN)?.plusMinutes(TimelineLayout.snap(geo.minuteAt(p.y), style.snapMinutes).toLong())
+        }
 
         // Edge auto-scroll while something is being carried.
         LaunchedEffect(drag != null) {
@@ -177,7 +197,28 @@ fun TimeGrid(
         }
 
         Canvas(
-            Modifier.fillMaxSize().pointerInput(state) {
+            Modifier.fillMaxSize()
+                .pointerHoverIcon(if (hovering) PointerIcon.Hand else PointerIcon.Default)
+                .pointerInput(state) {
+                    // Mouse only: hover, and the right button, which opens a menu rather than a gesture.
+                    awaitPointerEventScope {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val c = ev.changes.firstOrNull() ?: continue
+                            if (c.type != PointerType.Mouse) continue
+                            when (ev.type) {
+                                PointerEventType.Move, PointerEventType.Enter -> hovering = mouseHit(c.position) != null
+                                PointerEventType.Exit -> hovering = false
+                                PointerEventType.Press -> if (ev.buttons.isSecondaryPressed) cbSecondary?.let { f ->
+                                    f(mouseHit(c.position), mouseSlot(c.position))
+                                    ev.changes.forEach { it.consume() }
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+                }
+                .pointerInput(state) {
                 val slop = viewConfiguration.touchSlop
                 val longPress = viewConfiguration.longPressTimeoutMillis
                 awaitEachGesture {

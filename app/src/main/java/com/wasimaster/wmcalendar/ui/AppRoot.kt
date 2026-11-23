@@ -197,6 +197,7 @@ private fun Graph() {
             composable("quickadd?text={text}", arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
                 com.wasimaster.wmcalendar.ui.editor.QuickAddScreen(e.arguments?.getString("text").orEmpty(), onBack = { nav.popBackStack() }, onMore = { nav.popBackStack() })
             }
+            composable("keys") { com.wasimaster.wmcalendar.ui.calendar.KeysScreen(onBack = { nav.popBackStack() }) }
             composable("invites") { com.wasimaster.wmcalendar.ui.invites.InvitationsScreen(onBack = { nav.popBackStack() }) }
             composable("ai") { com.wasimaster.wmcalendar.ui.editor.AiScreen(onBack = { nav.popBackStack() }) }
             composable("habits") { com.wasimaster.wmcalendar.ui.habits.HabitsScreen(onBack = { nav.popBackStack() }) }

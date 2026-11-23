@@ -183,6 +183,13 @@ object S : SettingsRegistry() {
     val calendarSets = add(Setting("calendar_sets", "", Codecs.word(null), Page.NAVIGATION.route, R.string.g_views, R.string.sets_title, control = Control.Custom, portability = Portability.DEVICE, visibleWhen = { false }))
     val fabLong = choice("fab_long", "quick", listOf("full" to R.string.c_full_editor, "quick" to R.string.c_quick_add), Page.NAVIGATION, R.string.g_button, R.string.s_fab_long, R.string.s_fab_long_sum, level = SettingLevel.STANDARD, visibleWhen = { this[showFab] })
 
+    // ---- Keyboard and mouse ----
+    val keysEnabled = toggle("keys_enabled", true, Page.NAVIGATION, R.string.g_keys, R.string.s_keys, R.string.s_keys_sum, level = SettingLevel.STANDARD)
+    val keysScreen = add(Setting("keys_screen", "", Codecs.word(null), Page.NAVIGATION.route, R.string.g_keys, R.string.keys_title, R.string.keys_row_sum, control = Control.Custom, portability = Portability.DEVICE, visibleWhen = { this[keysEnabled] }))
+    /** Changed key bindings, "ACTION=combo" per line; the rest keep their defaults. */
+    val shortcuts = add(Setting("shortcuts", "", Codecs.word(null), Page.NAVIGATION.route, R.string.g_keys, R.string.keys_title, control = Control.Custom, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    val sidePane = toggle("side_pane", true, Page.NAVIGATION, R.string.g_wide, R.string.s_side_pane, R.string.s_side_pane_sum, level = SettingLevel.STANDARD)
+
     // ---- Notifications ----
     val alertLevel = choice(
         "alert_level", "NOTIFY",

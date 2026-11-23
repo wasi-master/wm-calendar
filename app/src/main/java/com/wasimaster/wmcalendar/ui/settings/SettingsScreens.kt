@@ -110,7 +110,7 @@ fun SettingsPageScreen(page: Page, onBack: () -> Unit, open: (String) -> Unit) {
         for ((group, list) in groups) {
             SettingsGroup(stringResource(group)) {
                 for (s in list) {
-                    if (s.control is Control.Custom && s.key !in setOf(S.secondZone.key, S.backupFolder.key, S.themeStudio.key, S.weatherPlace.key, S.aiSource.key, S.invitesScreen.key)) continue
+                    if (s.control is Control.Custom && s.key !in setOf(S.secondZone.key, S.backupFolder.key, S.themeStudio.key, S.weatherPlace.key, S.aiSource.key, S.invitesScreen.key, S.keysScreen.key)) continue
                     item(visible = p.visible(s), level = s.level) { AutoRow(s) }
                 }
             }
@@ -184,6 +184,10 @@ fun AutoRow(s: Setting<*>) {
                 val openRoute = LocalSettingsOpen.current
                 NavRow(title = title, subtitle = summary, route = "theme", highlightKey = s.title) { openRoute?.invoke("theme") }
             }
+            S.keysScreen.key -> {
+                val openRoute = LocalSettingsOpen.current
+                NavRow(title = title, subtitle = summary, route = "keys", highlightKey = s.title) { openRoute?.invoke("keys") }
+            }
             S.invitesScreen.key -> {
                 val openRoute = LocalSettingsOpen.current
                 NavRow(title = title, subtitle = summary, route = "invites", highlightKey = s.title) { openRoute?.invoke("invites") }
@@ -256,7 +260,7 @@ fun SettingsSearchScreen(open: (String) -> Unit, onBack: () -> Unit) {
     val p = LocalHost.current.prefs
     var q by remember { mutableStateOf("") }
     val index = remember {
-        S.all.filter { it.control !is Control.Custom || it.key in setOf(S.secondZone.key, S.backupFolder.key, S.themeStudio.key, S.weatherPlace.key, S.aiSource.key, S.invitesScreen.key) }.map { s ->
+        S.all.filter { it.control !is Control.Custom || it.key in setOf(S.secondZone.key, S.backupFolder.key, S.themeStudio.key, S.weatherPlace.key, S.aiSource.key, S.invitesScreen.key, S.keysScreen.key) }.map { s ->
             val words = buildList {
                 add(context.getString(s.title))
                 if (s.summary != 0) add(context.getString(s.summary))

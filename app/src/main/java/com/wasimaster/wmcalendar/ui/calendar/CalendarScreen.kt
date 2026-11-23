@@ -13,6 +13,15 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -196,9 +205,120 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         else -> monthTitle(YearMonth.from(selectedDate), host.today)
     }
 
+    // A wide window keeps the side menu open beside the calendar and opens events in a pane.
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 840
+    val calendarsNow by host.store.collections.collectAsState()
+    val keyFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var palette by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
+
+    fun goToday() {
+        haptics.click()
+        selected = host.today.toString()
+        if (kind.isGrid) scope.launch { gridState.goTo(host.today, motion.glide()) }
+        shownMonth = YearMonth.from(host.today)
+        TodaySignal.bump()
+    }
+
+    fun newEvent() {
+        val base = if (kind.isGrid) gridState.centerDay else selectedDate
+        val startAt = nextSlot(base, host.now)
+        onEdit(EditorTarget.New(startAt, startAt.plusMinutes(p[S.defaultLength].toLong()), false))
+    }
+
+    /** One page back or on: a day, a week, a month or a year, as the view shows. */
+    fun step(dir: Int) {
+        if (kind.isGrid) {
+            scope.launch { gridState.goTo(gridState.centerDay.plusDays((dir * kind.days(nDays)).toLong()), motion.glide()) }
+        } else TodaySignal.bump(when (kind) {
+            ViewKind.MONTH -> selectedDate.plusMonths(dir.toLong())
+            ViewKind.YEAR -> selectedDate.plusYears(dir.toLong())
+            ViewKind.AGENDA -> selectedDate.plusWeeks(dir.toLong())
+            else -> selectedDate.plusDays(dir.toLong())
+        })
+    }
+
+    fun act(a: KeyAction) {
+        a.view?.let { v -> switchTo(v); return }
+        when (a) {
+            KeyAction.PALETTE -> palette = true
+            KeyAction.TODAY -> goToday()
+            KeyAction.PREVIOUS -> step(-1)
+            KeyAction.NEXT -> step(1)
+            KeyAction.NEW_EVENT -> newEvent()
+            KeyAction.QUICK_ADD -> open("quickadd")
+            KeyAction.SEARCH -> open("search")
+            KeyAction.UNDO -> scope.launch { host.store.lastUndoable()?.let { host.store.undo(it) } }
+            KeyAction.TASKS -> open("tasks")
+            KeyAction.INVITES -> open("invites")
+            KeyAction.SETTINGS -> open("settings")
+            else -> Unit
+        }
+    }
+
+    fun commands(q: String): List<Command> {
+        val keys = Shortcuts.bindings(p)
+        val fixed = ArrayList<Command>()
+        for (a in KeyAction.entries) if (a != KeyAction.PALETTE) fixed += Command(context.getString(a.label), keys[a]?.label()) { act(a) }
+        for (v in listOf(ViewKind.NDAYS, ViewKind.DIAL)) fixed += Command(if (v == ViewKind.NDAYS) context.getString(R.string.view_ndays, nDays) else context.getString(v.label)) { switchTo(v) }
+        for ((route, label) in listOf(
+            "habits" to R.string.habits_title, "countdowns" to R.string.countdowns_title, "planner" to R.string.planner_title,
+            "calendars" to R.string.calendars, "health" to R.string.health_title, "sync" to R.string.sync_title,
+            "theme" to R.string.studio_title, "keys" to R.string.keys_title,
+        )) fixed += Command(context.getString(label)) { open(route) }
+        for (pg in com.wasimaster.wmcalendar.settings.Page.entries) fixed += Command(context.getString(R.string.settings) + ": " + context.getString(pg.title)) { open(pg.route) }
+        for (c in calendarsNow.filter { it.route == com.wasimaster.wmcalendar.engine.Route.ACTIVE }) {
+            fixed += Command(context.getString(if (c.visible) R.string.palette_hide else R.string.palette_show, c.title)) { scope.launch { host.store.setVisible(c.id, !c.visible) } }
+        }
+        val text = q.trim()
+        if (text.isEmpty()) return fixed
+        val words = text.lowercase().split(' ').filter { it.isNotEmpty() }
+        val found = fixed.filter { c -> words.all { it in c.label.lowercase() } }
+        // A date typed in jumps there; anything else can become an event.
+        val read = runCatching { com.wasimaster.wmsuite.whenparse.When.parseAny(text, host.now, java.util.Locale.getDefault().language) }.getOrNull()
+        val jump = read?.date?.takeIf { read.title.isBlank() }?.let { d -> Command(context.getString(R.string.palette_go, longDate(d))) { TodaySignal.bump(d) } }
+        val add = Command(context.getString(R.string.palette_add, text)) { open("quickadd?text=" + android.net.Uri.encode(text)) }
+        return listOfNotNull(jump) + found + add
+    }
+
+    val activity = remember(context) {
+        var c = context
+        while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+        c as? android.app.Activity
+    }
+    // Text or a calendar file dragged in from another window.
+    val dropTarget = remember {
+        object : androidx.compose.ui.draganddrop.DragAndDropTarget {
+            override fun onDrop(event: androidx.compose.ui.draganddrop.DragAndDropEvent): Boolean {
+                val de = event.toAndroidDragEvent()
+                val item = de.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return false
+                item.uri?.let { uri ->
+                    activity?.requestDragAndDropPermissions(de)
+                    com.wasimaster.wmcalendar.Wiring.pendingImport.value = uri
+                    return true
+                }
+                val text = item.text?.toString()?.trim().orEmpty()
+                if (text.isEmpty()) return false
+                open("quickadd?text=" + android.net.Uri.encode(text.take(500)))
+                return true
+            }
+        }
+    }
+
+    Row(
+        Modifier.fillMaxSize()
+            .focusRequester(keyFocus).focusable()
+            .onKeyEvent { e -> Shortcuts.match(p, e)?.let { act(it); true } ?: false }
+            .dragAndDropTarget(
+                shouldStartDragAndDrop = { e -> e.mimeTypes().any { it.startsWith("text/") || it == "application/ics" || it == "application/octet-stream" } },
+                target = dropTarget,
+            ),
+    ) {
+    if (wide) Drawer(kind, p[S.viewsOffered].map(ViewKind::of), onView = { switchTo(it) }, open = open, permanent = true)
+    Box(Modifier.weight(1f)) {
     ModalNavigationDrawer(
         drawerState = drawer,
-        gesturesEnabled = drawer.isOpen,
+        gesturesEnabled = !wide && drawer.isOpen,
         drawerContent = {
             Drawer(kind, p[S.viewsOffered].map(ViewKind::of), onView = {
                 scope.launch { drawer.close() }
@@ -214,7 +334,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                     navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, stringResource(R.string.open_drawer)) }
+                        if (!wide) IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, stringResource(R.string.open_drawer)) }
                     },
                     title = {
                         Row(Modifier.clip(MaterialTheme.shapes.small).clickable { menu = true }.padding(vertical = 4.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -239,18 +359,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                         }
                     },
                     actions = {
-                        TodayButton(host.today.dayOfMonth) {
-                            haptics.click()
-                            selected = host.today.toString()
-                            scope.launch {
-                                when {
-                                    kind.isGrid -> gridState.goTo(host.today, motion.glide())
-                                    else -> Unit
-                                }
-                            }
-                            shownMonth = YearMonth.from(host.today)
-                            TodaySignal.bump()
-                        }
+                        TodayButton(host.today.dayOfMonth) { goToday() }
                         IconButton(onClick = { open("search") }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
                     },
                 )
@@ -275,11 +384,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             },
             floatingActionButton = {
                 if (p[S.showFab]) {
-                    fun full() {
-                        val base = if (kind.isGrid) gridState.centerDay else selectedDate
-                        val startAt = nextSlot(base, host.now)
-                        onEdit(EditorTarget.New(startAt, startAt.plusMinutes(p[S.defaultLength].toLong()), false))
-                    }
+                    fun full() = newEvent()
                     val longQuick = p[S.fabLong] == "quick"
                     // A FAB with a long press: Material's own takes only a tap.
                     androidx.compose.material3.Surface(
@@ -299,11 +404,22 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         ) { pad ->
             // Year, month, week, three days, day: pinch sideways to move along them.
             val ladder = listOf(ViewKind.YEAR, ViewKind.MONTH, ViewKind.WEEK, ViewKind.THREE, ViewKind.DAY)
+            var mouseAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+            var ctxMenu by remember { mutableStateOf<Pair<Instance?, java.time.LocalDateTime?>?>(null) }
             Box(Modifier.fillMaxSize().padding(pad).pinchBetweenViews(
                 enabled = p[S.pinchViews] && kind in ladder,
                 onIn = { ladder.getOrNull(ladder.indexOf(kind) + 1)?.let { switchTo(it) } },
                 onOut = { ladder.getOrNull(ladder.indexOf(kind) - 1)?.let { switchTo(it) } },
-            )) {
+            ).pointerInput(Unit) {
+                // Where a mouse is, so a right-click menu opens under it.
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        e.changes.firstOrNull()?.takeIf { it.type == androidx.compose.ui.input.pointer.PointerType.Mouse }?.let { mouseAt = it.position }
+                    }
+                }
+            }) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalCalendarMenu provides { i, t -> ctxMenu = i to t }) {
                 AnimatedContent(
                     targetState = when {
                         kind.isGrid -> "grid"
@@ -347,7 +463,26 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                         )
                     }
                 }
+                }
+                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(mouseAt.x.toInt(), mouseAt.y.toInt()) }) {
+                    DropdownMenu(ctxMenu != null, { ctxMenu = null }) {
+                        val (ci, ct) = ctxMenu ?: (null to null)
+                        if (ci != null) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.menu_open)) }, onClick = { ctxMenu = null; detail = ci })
+                            if (!ci.readOnly) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { ctxMenu = null; onEdit(EditorTarget.Existing(ci.masterId, ci.key.occurrence)) })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.duplicate)) }, onClick = { ctxMenu = null; host.change { host.store.duplicate(ci.masterId, null, "you").second } })
+                                // A repeating event asks which occurrences, so its delete goes through the details.
+                                if (!ci.recurring) DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = { ctxMenu = null; host.change { host.store.delete(ci.masterId, ci.key.occurrence, com.wasimaster.wmcalendar.engine.EditScope.ALL, "you") } })
+                            }
+                        } else if (ct != null) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.menu_new_here)) }, onClick = { ctxMenu = null; onEdit(EditorTarget.New(ct, ct.plusMinutes(p[S.defaultLength].toLong()), false)) })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.quick_title)) }, onClick = { ctxMenu = null; open("quickadd") })
+                        }
+                    }
+                }
                 EventSheet(
+                    side = wide && p[S.sidePane],
                     instance = detail,
                     onDismiss = { detail = null },
                     onEdit = { i ->
@@ -362,6 +497,9 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             }
         }
     }
+    }
+    }
+    if (palette) CommandPalette(::commands) { palette = false }
 }
 
 /** Everything that wants to know Today was tapped, without a reference to the screen. */
@@ -411,11 +549,17 @@ private fun TodayButton(day: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Drawer(current: ViewKind, offered: List<ViewKind>, onView: (ViewKind) -> Unit, open: (String) -> Unit) {
+private fun Drawer(current: ViewKind, offered: List<ViewKind>, onView: (ViewKind) -> Unit, open: (String) -> Unit, permanent: Boolean = false) {
+    if (permanent) androidx.compose.material3.PermanentDrawerSheet(Modifier.width(300.dp)) { DrawerBody(current, offered, onView, open) }
+    else ModalDrawerSheet { DrawerBody(current, offered, onView, open) }
+}
+
+@Composable
+private fun DrawerBody(current: ViewKind, offered: List<ViewKind>, onView: (ViewKind) -> Unit, open: (String) -> Unit) {
     val host = LocalHost.current
     val calendars by host.store.collections.collectAsState()
     val nDays = host.prefs[S.nDays]
-    ModalDrawerSheet {
+    run {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
             Text(stringResource(R.string.app_name), Modifier.padding(horizontal = 28.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
             for (v in offered) {

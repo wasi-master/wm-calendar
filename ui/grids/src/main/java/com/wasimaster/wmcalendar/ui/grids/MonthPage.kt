@@ -24,6 +24,14 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -93,6 +101,8 @@ fun MonthPage(
     onInstanceTap: (Instance) -> Unit,
     modifier: Modifier = Modifier,
     fixedSixWeeks: Boolean = false,
+    /** A right click on a day: the event under the pointer, if any. */
+    onSecondary: ((Instance?, LocalDate) -> Unit)? = null,
 ) {
     val weeks = remember(month, style.firstDay, fixedSixWeeks) { monthWeeks(month, style.firstDay, fixedSixWeeks) }
     val bars = remember(instances, weeks) { weeks.map { WeekSpanLayout.layout(instances, it) } }
@@ -113,10 +123,42 @@ fun MonthPage(
     val tapDay by rememberUpdatedState(onDayTap)
     val doubleDay by rememberUpdatedState(onDayDoubleTap)
     val longDay by rememberUpdatedState(onDayLongPress)
+    val secondary by rememberUpdatedState(onSecondary)
+    var hovering by remember { mutableStateOf(false) }
 
     Box(modifier) {
         Canvas(
-            Modifier.fillMaxSize().pointerInput(Unit) {
+            Modifier.fillMaxSize()
+                .pointerHoverIcon(if (hovering) PointerIcon.Hand else PointerIcon.Default)
+                .pointerInput(Unit) {
+                    fun hit(o: Offset): Pair<LocalDate, Instance?>? {
+                        val (ws, bs, st) = latest
+                        val g = MonthGeometry(size.width.toFloat(), size.height.toFloat(), ws.size, if (st.weekNumbers != WeekNumbers.NONE) 26.dp.toPx() else 0f, this, st)
+                        val row = g.row(o.y) ?: return null
+                        val col = g.col(o.x) ?: return null
+                        val lane = g.lane(row, o.y)
+                        val bar = if (lane != null && lane < g.lanes) bs[row].firstOrNull { it.lane == lane && col in it.firstCol..it.lastCol } else null
+                        return ws[row].plusDays(col.toLong()) to bar?.instance
+                    }
+                    // Mouse only: a hand over events, and a menu on the right button.
+                    awaitPointerEventScope {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val c = ev.changes.firstOrNull() ?: continue
+                            if (c.type != PointerType.Mouse) continue
+                            when (ev.type) {
+                                PointerEventType.Move, PointerEventType.Enter -> hovering = hit(c.position)?.second != null
+                                PointerEventType.Exit -> hovering = false
+                                PointerEventType.Press -> if (ev.buttons.isSecondaryPressed) secondary?.let { f ->
+                                    hit(c.position)?.let { (d, i) -> f(i, d) }
+                                    ev.changes.forEach { it.consume() }
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
                 fun hit(o: Offset): Pair<LocalDate, Instance?>? {
                     val (ws, bs, st) = latest
                     val g = MonthGeometry(size.width.toFloat(), size.height.toFloat(), ws.size, if (st.weekNumbers != WeekNumbers.NONE) 26.dp.toPx() else 0f, this, st)

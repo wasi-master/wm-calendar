@@ -1051,4 +1051,32 @@
     <string name="invite_reply_apply">Update the guest list</string>
     <string name="done">Done</string>
     <string name="invite_reply_applied">Answer from %1$s</string>
+
+    <!-- Keyboard, mouse and wide windows -->
+    <string name="g_keys">Keyboard</string>
+    <string name="s_keys">Keyboard shortcuts</string>
+    <string name="s_keys_sum">Single keys on the calendar, such as T for today and N for a new event</string>
+    <string name="keys_title">Keyboard shortcuts</string>
+    <string name="keys_row_sum">Change any key, or take it away</string>
+    <string name="keys_info">With a keyboard attached, these keys work on the calendar. Tap one to press a new key for it. Ctrl and Cmd count as the same key.</string>
+    <string name="keys_none">No key</string>
+    <string name="keys_press">Press a key</string>
+    <string name="keys_clash">Now used for %1$s; saving moves it here</string>
+    <string name="keys_unbind">No key</string>
+    <string name="keys_default">Default</string>
+    <string name="keys_reset">Put every key back</string>
+    <string name="keys_reset_done">Keys put back</string>
+    <string name="key_palette">Find a command</string>
+    <string name="key_previous">Back a page</string>
+    <string name="key_next">On a page</string>
+    <string name="palette_hint">Type a command, a date or an event</string>
+    <string name="palette_go">Go to %1$s</string>
+    <string name="palette_add">Add “%1$s”</string>
+    <string name="palette_show">Show %1$s</string>
+    <string name="palette_hide">Hide %1$s</string>
+    <string name="menu_open">Open</string>
+    <string name="menu_new_here">New event here</string>
+    <string name="g_wide">Wide windows</string>
+    <string name="s_side_pane">Event details at the side</string>
+    <string name="s_side_pane_sum">On a tablet, a foldable or a desktop window, details open in a pane beside the calendar</string>
 </resources>
