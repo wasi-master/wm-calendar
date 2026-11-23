@@ -1,0 +1,138 @@
+package com.wasimaster.wmcalendar.ui
+
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.wasimaster.wmcalendar.settings.Looks
+import com.wasimaster.wmcalendar.settings.Page
+import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmcalendar.ui.calendar.CalendarScreen
+import com.wasimaster.wmcalendar.ui.editor.EditorScreen
+import com.wasimaster.wmcalendar.ui.editor.EditorTarget
+import com.wasimaster.wmcalendar.ui.search.SearchScreen
+import com.wasimaster.wmcalendar.ui.settings.SettingsHome
+import com.wasimaster.wmcalendar.ui.settings.SettingsPageScreen
+import com.wasimaster.wmcalendar.ui.settings.SettingsSearchScreen
+import com.wasimaster.wmcalendar.ui.settings.ProvideSettingsKit
+import com.wasimaster.wmcalendar.ui.calendars.CalendarsScreen
+import com.wasimaster.wmcalendar.ui.history.HistoryScreen
+import com.wasimaster.wmcalendar.ui.kit.CalendarTheme
+import com.wasimaster.wmcalendar.ui.kit.LocalHapticSpec
+import com.wasimaster.wmcalendar.ui.kit.LocalMotion
+import com.wasimaster.wmcalendar.ui.kit.rememberSystemAnimationsOff
+import com.wasimaster.wmsuite.settings.LocalReduceMotion
+import com.wasimaster.wmsuite.settings.LocalSharedTransition
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+/** The app: theme from settings, then the navigation graph. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun AppRoot() {
+    val scope = rememberCoroutineScope()
+    val host = rememberAppHost(scope)
+    val p = host.prefs
+    val systemOff = rememberSystemAnimationsOff()
+    val motion = remember(p[S.motionLevel], p[S.motionSpeed], systemOff) { Looks.motion(p, systemOff) }
+    val haptics = remember(p[S.haptics], p[S.hapticDrag], p[S.hapticScrub], p[S.hapticConfirm], p[S.hapticPaging], p[S.hapticStrength]) { Looks.haptics(p) }
+    CalendarTheme(Looks.look(p)) {
+        CompositionLocalProvider(
+            LocalHost provides host,
+            LocalMotion provides motion,
+            LocalHapticSpec provides haptics,
+            LocalReduceMotion provides motion.reduced,
+        ) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Box(Modifier.fillMaxSize()) {
+                    SharedTransitionLayout {
+                        CompositionLocalProvider(LocalSharedTransition provides this) {
+                            Graph()
+                        }
+                    }
+                    // One place for every message and its Undo, above whichever screen is open.
+                    SnackbarHost(host.snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 76.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Graph() {
+    val nav = rememberNavController()
+    val motion = LocalMotion.current
+    val ms = if (motion.still) 0 else (340 / motion.speed).toInt()
+    ProvideSettingsKit(nav) {
+        NavHost(
+            nav, startDestination = "calendar",
+            enterTransition = { slideInHorizontally(tween(ms)) { it / 8 } + fadeIn(tween(ms)) },
+            exitTransition = { fadeOut(tween(ms / 2)) + scaleOut(tween(ms), targetScale = 0.97f) },
+            popEnterTransition = { fadeIn(tween(ms)) + scaleIn(tween(ms), initialScale = 0.97f) },
+            popExitTransition = { slideOutHorizontally(tween(ms)) { it / 8 } + fadeOut(tween(ms / 2)) },
+        ) {
+            composable("calendar") {
+                CalendarScreen(
+                    open = { route -> nav.navigate(route) },
+                    onEdit = { target -> nav.navigate(target.route()) },
+                )
+            }
+            composable(
+                "editor?master={master}&occ={occ}&start={start}&end={end}&allDay={allDay}",
+                arguments = listOf(
+                    navArgument("master") { type = NavType.LongType; defaultValue = 0L },
+                    navArgument("occ") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("start") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("end") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("allDay") { type = NavType.BoolType; defaultValue = false },
+                ),
+            ) { entry ->
+                val a = entry.arguments!!
+                val master = a.getLong("master")
+                val target = if (master != 0L) {
+                    EditorTarget.Existing(master, LocalDateTime.parse(a.getString("occ")))
+                } else {
+                    EditorTarget.New(a.getString("start")?.let(LocalDateTime::parse), a.getString("end")?.let(LocalDateTime::parse), a.getBoolean("allDay"))
+                }
+                EditorScreen(target, onDone = { nav.popBackStack() })
+            }
+            composable("search") {
+                val host = LocalHost.current
+                SearchScreen(onBack = { nav.popBackStack() }, onOpen = { host.openRequest = it; nav.popBackStack() })
+            }
+            composable("calendars") { CalendarsScreen(onBack = { nav.popBackStack() }) }
+            composable("history/{uid}") { e -> HistoryScreen(e.arguments?.getString("uid").orEmpty(), onBack = { nav.popBackStack() }) }
+            composable("settings") { SettingsHome(open = { nav.navigate(it) }, onBack = { nav.popBackStack() }) }
+            composable("settings/search") { SettingsSearchScreen(open = { nav.navigate(it) }, onBack = { nav.popBackStack() }) }
+            for (page in Page.entries) composable(page.route) { SettingsPageScreen(page, onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
+        }
+    }
+}
+
+/** A date as a route argument. */
+fun LocalDate.arg(): String = toString()

@@ -1,0 +1,684 @@
+package com.wasimaster.wmcalendar.ui.grids
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wasimaster.wmcalendar.engine.Instance
+import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
+import com.wasimaster.wmcalendar.ui.kit.LocalMotion
+import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.TextStyle as JTextStyle
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/** What a drag on the grid is doing right now. */
+@Immutable
+data class GridDrag(
+    val kind: Kind,
+    val instance: Instance?,
+    val day: LocalDate,
+    val startMin: Int,
+    val endMin: Int,
+    val allDay: Boolean = false,
+) {
+    enum class Kind { CREATE, MOVE, RESIZE }
+}
+
+/** The second zone shown in the gutter, with its label. */
+@Immutable
+data class SecondZone(val label: String, val zone: java.time.ZoneId, val home: java.time.ZoneId)
+
+/**
+ * Day, N-day and week views: one drawn plane of days and hours. Scroll and swipe with one
+ * finger, pinch to change the hour height, long-press empty time to draw a new event, long-press
+ * an event to lift it and carry it anywhere (another day, the all-day strip), or its lower edge
+ * to change its length. Everything is drawn, so a scroll or a pinch frame recomposes nothing.
+ */
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
+@Composable
+fun TimeGrid(
+    state: TimeGridState,
+    instances: List<Instance>,
+    today: LocalDate,
+    now: LocalDateTime,
+    style: GridStyle,
+    marks: (LocalDate) -> DayMarks?,
+    onEventTap: (Instance) -> Unit,
+    onSlotTap: (LocalDateTime) -> Unit,
+    onCreate: (LocalDate, Int, Int, Boolean) -> Unit,
+    onMove: (Instance, LocalDate, Int, Boolean) -> Unit,
+    onResize: (Instance, LocalDate, Int) -> Unit,
+    onDayHeaderTap: (LocalDate) -> Unit,
+    modifier: Modifier = Modifier,
+    dragLocked: Boolean = false,
+    defaultLength: Int = 60,
+    secondZone: SecondZone? = null,
+    tapEmptyCreates: Boolean = false,
+) {
+    val density = LocalDensity.current
+    val motion = LocalMotion.current
+    val haptics = rememberHaptics()
+    val scope = rememberCoroutineScope()
+    val measurer = rememberTextMeasurer(cacheSize = 512)
+    val colors = MaterialTheme.colorScheme
+    val cal = LocalCalendarColors.current
+    val typo = MaterialTheme.typography
+    var drag by remember { mutableStateOf<GridDrag?>(null) }
+    var pointer by remember { mutableStateOf<Offset?>(null) }
+
+    // Per-day placements, laid out once per list and kept while scrolling.
+    val placedCache = remember(instances, style.overlap, style.maxColumns) { HashMap<LocalDate, List<Placed>>() }
+    fun placed(day: LocalDate) = placedCache.getOrPut(day) { TimelineLayout.layout(instances, day, style.overlap, style.maxColumns) }
+
+    val latest by rememberUpdatedState(Triple(instances, style, dragLocked))
+    val cbTap by rememberUpdatedState(onEventTap)
+    val cbSlot by rememberUpdatedState(onSlotTap)
+    val cbCreate by rememberUpdatedState(onCreate)
+    val cbMove by rememberUpdatedState(onMove)
+    val cbResize by rememberUpdatedState(onResize)
+    val cbHeader by rememberUpdatedState(onDayHeaderTap)
+
+    BoxWithConstraints(modifier) {
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        val gutter = with(density) { (if (secondZone != null) 88.dp else 52.dp).toPx() }
+        val headerH = with(density) { 58.dp.toPx() }
+        val laneH = with(density) { 22.dp.toPx() }
+        // All-day strip: the lanes the visible days need, at most three before it scrolls into "+N".
+        val visible = state.visible
+        val spanBars = remember(instances, visible.first, visible.days) {
+            WeekSpanLayout.layout(instances, visible.first, visible.days + 1, spansOnly = true)
+        }
+        val lanes = (spanBars.maxOfOrNull { it.lane + 1 } ?: 0).coerceAtMost(3)
+        val allDayH = if (lanes == 0) with(density) { 6.dp.toPx() } else lanes * laneH + with(density) { 8.dp.toPx() }
+        val bodyTop = headerH + allDayH
+        val bodyH = (h - bodyTop).coerceAtLeast(1f)
+        val hourPx = with(density) { state.hourHeightDp.dp.toPx() }
+        val hours = (style.lastHour - style.firstHour).coerceAtLeast(1)
+        val contentH = hours * hourPx
+        state.maxScrollY = (contentH - bodyH).coerceAtLeast(0f)
+        if (state.scrollY < 0f) state.scrollY = ((state.scrollToHour - style.firstHour) * hourPx).coerceIn(0f, state.maxScrollY)
+        state.scrollY = state.scrollY.coerceIn(0f, state.maxScrollY)
+
+        val geo = GridGeo(w, gutter, headerH, allDayH, bodyTop, hourPx, style.firstHour, state)
+
+        // Edge auto-scroll while something is being carried.
+        LaunchedEffect(drag != null) {
+            if (drag == null) return@LaunchedEffect
+            var dwell = 0L
+            var last = 0L
+            while (true) {
+                withFrameNanos { t ->
+                    val dt = if (last == 0L) 0f else (t - last) / 1e9f
+                    last = t
+                    val p = pointer ?: return@withFrameNanos
+                    val edge = with(density) { 28.dp.toPx() }
+                    if (p.y < bodyTop + edge && p.y > bodyTop) state.scrollY = (state.scrollY - 900f * dt).coerceIn(0f, state.maxScrollY)
+                    if (p.y > h - edge) state.scrollY = (state.scrollY + 900f * dt).coerceIn(0f, state.maxScrollY)
+                    val atEdge = p.x > w - edge || (p.x < gutter + edge && p.x > gutter)
+                    if (atEdge) {
+                        dwell += (dt * 1000).toLong()
+                        if (dwell > 550) {
+                            dwell = 0
+                            val dir = if (p.x > w - edge) 1 else -1
+                            scope.launch { state.position.animateTo(state.position.value + dir * maxOf(1f, floor(state.daysVisible.value)), motion.glide()) }
+                            haptics.page()
+                        }
+                    } else dwell = 0
+                }
+            }
+        }
+
+        Canvas(
+            Modifier.fillMaxSize().pointerInput(state) {
+                val slop = viewConfiguration.touchSlop
+                val longPress = viewConfiguration.longPressTimeoutMillis
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val tracker = VelocityTracker()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    var pastSlop = false
+                    var horizontal = false
+                    var pinching = false
+                    var pinchStartSpan = 0f
+                    var pinchStartHour = 0f
+                    var lifted = false
+                    var grabOffsetMin = 0
+                    val startPos = down.position
+                    val startPosition = state.position.targetValue
+                    val (insts, st, locked) = latest
+                    // Wait for a long press, a move past slop, a second finger, or a lift.
+                    val firstPhase = withTimeoutOrNull(longPress) {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Main)
+                            val pressed = ev.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) return@withTimeoutOrNull "up"
+                            if (pressed.size >= 2) return@withTimeoutOrNull "pinch"
+                            val c = pressed.first()
+                            tracker.addPosition(c.uptimeMillis, c.position)
+                            if ((c.position - startPos).getDistance() > slop) return@withTimeoutOrNull "move"
+                        }
+                        @Suppress("UNREACHABLE_CODE") "up"
+                    }
+                    when (firstPhase) {
+                        "up" -> {
+                            // A tap.
+                            val p = startPos
+                            when {
+                                p.y < headerH -> geo.dayAt(p.x)?.let { cbHeader(it) }
+                                p.y < bodyTop -> {
+                                    val bar = geo.barAt(p, spanBars, laneH)
+                                    if (bar != null) cbTap(bar) else geo.dayAt(p.x)?.let { cbHeader(it) }
+                                }
+                                else -> {
+                                    val hit = geo.dayAt(p.x)?.let { d -> geo.blockAt(p, d, placed(d)) }
+                                    if (hit != null) {
+                                        cbTap(hit.instance)
+                                    } else {
+                                        val d = geo.dayAt(p.x) ?: return@awaitEachGesture
+                                        val m = TimelineLayout.snap(geo.minuteAt(p.y), st.snapMinutes)
+                                        if (tapEmptyCreates && !locked) cbCreate(d, m, m + defaultLength, false)
+                                        else cbSlot(d.atTime(LocalTime.MIN).plusMinutes(m.toLong()))
+                                    }
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
+                        "pinch" -> pinching = true
+                        "move" -> pastSlop = true
+                        null -> {
+                            // Long press: lift an event, or start drawing a new one.
+                            if (locked || startPos.y < bodyTop && startPos.y < headerH) return@awaitEachGesture
+                            val d = geo.dayAt(startPos.x) ?: return@awaitEachGesture
+                            val hit = if (startPos.y >= bodyTop) geo.blockAt(startPos, d, placed(d)) else null
+                            val bar = if (startPos.y in headerH..bodyTop) geo.barAt(startPos, spanBars, laneH) else null
+                            val m = geo.minuteAt(startPos.y)
+                            when {
+                                hit != null && !hit.instance.readOnly -> {
+                                    val nearBottom = geo.yOf(hit.endMin) - startPos.y < with(density) { 14.dp.toPx() }
+                                    drag = if (nearBottom) {
+                                        GridDrag(GridDrag.Kind.RESIZE, hit.instance, d, hit.startMin, hit.endMin)
+                                    } else {
+                                        grabOffsetMin = m - hit.startMin
+                                        GridDrag(GridDrag.Kind.MOVE, hit.instance, d, hit.startMin, hit.endMin)
+                                    }
+                                    haptics.lift()
+                                }
+                                bar != null && !bar.readOnly -> {
+                                    drag = GridDrag(GridDrag.Kind.MOVE, bar, d, 0, 0, allDay = true)
+                                    haptics.lift()
+                                }
+                                hit == null && startPos.y >= bodyTop -> {
+                                    val s = TimelineLayout.snap(m, st.snapMinutes).coerceIn(0, 24 * 60 - st.snapMinutes)
+                                    drag = GridDrag(GridDrag.Kind.CREATE, null, d, s, (s + defaultLength).coerceAtMost(24 * 60))
+                                    haptics.lift()
+                                }
+                                else -> return@awaitEachGesture
+                            }
+                            lifted = true
+                            pointer = startPos
+                            state.interacting = true
+                        }
+                    }
+                    state.interacting = true
+                    var lastStep = Int.MIN_VALUE
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Main)
+                            val pressed = ev.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            if (!lifted && pressed.size >= 2) {
+                                val a = pressed[0].position
+                                val b = pressed[1].position
+                                val span = abs(a.y - b.y).coerceAtLeast(1f)
+                                if (!pinching) {
+                                    pinching = true
+                                    pinchStartSpan = span
+                                    pinchStartHour = state.hourHeightDp
+                                } else if (pinchStartSpan == 0f) {
+                                    pinchStartSpan = span
+                                    pinchStartHour = state.hourHeightDp
+                                }
+                                val focusY = (a.y + b.y) / 2f
+                                val minute = geo.minuteAtRaw(focusY)
+                                val next = (pinchStartHour * span / pinchStartSpan).coerceIn(MIN_HOUR_DP, MAX_HOUR_DP)
+                                if (next != state.hourHeightDp) {
+                                    state.hourHeightDp = next
+                                    val newPx = with(density) { next.dp.toPx() }
+                                    val newMax = (hours * newPx - bodyH).coerceAtLeast(0f)
+                                    state.scrollY = ((minute - style.firstHour * 60) / 60f * newPx - (focusY - bodyTop)).coerceIn(0f, newMax)
+                                }
+                                ev.changes.forEach { it.consume() }
+                                continue
+                            }
+                            if (pinching) {
+                                ev.changes.forEach { it.consume() }
+                                continue
+                            }
+                            val c = pressed.first()
+                            tracker.addPosition(c.uptimeMillis, c.position)
+                            val delta = c.positionChange()
+                            if (lifted) {
+                                pointer = c.position
+                                val cur = drag ?: break
+                                val day = geo.dayAt(c.position.x) ?: cur.day
+                                val m = geo.minuteAt(c.position.y)
+                                val step = st.snapMinutes
+                                drag = when (cur.kind) {
+                                    GridDrag.Kind.CREATE -> {
+                                        val anchor = cur.startMin
+                                        val sm = TimelineLayout.snap(m, step)
+                                        if (sm >= anchor) cur.copy(endMin = maxOf(anchor + step, sm).coerceAtMost(24 * 60))
+                                        else cur.copy(startMin = sm.coerceAtLeast(0), endMin = maxOf(cur.endMin, anchor + step))
+                                    }
+                                    GridDrag.Kind.RESIZE -> cur.copy(day = cur.day, endMin = maxOf(cur.startMin + step, TimelineLayout.snap(m, step)).coerceAtMost(24 * 60))
+                                    GridDrag.Kind.MOVE -> {
+                                        val toAllDay = c.position.y in headerH..bodyTop
+                                        if (toAllDay) cur.copy(day = day, allDay = true)
+                                        else {
+                                            val len = if (cur.instance?.allDay == true) defaultLength else cur.endMin - cur.startMin
+                                            val s = TimelineLayout.snap(m - grabOffsetMin, step).coerceIn(0, 24 * 60 - step)
+                                            cur.copy(day = day, startMin = s, endMin = s + len, allDay = false)
+                                        }
+                                    }
+                                }
+                                val now2 = drag!!
+                                val key = now2.startMin * 31 + now2.endMin + now2.day.toEpochDay().toInt() * 7919 + (if (now2.allDay) 1 else 0)
+                                if (key != lastStep) {
+                                    if (lastStep != Int.MIN_VALUE) haptics.tick()
+                                    lastStep = key
+                                }
+                                c.consume()
+                                continue
+                            }
+                            if (!pastSlop) {
+                                if ((c.position - startPos).getDistance() > slop) pastSlop = true else continue
+                            }
+                            if (lastStep == Int.MIN_VALUE) {
+                                val total = c.position - startPos
+                                horizontal = abs(total.x) > abs(total.y)
+                                lastStep = 0
+                            }
+                            if (horizontal) {
+                                val colW = geo.colW
+                                scope.launch { state.position.snapTo(state.position.value - delta.x / colW) }
+                            } else {
+                                state.scrollY = (state.scrollY - delta.y).coerceIn(0f, state.maxScrollY)
+                            }
+                            c.consume()
+                        }
+                    } finally {
+                        state.interacting = false
+                    }
+                    // Released.
+                    val v = tracker.calculateVelocity()
+                    val finished = drag
+                    if (lifted && finished != null) {
+                        drag = null
+                        pointer = null
+                        when (finished.kind) {
+                            GridDrag.Kind.CREATE -> cbCreate(finished.day, finished.startMin, finished.endMin, false)
+                            GridDrag.Kind.RESIZE -> finished.instance?.let { cbResize(it, finished.day, finished.endMin) }
+                            GridDrag.Kind.MOVE -> finished.instance?.let { cbMove(it, finished.day, finished.startMin, finished.allDay) }
+                        }
+                        haptics.confirm()
+                    } else if (pastSlop && !pinching) {
+                        if (horizontal) {
+                            val from = state.position.value
+                            val projected = from - v.x / geo.colW * 0.18f
+                            val target = state.settle(projected, startPosition)
+                            scope.launch { state.position.animateTo(target, motion.glide(), initialVelocity = -v.x / geo.colW) }
+                        } else {
+                            scope.launch {
+                                val a = Animatable(state.scrollY)
+                                a.updateBounds(0f, state.maxScrollY)
+                                a.animateDecay(-v.y, exponentialDecay()) { state.scrollY = value }
+                            }
+                        }
+                    } else if (pinching) {
+                        // Hour height settles on a whole dp so text stays crisp.
+                        state.hourHeightDp = state.hourHeightDp.roundToInt().toFloat()
+                    }
+                }
+            },
+        ) {
+            // Reading these here, in draw, keeps scroll and pinch frames out of composition.
+            val pos = state.position.value
+            val days = state.daysVisible.value
+            val first = floor(pos).toLong() - 1
+            val last = ceil(pos + days).toLong()
+            val g = geo
+            // ---- body ----
+            clipRect(g.gutter, bodyTop, size.width, size.height) {
+                for (e in first..last) {
+                    val d = LocalDate.ofEpochDay(e)
+                    val x = g.xOf(d)
+                    if (x > size.width || x + g.colW < g.gutter) continue
+                    if (style.tintWeekends && d.dayOfWeek in style.weekend) drawRect(cal.weekendTint, Offset(x, bodyTop), Size(g.colW, size.height))
+                    if (style.shadeOffHours) {
+                        val ys = g.yOf(style.firstHour * 60)
+                        val y1 = g.yOf(style.workStart)
+                        val y2 = g.yOf(style.workEnd)
+                        if (y1 > ys) drawRect(cal.offHoursTint, Offset(x, ys), Size(g.colW, y1 - ys))
+                        drawRect(cal.offHoursTint, Offset(x, y2), Size(g.colW, g.yOf(style.lastHour * 60) - y2))
+                    }
+                    if (d == today) drawRect(cal.today.copy(alpha = 0.035f), Offset(x, bodyTop), Size(g.colW, size.height))
+                    drawLine(cal.gridLine, Offset(x, bodyTop), Offset(x, size.height), 1f)
+                }
+                val subAlpha = ((hourPx / density.density - 48f) / 60f).coerceIn(0f, 1f)
+                for (hr in style.firstHour..style.lastHour) {
+                    val y = g.yOf(hr * 60)
+                    if (y < bodyTop - 1 || y > size.height + 1) continue
+                    drawLine(cal.gridLine, Offset(g.gutter, y), Offset(size.width, y), 1f)
+                    if (subAlpha > 0f && hr < style.lastHour) {
+                        val y2 = g.yOf(hr * 60 + 30)
+                        drawLine(cal.gridLine.copy(alpha = cal.gridLine.alpha * 0.5f * subAlpha), Offset(g.gutter, y2), Offset(size.width, y2), 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
+                    }
+                }
+                // Events.
+                for (e in first..last) {
+                    val d = LocalDate.ofEpochDay(e)
+                    val x = g.xOf(d)
+                    if (x > size.width || x + g.colW < g.gutter) continue
+                    for (p in placed(d)) {
+                        val carried = drag?.instance?.key == p.instance.key && drag?.kind != GridDrag.Kind.CREATE
+                        drawBlock(g, d, p, style, measurer, typo.labelMedium, colors.surface, colors.onSurface, today, now, ghost = carried)
+                    }
+                }
+                // Now.
+                if (style.showNowLine) {
+                    val ny = g.yOf(now.hour * 60 + now.minute)
+                    val tx = g.xOf(today)
+                    drawLine(cal.today.copy(alpha = 0.35f), Offset(g.gutter, ny), Offset(size.width, ny), 1.dp.toPx())
+                    drawLine(cal.today, Offset(tx, ny), Offset(tx + g.colW, ny), 2.dp.toPx())
+                    drawCircle(cal.today, 4.5.dp.toPx(), Offset(tx, ny))
+                }
+                // What is being carried.
+                drag?.let { dr ->
+                    if (!dr.allDay) {
+                        val x = g.xOf(dr.day)
+                        val top = g.yOf(dr.startMin)
+                        val bottom = g.yOf(dr.endMin)
+                        val col = dr.instance?.let { Color(it.color) } ?: colors.primary
+                        drawRoundRect(Color.Black.copy(alpha = 0.18f), Offset(x + 3.dp.toPx(), top + 4.dp.toPx()), Size(g.colW - 4.dp.toPx(), bottom - top), CornerRadius(style.corner.dp.toPx()))
+                        drawRoundRect(col, Offset(x + 1.dp.toPx(), top), Size(g.colW - 4.dp.toPx(), bottom - top), CornerRadius(style.corner.dp.toPx()))
+                        val label = (dr.instance?.title?.ifBlank { null } ?: "") + "\n" + clock(dr.startMin, style.use24h) + " – " + clock(dr.endMin, style.use24h)
+                        val t = measurer.measure(label.trim(), typo.labelMedium.copy(color = com.wasimaster.wmcalendar.ui.kit.contentOn(col)), constraints = Constraints(maxWidth = (g.colW - 10.dp.toPx()).toInt().coerceAtLeast(1)), overflow = TextOverflow.Ellipsis, maxLines = 3)
+                        clipRect(x, top, x + g.colW, bottom) { drawText(t, topLeft = Offset(x + 5.dp.toPx(), top + 3.dp.toPx())) }
+                    }
+                }
+            }
+            // ---- gutter: hours, and the second zone ----
+            drawRect(colors.surface, Offset(0f, bodyTop), Size(g.gutter, size.height))
+            clipRect(0f, bodyTop, g.gutter, size.height) {
+                val label = typo.labelSmall.copy(color = colors.onSurfaceVariant)
+                for (hr in style.firstHour..style.lastHour) {
+                    if (hr == style.firstHour) continue
+                    val y = g.yOf(hr * 60)
+                    if (y < bodyTop - 20 || y > size.height + 20) continue
+                    val t = measurer.measure(clock(hr * 60, style.use24h), label)
+                    val colRight = if (secondZone != null) g.gutter / 2f else g.gutter
+                    drawText(t, topLeft = Offset(colRight - t.size.width - 6.dp.toPx(), y - t.size.height / 2f))
+                    secondZone?.let { z ->
+                        val there = today.atTime(hr, 0).atZone(z.home).withZoneSameInstant(z.zone).toLocalTime()
+                        val t2 = measurer.measure(clock(there.hour * 60 + there.minute, style.use24h), label.copy(color = colors.onSurfaceVariant.copy(alpha = 0.65f)))
+                        drawText(t2, topLeft = Offset(g.gutter - t2.size.width - 6.dp.toPx(), y - t2.size.height / 2f))
+                    }
+                }
+                if (style.showNowLine) {
+                    val ny = g.yOf(now.hour * 60 + now.minute)
+                    val t = measurer.measure(clock(now.hour * 60 + now.minute, style.use24h), label.copy(color = cal.onToday, fontWeight = FontWeight.Bold))
+                    val pad = 3.dp.toPx()
+                    val right = (if (secondZone != null) g.gutter / 2f else g.gutter) - 2.dp.toPx()
+                    drawRoundRect(cal.today, Offset(right - t.size.width - pad * 2, ny - t.size.height / 2f - 1), Size(t.size.width + pad * 2, t.size.height + 2f), CornerRadius(t.size.height.toFloat()))
+                    drawText(t, topLeft = Offset(right - t.size.width - pad, ny - t.size.height / 2f))
+                }
+            }
+            // ---- header and all-day strip ----
+            drawRect(colors.surface, Offset(0f, 0f), Size(size.width, bodyTop))
+            secondZone?.let { z ->
+                val t = measurer.measure(z.label, typo.labelSmall.copy(color = colors.onSurfaceVariant))
+                drawText(t, topLeft = Offset(g.gutter - t.size.width - 6.dp.toPx(), headerH - t.size.height - 4.dp.toPx()))
+            }
+            clipRect(g.gutter, 0f, size.width, bodyTop) {
+                for (e in first..last) {
+                    val d = LocalDate.ofEpochDay(e)
+                    val x = g.xOf(d)
+                    if (x > size.width || x + g.colW < g.gutter) continue
+                    drawHeader(d, x, g.colW, headerH, today, measurer, typo.labelMedium, typo.titleLarge, colors.onSurface, colors.onSurfaceVariant, cal, marks(d))
+                }
+                for (b in spanBars) {
+                    if (b.lane >= lanes) continue
+                    val d0 = visible.first.plusDays(b.firstCol.toLong())
+                    val x0 = g.xOf(d0) + 2.dp.toPx()
+                    val x1 = g.xOf(visible.first.plusDays(b.lastCol.toLong() + 1)) - 2.dp.toPx()
+                    val y = headerH + 4.dp.toPx() + b.lane * laneH
+                    val carried = drag?.instance?.key == b.instance.key
+                    val p = chipPaint(b.instance, if (style.chipStyle == ChipStyle.DOT) ChipStyle.TINTED else style.chipStyle, colors.surface, colors.onSurface, b.instance.endDay < today, style.dimPast)
+                    val a = if (carried) 0.35f else 1f
+                    drawRoundRect(p.fill.copy(alpha = p.fill.alpha * a), Offset(x0, y), Size(x1 - x0, laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f))
+                    p.border?.let { drawRoundRect(it, Offset(x0, y), Size(x1 - x0, laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f), style = Stroke(1.2.dp.toPx())) }
+                    val t = measurer.measure(b.instance.title, typo.labelMedium.copy(color = p.text.copy(alpha = a)), constraints = Constraints(maxWidth = (x1 - x0 - 8.dp.toPx()).toInt().coerceAtLeast(1)), overflow = TextOverflow.Ellipsis, maxLines = 1)
+                    drawText(t, topLeft = Offset(x0 + 5.dp.toPx(), y + (laneH - 3.dp.toPx() - t.size.height) / 2f))
+                }
+                val hidden = spanBars.count { it.lane >= lanes }
+                if (hidden > 0) {
+                    val t = measurer.measure("+$hidden", typo.labelSmall.copy(color = colors.onSurfaceVariant))
+                    drawText(t, topLeft = Offset(size.width - t.size.width - 6.dp.toPx(), bodyTop - t.size.height - 2.dp.toPx()))
+                }
+                drag?.takeIf { it.allDay }?.let { dr ->
+                    val x = g.xOf(dr.day)
+                    drawRoundRect(dr.instance?.let { Color(it.color) } ?: colors.primary, Offset(x + 2.dp.toPx(), headerH + 4.dp.toPx()), Size(g.colW - 4.dp.toPx(), laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f))
+                }
+            }
+            drawLine(cal.gridLineStrong, Offset(0f, bodyTop), Offset(size.width, bodyTop), 1f)
+        }
+    }
+}
+
+const val MIN_HOUR_DP = 24f
+const val MAX_HOUR_DP = 240f
+
+/** "9 AM", "21:00", or "9:30 AM" for a minute of the day. */
+fun clock(minute: Int, use24h: Boolean): String {
+    val h = (minute / 60) % 24
+    val m = minute % 60
+    return if (use24h) "%02d:%02d".format(h, m) else {
+        val hh = if (h % 12 == 0) 12 else h % 12
+        val suffix = if (h < 12) "AM" else "PM"
+        if (m == 0) "$hh $suffix" else "%d:%02d %s".format(hh, m, suffix)
+    }
+}
+
+/** Where things sit in a time grid at this frame. */
+internal class GridGeo(
+    val width: Float,
+    val gutter: Float,
+    val headerH: Float,
+    val allDayH: Float,
+    val bodyTop: Float,
+    val hourPx: Float,
+    val firstHour: Int,
+    val state: TimeGridState,
+) {
+    val colW: Float get() = (width - gutter) / state.daysVisible.value.coerceAtLeast(0.5f)
+    fun xOf(d: LocalDate): Float = gutter + (d.toEpochDay() - state.position.value) * colW
+    fun dayAt(x: Float): LocalDate? = if (x < gutter) null else LocalDate.ofEpochDay(floor(state.position.value + (x - gutter) / colW).toLong())
+    fun yOf(minute: Int): Float = bodyTop + (minute - firstHour * 60) / 60f * hourPx - state.scrollY
+    fun minuteAtRaw(y: Float): Float = (y - bodyTop + state.scrollY) / hourPx * 60f + firstHour * 60
+    fun minuteAt(y: Float): Int = minuteAtRaw(y).roundToInt().coerceIn(0, 24 * 60)
+
+    fun blockAt(p: Offset, d: LocalDate, list: List<Placed>): Placed? {
+        val x0 = xOf(d)
+        // Topmost first: later layers are drawn above.
+        return list.sortedByDescending { it.layer }.firstOrNull { b ->
+            val l = x0 + b.left * colW
+            val r = l + b.width * colW
+            p.x in l..r && p.y in yOf(b.startMin)..yOf(b.endMin)
+        }
+    }
+
+    fun barAt(p: Offset, bars: List<SpanBar>, laneH: Float): Instance? {
+        val first = state.visible.first
+        val lane = ((p.y - headerH) / laneH).toInt()
+        val col = (dayAt(p.x)?.toEpochDay() ?: return null) - first.toEpochDay()
+        return bars.firstOrNull { it.lane == lane && col in it.firstCol..it.lastCol }?.instance
+    }
+}
+
+@Suppress("LongParameterList")
+private fun DrawScope.drawBlock(
+    g: GridGeo,
+    day: LocalDate,
+    p: Placed,
+    style: GridStyle,
+    measurer: TextMeasurer,
+    textStyle: TextStyle,
+    surface: Color,
+    onSurface: Color,
+    today: LocalDate,
+    now: LocalDateTime,
+    ghost: Boolean,
+) {
+    val x0 = g.xOf(day)
+    val gap = 1.5.dp.toPx()
+    val left = x0 + p.left * g.colW + gap
+    val right = x0 + (p.left + p.width) * g.colW - gap * 2
+    val top = g.yOf(p.startMin) + gap / 2
+    val bottom = g.yOf(p.endMin) - gap / 2
+    if (bottom < g.bodyTop || top > size.height || right <= left) return
+    val past = p.instance.endLocal < now
+    val paint = chipPaint(p.instance, style.chipStyle, surface, onSurface, past, style.dimPast)
+    val corner = CornerRadius(style.corner.dp.toPx())
+    val w = right - left
+    val hgt = (bottom - top).coerceAtLeast(2f)
+    if (ghost) {
+        drawRoundRect(paint.stripe.copy(alpha = 0.7f), Offset(left, top), Size(w, hgt), corner, style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
+        return
+    }
+    if (p.hidden.isNotEmpty()) {
+        drawRoundRect(onSurface.copy(alpha = 0.08f), Offset(left, top), Size(w, hgt), corner)
+        val t = measurer.measure("+${p.hidden.size}", textStyle.copy(color = onSurface, fontWeight = FontWeight.SemiBold))
+        drawText(t, topLeft = Offset(left + (w - t.size.width) / 2f, top + 4.dp.toPx()))
+        return
+    }
+    // Cascaded blocks sit on a lip of the surface so they read as layers.
+    if (style.overlap == OverlapLayout.CASCADE && p.layer > 0) drawRoundRect(surface, Offset(left - 1.dp.toPx(), top - 1.dp.toPx()), Size(w + 2.dp.toPx(), hgt + 2.dp.toPx()), corner)
+    when (style.chipStyle) {
+        ChipStyle.FILLED -> drawRoundRect(paint.fill, Offset(left, top), Size(w, hgt), corner)
+        ChipStyle.TINTED, ChipStyle.DOT -> {
+            drawRoundRect(if (style.chipStyle == ChipStyle.DOT) paint.stripe.copy(alpha = 0.12f) else paint.fill, Offset(left, top), Size(w, hgt), corner)
+            clipRect(left, top, left + 3.5.dp.toPx(), top + hgt) { drawRoundRect(paint.stripe, Offset(left, top), Size(w, hgt), corner) }
+        }
+        ChipStyle.OUTLINED -> drawRoundRect(paint.border ?: paint.stripe, Offset(left + 0.5f, top + 0.5f), Size(w - 1f, hgt - 1f), corner, style = Stroke(1.3.dp.toPx(), pathEffect = if (paint.dashed) PathEffect.dashPathEffect(floatArrayOf(7f, 5f)) else null))
+    }
+    if (style.patterns) drawPattern(p.instance, Offset(left, top), Size(w, hgt), paint.stripe)
+    val pad = 5.dp.toPx()
+    val textLeft = left + if (style.chipStyle == ChipStyle.TINTED || style.chipStyle == ChipStyle.DOT) pad + 2.dp.toPx() else pad
+    val maxW = (right - textLeft - 2.dp.toPx()).toInt().coerceAtLeast(1)
+    val time = clock(p.startMin, style.use24h) + if (hgt > 3 * textStyle.fontSize.toPx()) " – " + clock(p.endMin, style.use24h) else ""
+    val short = hgt < textStyle.fontSize.toPx() * 2.6f
+    val title = buildString {
+        p.instance.icon?.let { append(it).append(' ') }
+        append(p.instance.title.ifBlank { "(No title)" })
+        if (short) append("  ").append(time)
+    }
+    val deco = if (paint.strike) TextDecoration.LineThrough else null
+    clipRect(left, top, right, top + hgt) {
+        val t = measurer.measure(title, textStyle.copy(color = paint.text, fontWeight = FontWeight.SemiBold, textDecoration = deco), constraints = Constraints(maxWidth = maxW), overflow = TextOverflow.Ellipsis, maxLines = if (short) 1 else 2)
+        drawText(t, topLeft = Offset(textLeft, top + 2.5.dp.toPx()))
+        if (!short) {
+            val line2 = buildString {
+                append(time)
+                if (p.instance.location.isNotBlank()) append(" · ").append(p.instance.location)
+            }
+            val t2 = measurer.measure(line2, textStyle.copy(color = paint.text.copy(alpha = 0.78f), fontSize = (textStyle.fontSize.value - 1f).sp), constraints = Constraints(maxWidth = maxW), overflow = TextOverflow.Ellipsis, maxLines = 1)
+            drawText(t2, topLeft = Offset(textLeft, top + 2.5.dp.toPx() + t.size.height))
+        }
+    }
+    if (p.continuesAfter) drawLine(paint.stripe, Offset(left + w * 0.3f, bottom - 1.dp.toPx()), Offset(left + w * 0.7f, bottom - 1.dp.toPx()), 2.dp.toPx())
+}
+
+@Suppress("LongParameterList")
+private fun DrawScope.drawHeader(
+    d: LocalDate,
+    x: Float,
+    colW: Float,
+    headerH: Float,
+    today: LocalDate,
+    measurer: TextMeasurer,
+    small: TextStyle,
+    big: TextStyle,
+    onSurface: Color,
+    onVariant: Color,
+    cal: com.wasimaster.wmcalendar.ui.kit.CalendarColors,
+    marks: DayMarks?,
+) {
+    val isToday = d == today
+    val dayName = d.dayOfWeek.getDisplayName(if (colW < 44.dp.toPx()) JTextStyle.NARROW else JTextStyle.SHORT, Locale.getDefault())
+    val t = measurer.measure(dayName, small.copy(color = if (isToday) cal.today else onVariant, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium))
+    drawText(t, topLeft = Offset(x + (colW - t.size.width) / 2f, 5.dp.toPx()))
+    val numStyle = big.copy(fontSize = (if (colW < 44.dp.toPx()) 17 else 21).sp, color = if (isToday) cal.onToday else onSurface, fontWeight = if (isToday) FontWeight.Bold else FontWeight.SemiBold)
+    val n = measurer.measure(d.dayOfMonth.toString(), numStyle)
+    val cy = 5.dp.toPx() + t.size.height + 2.dp.toPx() + n.size.height / 2f
+    if (isToday) drawCircle(cal.today, maxOf(n.size.width, n.size.height) / 2f + 4.dp.toPx(), Offset(x + colW / 2f, cy))
+    drawText(n, topLeft = Offset(x + (colW - n.size.width) / 2f, cy - n.size.height / 2f))
+    marks?.let { m ->
+        m.alt?.takeIf { it.isNotEmpty() }?.let {
+            val a = measurer.measure(it, small.copy(fontSize = 9.sp, color = onVariant.copy(alpha = 0.8f), fontWeight = FontWeight.Normal))
+            drawText(a, topLeft = Offset(x + colW - a.size.width - 3.dp.toPx(), 4.dp.toPx()))
+        }
+        m.moonPhase?.let { drawMoon(Offset(x + 7.dp.toPx(), 10.dp.toPx()), 3.5.dp.toPx(), it, onSurface.copy(alpha = 0.5f)) }
+        m.weather?.let {
+            val wt = measurer.measure(it, small.copy(fontSize = 9.sp, color = onVariant))
+            drawText(wt, topLeft = Offset(x + colW - wt.size.width - 3.dp.toPx(), headerH - wt.size.height - 2.dp.toPx()))
+        }
+    }
+}

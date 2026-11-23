@@ -1,0 +1,192 @@
+package com.wasimaster.wmcalendar.settings
+
+import androidx.annotation.StringRes
+import androidx.compose.material.icons.Icons
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.wasimaster.wmcalendar.R
+import com.wasimaster.wmcalendar.prefs.Codecs
+import com.wasimaster.wmcalendar.prefs.Control
+import com.wasimaster.wmcalendar.prefs.Portability
+import com.wasimaster.wmcalendar.prefs.PrefStore
+import com.wasimaster.wmcalendar.prefs.Setting
+import com.wasimaster.wmcalendar.prefs.SettingsRegistry
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Accessibility
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Animation
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Bedtime
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.CalendarMonth
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Dashboard
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.EditCalendar
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Info
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Palette
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Tune
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewAgenda
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewDay
+import com.wasimaster.wmsuite.settings.SettingLevel
+
+/** The settings pages, in the order the settings home lists them. */
+enum class Page(val route: String, @StringRes val title: Int, @StringRes val summary: Int, val icon: ImageVector, val accent: Long) {
+    GENERAL("settings/general", R.string.page_general, R.string.page_general_sum, Icons.Outlined.Tune, 0xFF4F6D8F),
+    LOOK("settings/look", R.string.page_look, R.string.page_look_sum, Icons.Outlined.Palette, 0xFFB4452F),
+    DAY("settings/day", R.string.page_day, R.string.page_day_sum, Icons.Outlined.ViewDay, 0xFF1E5BC6),
+    MONTH("settings/month", R.string.page_month, R.string.page_month_sum, Icons.Outlined.CalendarMonth, 0xFF0B6E79),
+    AGENDA("settings/agenda", R.string.page_agenda, R.string.page_agenda_sum, Icons.Outlined.ViewAgenda, 0xFF5B6B2F),
+    EDITING("settings/editing", R.string.page_editing, R.string.page_editing_sum, Icons.Outlined.EditCalendar, 0xFF8A5100),
+    NAVIGATION("settings/navigation", R.string.page_navigation, R.string.page_navigation_sum, Icons.Outlined.Dashboard, 0xFF46566B),
+    EXTRAS("settings/extras", R.string.page_extras, R.string.page_extras_sum, Icons.Outlined.Bedtime, 0xFF5E4A8F),
+    MOTION("settings/motion", R.string.page_motion, R.string.page_motion_sum, Icons.Outlined.Animation, 0xFF9C3F5E),
+    ACCESSIBILITY("settings/accessibility", R.string.page_accessibility, R.string.page_accessibility_sum, Icons.Outlined.Accessibility, 0xFF2E6B2F),
+    ABOUT("settings/about", R.string.page_about, R.string.page_about_sum, Icons.Outlined.Info, 0xFF5A5F66),
+    ;
+
+    companion object {
+        fun of(route: String) = entries.firstOrNull { it.route == route }
+    }
+}
+
+/**
+ * Every setting, declared once. Pages, search, reset, the settings file and import are made
+ * from these declarations; a new setting needs nothing else to show up in all of them.
+ */
+object S : SettingsRegistry() {
+
+    private fun toggle(
+        key: String, default: Boolean, page: Page, @StringRes group: Int, @StringRes title: Int, @StringRes summary: Int = 0,
+        level: SettingLevel = SettingLevel.BASIC, portability: Portability = Portability.PORTABLE, visibleWhen: (PrefStore.() -> Boolean)? = null,
+    ) = add(Setting(key, default, Codecs.bool, page.route, group, title, summary, level = level, control = Control.Toggle, portability = portability, visibleWhen = visibleWhen))
+
+    private fun choice(
+        key: String, default: String, options: List<Pair<String, Int>>, page: Page, @StringRes group: Int, @StringRes title: Int,
+        @StringRes summary: Int = 0, level: SettingLevel = SettingLevel.BASIC, visibleWhen: (PrefStore.() -> Boolean)? = null,
+    ) = add(Setting(key, default, Codecs.word(options.map { it.first }), page.route, group, title, summary, level = level, control = Control.Choice(options), visibleWhen = visibleWhen))
+
+    private fun stepper(
+        key: String, default: Int, values: List<Int>, page: Page, @StringRes group: Int, @StringRes title: Int,
+        @StringRes summary: Int = 0, level: SettingLevel = SettingLevel.STANDARD, visibleWhen: (PrefStore.() -> Boolean)? = null, format: (Int) -> String,
+    ) = add(Setting(key, default, Codecs.int(values.min()..values.max()), page.route, group, title, summary, level = level, control = Control.Stepper(values, format), visibleWhen = visibleWhen))
+
+    private fun slider(
+        key: String, default: Float, range: ClosedFloatingPointRange<Float>, steps: Int, page: Page, @StringRes group: Int, @StringRes title: Int,
+        @StringRes summary: Int = 0, level: SettingLevel = SettingLevel.STANDARD, visibleWhen: (PrefStore.() -> Boolean)? = null, format: (Float) -> String,
+    ) = add(Setting(key, default, Codecs.float(range), page.route, group, title, summary, level = level, control = Control.Slider(range, steps, format), visibleWhen = visibleWhen))
+
+    private fun hours(): List<Int> = (0..24).toList()
+    private fun hourLabel(h: Int) = when {
+        h == 0 -> "Midnight"
+        h == 12 -> "Noon"
+        h == 24 -> "Midnight (end)"
+        h < 12 -> "$h AM"
+        else -> "${h - 12} PM"
+    }
+    private fun minuteLabel(m: Int) = hourLabel(m / 60).let { if (m % 60 == 0) it else "${m / 60 % 12}:${"%02d".format(m % 60)} ${if (m < 720) "AM" else "PM"}" }
+
+    // ---- General ----
+    val firstDay = choice("first_day", "locale", listOf("locale" to R.string.c_locale, "MONDAY" to R.string.c_mon, "SUNDAY" to R.string.c_sun, "SATURDAY" to R.string.c_sat), Page.GENERAL, R.string.g_week, R.string.s_first_day)
+    val weekend = choice(
+        "weekend", "locale",
+        listOf("locale" to R.string.c_locale, "sat_sun" to R.string.w_sat_sun, "fri_sat" to R.string.w_fri_sat, "thu_fri" to R.string.w_thu_fri, "fri" to R.string.w_fri, "sat" to R.string.w_sat, "sun" to R.string.w_sun, "none" to R.string.w_none),
+        Page.GENERAL, R.string.g_week, R.string.s_weekend, R.string.s_weekend_sum, level = SettingLevel.STANDARD,
+    )
+    val weekNumbers = choice("week_numbers", "NONE", listOf("NONE" to R.string.c_none, "ISO" to R.string.c_iso, "US" to R.string.c_us, "FISCAL" to R.string.c_fiscal), Page.GENERAL, R.string.g_week, R.string.s_week_numbers, level = SettingLevel.STANDARD)
+    val fiscalStart = stepper("fiscal_start", 1, (1..12).toList(), Page.GENERAL, R.string.g_week, R.string.s_fiscal_start, level = SettingLevel.ADVANCED, visibleWhen = { this[weekNumbers] == "FISCAL" }) {
+        java.time.Month.of(it).getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
+    }
+    val timeFormat = choice("time_format", "system", listOf("system" to R.string.c_system, "12" to R.string.c_12h, "24" to R.string.c_24h), Page.GENERAL, R.string.g_time, R.string.s_time_format)
+    val secondZone = add(Setting("second_zone", "", Codecs.word(null), Page.GENERAL.route, R.string.g_time, R.string.s_second_zone, R.string.s_second_zone_sum, level = SettingLevel.STANDARD, control = Control.Custom))
+    val defaultView = choice(
+        "default_view", "MONTH",
+        listOf("MONTH" to R.string.view_month, "WEEK" to R.string.view_week, "THREE" to R.string.view_three, "DAY" to R.string.view_day, "AGENDA" to R.string.view_agenda, "YEAR" to R.string.view_year),
+        Page.GENERAL, R.string.g_startup, R.string.s_default_view,
+    )
+    val rememberView = toggle("remember_view", true, Page.GENERAL, R.string.g_startup, R.string.s_remember_view, R.string.s_remember_view_sum)
+    val lastView = add(Setting("last_view", "MONTH", Codecs.word(null), Page.GENERAL.route, R.string.g_startup, R.string.s_default_view, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+
+    // ---- Look ----
+    val themeMode = choice("theme_mode", "SYSTEM", listOf("SYSTEM" to R.string.c_system, "LIGHT" to R.string.c_light, "DARK" to R.string.c_dark, "AMOLED" to R.string.c_amoled), Page.LOOK, R.string.g_theme, R.string.s_theme_mode)
+    val dynamicColor = toggle("dynamic_color", true, Page.LOOK, R.string.g_theme, R.string.s_dynamic_color, R.string.s_dynamic_color_sum)
+    val accent = choice(
+        "accent", "cobalt",
+        listOf("cobalt" to R.string.c_cobalt, "teal" to R.string.c_teal, "green" to R.string.c_green, "amber" to R.string.c_amber, "terracotta" to R.string.c_terracotta, "rose" to R.string.c_rose, "slate" to R.string.c_slate, "graphite" to R.string.c_graphite),
+        Page.LOOK, R.string.g_theme, R.string.s_accent,
+    )
+    val todayColor = choice("today_color", "tomato", listOf("tomato" to R.string.c_tomato, "coral" to R.string.c_coral, "gold" to R.string.c_gold, "accent" to R.string.s_accent), Page.LOOK, R.string.g_theme, R.string.s_today_color, R.string.s_today_color_sum, level = SettingLevel.STANDARD)
+    val fontScale = slider("font_scale", 100f, 80f..160f, 15, Page.LOOK, R.string.g_text, R.string.s_font_scale, R.string.s_font_scale_sum, level = SettingLevel.BASIC) { "${it.toInt()}%" }
+    val corner = stepper("corner", 16, listOf(0, 4, 8, 12, 16, 20, 24, 28), Page.LOOK, R.string.g_text, R.string.s_corner) { "$it dp" }
+
+    // ---- Day and week ----
+    val hourHeight = slider("hour_height", 60f, 24f..240f, 0, Page.DAY, R.string.g_hours, R.string.s_hour_height, R.string.s_hour_height_sum, level = SettingLevel.BASIC) { "${it.toInt()} dp" }
+    val firstHour = stepper("first_hour", 0, (0..12).toList(), Page.DAY, R.string.g_hours, R.string.s_first_hour) { hourLabel(it) }
+    val lastHour = stepper("last_hour", 24, (12..24).toList(), Page.DAY, R.string.g_hours, R.string.s_last_hour) { hourLabel(it) }
+    val scrollTo = stepper("scroll_to_hour", 8, (0..20).toList(), Page.DAY, R.string.g_hours, R.string.s_scroll_to) { hourLabel(it) }
+    val workStart = stepper("work_start", 540, (0..1440 step 30).toList(), Page.DAY, R.string.g_hours, R.string.s_work_start, level = SettingLevel.STANDARD) { minuteLabel(it) }
+    val workEnd = stepper("work_end", 1020, (0..1440 step 30).toList(), Page.DAY, R.string.g_hours, R.string.s_work_end, level = SettingLevel.STANDARD) { minuteLabel(it) }
+    val shadeOff = toggle("shade_off_hours", true, Page.DAY, R.string.g_hours, R.string.s_shade_off, level = SettingLevel.STANDARD)
+    val nowLine = toggle("now_line", true, Page.DAY, R.string.g_hours, R.string.s_now_line, level = SettingLevel.ADVANCED)
+    val overlap = choice("overlap", "SIDE_BY_SIDE", listOf("SIDE_BY_SIDE" to R.string.c_side, "CASCADE" to R.string.c_cascade, "COLLAPSE" to R.string.c_collapse), Page.DAY, R.string.g_layout, R.string.s_overlap)
+    val maxColumns = stepper("max_columns", 3, (2..6).toList(), Page.DAY, R.string.g_layout, R.string.s_max_columns, visibleWhen = { this[overlap] == "COLLAPSE" }) { it.toString() }
+    val nDays = stepper("n_days", 5, (2..14).toList(), Page.DAY, R.string.g_layout, R.string.s_ndays) { it.toString() }
+    val daySnap = choice("day_snap", "PAGE", listOf("DAY" to R.string.c_day, "PAGE" to R.string.c_page, "WEEK" to R.string.c_week, "FREE" to R.string.c_free), Page.DAY, R.string.g_layout, R.string.s_day_snap, level = SettingLevel.STANDARD)
+    val snapMinutes = stepper("snap_minutes", 15, listOf(5, 10, 15, 30, 60), Page.DAY, R.string.g_drag, R.string.s_snap) { "$it min" }
+    val dragLock = toggle("drag_lock", false, Page.DAY, R.string.g_drag, R.string.s_drag_lock, R.string.s_drag_lock_sum, level = SettingLevel.STANDARD)
+
+    // ---- Month ----
+    val chipStyle = choice("chip_style", "TINTED", listOf("TINTED" to R.string.c_tinted, "FILLED" to R.string.c_filled, "OUTLINED" to R.string.c_outlined, "DOT" to R.string.c_dot), Page.MONTH, R.string.g_chips, R.string.s_chip_style)
+    val chipText = slider("chip_text", 11.5f, 9f..15f, 11, Page.MONTH, R.string.g_chips, R.string.s_chip_text) { "%.1f sp".format(it) }
+    val chipLines = stepper("chip_lines", 1, listOf(1, 2, 3), Page.MONTH, R.string.g_chips, R.string.s_chip_lines) { it.toString() }
+    val monthTimes = toggle("month_times", false, Page.MONTH, R.string.g_chips, R.string.s_month_times, level = SettingLevel.STANDARD)
+    val dimPast = toggle("dim_past", true, Page.MONTH, R.string.g_chips, R.string.s_dim_past, level = SettingLevel.STANDARD)
+    val otherMonth = toggle("other_month_days", true, Page.MONTH, R.string.g_cells, R.string.s_other_month, level = SettingLevel.STANDARD)
+    val tintWeekends = toggle("tint_weekends", true, Page.MONTH, R.string.g_cells, R.string.s_tint_weekends, level = SettingLevel.STANDARD)
+    val sixWeeks = toggle("six_weeks", false, Page.MONTH, R.string.g_cells, R.string.s_six_weeks, R.string.s_six_weeks_sum, level = SettingLevel.ADVANCED)
+    val monthSwipe = choice("month_swipe", "horizontal", listOf("horizontal" to R.string.c_horizontal, "vertical" to R.string.c_vertical), Page.MONTH, R.string.g_taps, R.string.s_month_swipe)
+    val monthDouble = choice("month_double", "open_day", listOf("open_day" to R.string.c_open_day, "new_event" to R.string.c_new_event, "nothing" to R.string.c_nothing), Page.MONTH, R.string.g_taps, R.string.s_month_double, level = SettingLevel.STANDARD)
+    val monthLong = choice("month_long", "new_event", listOf("new_event" to R.string.c_new_event, "open_day" to R.string.c_open_day, "nothing" to R.string.c_nothing), Page.MONTH, R.string.g_taps, R.string.s_month_long, level = SettingLevel.STANDARD)
+
+    // ---- Schedule ----
+    val agendaEmpty = toggle("agenda_empty", false, Page.AGENDA, R.string.g_agenda, R.string.s_agenda_empty)
+    val agendaLocation = toggle("agenda_location", true, Page.AGENDA, R.string.g_agenda, R.string.s_agenda_location)
+
+    // ---- Creating and editing ----
+    val defaultLength = stepper("default_length", 60, listOf(15, 30, 45, 60, 90, 120, 180), Page.EDITING, R.string.g_new, R.string.s_default_length, level = SettingLevel.BASIC) { if (it < 60) "$it min" else if (it % 60 == 0) "${it / 60} h" else "${it / 60} h ${it % 60} min" }
+    val tapEmpty = choice("tap_empty", "select", listOf("select" to R.string.c_select, "new_event" to R.string.c_new_event, "nothing" to R.string.c_nothing), Page.EDITING, R.string.g_new, R.string.s_tap_empty, level = SettingLevel.STANDARD)
+    val detailFirst = toggle("detail_first", true, Page.EDITING, R.string.g_safety, R.string.s_detail_first, R.string.s_detail_first_sum, level = SettingLevel.STANDARD)
+    val confirmDelete = toggle("confirm_delete", false, Page.EDITING, R.string.g_safety, R.string.s_confirm_delete, level = SettingLevel.STANDARD)
+    val undoSeconds = stepper("undo_seconds", 8, listOf(4, 8, 15, 30, 60), Page.EDITING, R.string.g_safety, R.string.s_undo_seconds) { "$it s" }
+    // Which calendar a new event goes to; chosen in the editor and remembered. A calendar id, so it stays on this phone.
+    val defaultCalendar = add(Setting("default_calendar", "", Codecs.word(null), Page.EDITING.route, R.string.g_new, R.string.calendar, level = SettingLevel.ADVANCED, control = Control.Custom, portability = Portability.DEVICE, visibleWhen = { false }))
+
+    // ---- Navigation ----
+    val viewsOffered = add(Setting(
+        "views_offered", listOf("MONTH", "WEEK", "THREE", "DAY", "NDAYS", "AGENDA"), Codecs.words(listOf("MONTH", "WEEK", "THREE", "DAY", "NDAYS", "AGENDA", "YEAR")),
+        Page.NAVIGATION.route, R.string.g_views, R.string.s_views_offered, level = SettingLevel.STANDARD,
+        control = Control.Multi(listOf("MONTH" to R.string.view_month, "WEEK" to R.string.view_week, "THREE" to R.string.view_three, "DAY" to R.string.view_day, "NDAYS" to R.string.s_ndays, "AGENDA" to R.string.view_agenda, "YEAR" to R.string.view_year)),
+    ))
+    val showFab = toggle("show_fab", true, Page.NAVIGATION, R.string.g_button, R.string.s_show_fab)
+    val fabLong = choice("fab_long", "full", listOf("full" to R.string.c_full_editor, "quick" to R.string.c_quick_add), Page.NAVIGATION, R.string.g_button, R.string.s_fab_long, level = SettingLevel.STANDARD, visibleWhen = { this[showFab] })
+
+    // ---- Weather, moon, other calendars ----
+    private val altOptions = listOf(
+        "none" to R.string.alt_none, "bengali" to R.string.alt_bengali, "hijri" to R.string.alt_hijri, "chinese" to R.string.alt_chinese,
+        "hebrew" to R.string.alt_hebrew, "hindu" to R.string.alt_hindu, "persian" to R.string.alt_persian, "buddhist" to R.string.alt_buddhist, "japanese" to R.string.alt_japanese,
+    )
+    val altCalendar = choice("alt_calendar", "none", altOptions, Page.EXTRAS, R.string.g_alt, R.string.s_alt_calendar, R.string.s_alt_calendar_sum)
+    val hijriAdjust = stepper("hijri_adjust", 0, listOf(-2, -1, 0, 1, 2), Page.EXTRAS, R.string.g_alt, R.string.s_hijri_adjust, R.string.s_hijri_adjust_sum, visibleWhen = { this[altCalendar] == "hijri" }) { if (it > 0) "+$it" else it.toString() }
+    val moon = toggle("moon", false, Page.EXTRAS, R.string.g_sky, R.string.s_moon, R.string.s_moon_sum)
+
+    // ---- Motion ----
+    val motionLevel = choice("motion_level", "STANDARD", listOf("OFF" to R.string.c_off, "REDUCED" to R.string.c_reduced, "STANDARD" to R.string.c_standard, "EXPRESSIVE" to R.string.c_expressive), Page.MOTION, R.string.g_motion, R.string.s_motion_level)
+    val motionSpeed = slider("motion_speed", 1f, 0.5f..2f, 5, Page.MOTION, R.string.g_motion, R.string.s_motion_speed, visibleWhen = { this[motionLevel] != "OFF" }) { "%.2g×".format(it) }
+    val sharedMotion = toggle("shared_motion", true, Page.MOTION, R.string.g_motion, R.string.s_shared, level = SettingLevel.STANDARD, visibleWhen = { this[motionLevel] != "OFF" })
+    val haptics = toggle("haptics", true, Page.MOTION, R.string.g_haptics, R.string.s_haptics)
+    val hapticDrag = toggle("haptic_drag", true, Page.MOTION, R.string.g_haptics, R.string.s_haptic_drag, level = SettingLevel.STANDARD, visibleWhen = { this[haptics] })
+    val hapticScrub = toggle("haptic_scrub", true, Page.MOTION, R.string.g_haptics, R.string.s_haptic_scrub, level = SettingLevel.STANDARD, visibleWhen = { this[haptics] })
+    val hapticConfirm = toggle("haptic_confirm", true, Page.MOTION, R.string.g_haptics, R.string.s_haptic_confirm, level = SettingLevel.STANDARD, visibleWhen = { this[haptics] })
+    val hapticPaging = toggle("haptic_paging", false, Page.MOTION, R.string.g_haptics, R.string.s_haptic_paging, level = SettingLevel.ADVANCED, visibleWhen = { this[haptics] })
+    val hapticStrength = slider("haptic_strength", 0.7f, 0.2f..1f, 7, Page.MOTION, R.string.g_haptics, R.string.s_haptic_strength, visibleWhen = { this[haptics] }) { "${(it * 100).toInt()}%" }
+
+    // ---- Accessibility ----
+    val patterns = toggle("patterns", false, Page.ACCESSIBILITY, R.string.g_seeing, R.string.s_patterns, R.string.s_patterns_sum)
+    val describeFull = toggle("describe_full", false, Page.ACCESSIBILITY, R.string.g_seeing, R.string.s_describe_full, R.string.s_describe_full_sum, level = SettingLevel.STANDARD)
+
+    // ---- About ----
+    val depth = choice("settings_depth", "STANDARD", listOf("SIMPLE" to R.string.depth_simple, "STANDARD" to R.string.depth_standard, "EVERYTHING" to R.string.depth_everything), Page.ABOUT, R.string.g_settings, R.string.s_depth)
+}

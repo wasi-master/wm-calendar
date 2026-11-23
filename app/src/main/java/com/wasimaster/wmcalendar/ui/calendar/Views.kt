@@ -1,0 +1,445 @@
+package com.wasimaster.wmcalendar.ui.calendar
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wasimaster.wmcalendar.R
+import com.wasimaster.wmcalendar.engine.DayRange
+import com.wasimaster.wmcalendar.engine.EditScope
+import com.wasimaster.wmcalendar.engine.Instance
+import com.wasimaster.wmcalendar.engine.Item
+import com.wasimaster.wmcalendar.engine.TimeSpec
+import com.wasimaster.wmcalendar.settings.Looks
+import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmcalendar.ui.LocalHost
+import com.wasimaster.wmcalendar.ui.editor.EditorTarget
+import com.wasimaster.wmcalendar.ui.editor.ScopeDialog
+import com.wasimaster.wmcalendar.ui.grids.DayMarks
+import com.wasimaster.wmcalendar.ui.grids.GridStyle
+import com.wasimaster.wmcalendar.ui.grids.MonthPage
+import com.wasimaster.wmcalendar.ui.grids.TimeGrid
+import com.wasimaster.wmcalendar.ui.grids.TimeGridState
+import com.wasimaster.wmcalendar.ui.grids.WeekSpanLayout
+import com.wasimaster.wmcalendar.ui.grids.WeekdayHeader
+import com.wasimaster.wmcalendar.ui.grids.clock
+import com.wasimaster.wmcalendar.ui.grids.monthWeeks
+import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
+import com.wasimaster.wmcalendar.ui.kit.LocalMotion
+import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
+import com.wasimaster.wmkeyboard.core.tools.AltCalendar
+import com.wasimaster.wmkeyboard.core.tools.AltCalendars
+import com.wasimaster.wmkeyboard.core.tools.MoonPhase
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.format.TextStyle
+import java.util.Locale
+
+private const val MONTH_PAGES = 12 * 400
+private const val MONTH_CENTER = 12 * 200
+
+/** A day's extra marks from settings: a second calendar's number, and the moon on its main phases. */
+@Composable
+fun rememberMarks(range: DayRange): (LocalDate) -> DayMarks? {
+    val p = LocalHost.current.prefs
+    val alt = AltCalendar.fromId(p[S.altCalendar])
+    val adjust = p[S.hijriAdjust]
+    val moon = p[S.moon]
+    val zone = LocalHost.current.zone
+    return remember(range, alt, adjust, moon, zone) {
+        val phases: Map<LocalDate, Int> = if (!moon) emptyMap() else {
+            val mid = range.first.plusDays(range.days / 2L).atStartOfDay(zone).toInstant().toEpochMilli()
+            MoonPhase.quarters(mid, past = 3, coming = 6).associate { java.time.Instant.ofEpochMilli(it.atMillis).atZone(zone).toLocalDate() to it.phaseIndex }
+        }
+        if (alt == AltCalendar.NONE && phases.isEmpty()) { _ -> null } else { d ->
+            DayMarks(
+                alt = if (alt.hasDayLabel) AltCalendars.dayLabel(alt, d.year, d.monthValue, d.dayOfMonth, adjust) else null,
+                moonPhase = phases[d],
+            )
+        }
+    }
+}
+
+/** What TalkBack reads for a day: its date, whether it is today, and what is on. */
+@Composable
+fun rememberDescribe(): (LocalDate, List<Instance>) -> String {
+    val host = LocalHost.current
+    val context = LocalContext.current
+    val full = host.prefs[S.describeFull]
+    val use24 = Looks.use24h(context, host.prefs)
+    val today = host.today
+    return remember(full, use24, today) {
+        { d, list ->
+            val name = longDate(d) + if (d == today) ", " + context.getString(R.string.day_is_today) else ""
+            if (list.isEmpty()) context.getString(R.string.day_no_events, name)
+            else {
+                val head = context.getString(R.string.day_events, name, list.size)
+                if (!full) head else head + ". " + list.joinToString(". ") { i ->
+                    (if (i.allDay) context.getString(R.string.all_day) else clock(i.startLocal.hour * 60 + i.startLocal.minute, use24)) + ", " + i.title
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun MonthView(
+    selected: LocalDate,
+    style: GridStyle,
+    onMonth: (YearMonth) -> Unit,
+    onSelect: (LocalDate) -> Unit,
+    onOpenDay: (LocalDate) -> Unit,
+    onNew: (LocalDate) -> Unit,
+    onOpen: (Instance) -> Unit,
+) {
+    val host = LocalHost.current
+    val p = host.prefs
+    val motion = LocalMotion.current
+    val haptics = rememberHaptics()
+    val base = remember { YearMonth.from(selected) }
+    val pager = rememberPagerState(initialPage = MONTH_CENTER) { MONTH_PAGES }
+    val scope = rememberCoroutineScope()
+    fun monthAt(page: Int) = base.plusMonths((page - MONTH_CENTER).toLong())
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.currentPage }.collect {
+            onMonth(monthAt(it))
+            haptics.page()
+        }
+    }
+    // Today, from anywhere: back to this month.
+    LaunchedEffect(TodaySignal.serial) {
+        if (TodaySignal.serial == 0) return@LaunchedEffect
+        val target = MONTH_CENTER + (YearMonth.from(host.today).let { (it.year - base.year) * 12 + it.monthValue - base.monthValue })
+        if (kotlin.math.abs(target - pager.currentPage) <= 2) pager.animateScrollToPage(target, animationSpec = motion.glide()) else pager.scrollToPage(target)
+    }
+    val describe = rememberDescribe()
+    Column(Modifier.fillMaxSize()) {
+        WeekdayHeader(style.firstDay, style.weekend, gutter = style.weekNumbers != com.wasimaster.wmcalendar.ui.grids.WeekNumbers.NONE)
+        val page: @Composable (Int) -> Unit = { index ->
+            val month = monthAt(index)
+            val weeks = monthWeeks(month, style.firstDay, p[S.sixWeeks])
+            val range = DayRange(weeks.first(), weeks.last().plusDays(6))
+            val list by remember(range, host.zone) { host.store.instances(range, host.zone) }.collectAsState(initial = emptyList())
+            val marks = rememberMarks(range)
+            MonthPage(
+                month = month,
+                instances = list,
+                today = host.today,
+                selected = selected,
+                style = style,
+                marks = marks,
+                describeDay = describe,
+                onDayTap = { d ->
+                    haptics.click()
+                    if (d == selected) onOpenDay(d) else onSelect(d)
+                    if (YearMonth.from(d) != month) scope.launch { pager.animateScrollToPage(index + if (d < month.atDay(1)) -1 else 1, animationSpec = motion.glide()) }
+                },
+                onDayDoubleTap = { d ->
+                    when (p[S.monthDouble]) {
+                        "open_day" -> onOpenDay(d)
+                        "new_event" -> onNew(d)
+                    }
+                },
+                onDayLongPress = { d ->
+                    haptics.lift()
+                    when (p[S.monthLong]) {
+                        "open_day" -> onOpenDay(d)
+                        "new_event" -> onNew(d)
+                    }
+                },
+                onInstanceTap = { haptics.click(); onOpen(it) },
+                modifier = Modifier.fillMaxSize(),
+                fixedSixWeeks = p[S.sixWeeks],
+            )
+        }
+        if (p[S.monthSwipe] == "vertical") {
+            VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page(it) }
+        } else {
+            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page(it) }
+        }
+    }
+}
+
+/** A change made by dragging, waiting to know which occurrences of a series it is for. */
+private data class PendingChange(val instance: Instance, val edited: Item)
+
+@Composable
+fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit, onEdit: (EditorTarget) -> Unit, onHeader: (LocalDate) -> Unit) {
+    val host = LocalHost.current
+    val p = host.prefs
+    val scope = rememberCoroutineScope()
+    var list by remember { mutableStateOf(emptyList<Instance>()) }
+    var window by remember { mutableStateOf(state.visible) }
+    // The loaded window moves in whole weeks, so a swipe within it reloads nothing.
+    LaunchedEffect(state) {
+        snapshotFlow {
+            val v = state.visible
+            val a = WeekSpanLayout.weekStart(v.first.minusDays(10), style.firstDay)
+            val b = WeekSpanLayout.weekStart(v.last.plusDays(10), style.firstDay).plusDays(6)
+            DayRange(a, b)
+        }.distinctUntilChanged().collect { window = it }
+    }
+    LaunchedEffect(window, host.zone) { host.store.instances(window, host.zone).collect { list = it } }
+    var pending by remember { mutableStateOf<PendingChange?>(null) }
+    val marks = rememberMarks(window)
+
+    fun apply(change: PendingChange, scope_: EditScope) {
+        scope.launch {
+            host.offerUndo(host.store.edit(change.instance.masterId, change.instance.key.occurrence, change.edited, scope_))
+        }
+    }
+
+    fun propose(i: Instance, edited: (Item) -> Item) {
+        scope.launch {
+            val item = host.store.item(i.itemId) ?: return@launch
+            val master = host.store.item(i.masterId) ?: return@launch
+            // The editor works on the occurrence: the item's fields at this occurrence's times.
+            val occStart = if (item.isOverride) item.start else master.start.withLocal(i.key.occurrence)
+            val base = if (item.isOverride) item else master.copy(start = occStart, end = occStart.plus(master.duration))
+            val change = PendingChange(i, edited(base))
+            if (master.isRecurring) pending = change else apply(change, EditScope.ALL)
+        }
+    }
+
+    TimeGrid(
+        state = state,
+        instances = list,
+        today = host.today,
+        now = host.now,
+        style = style,
+        marks = marks,
+        onEventTap = onOpen,
+        onSlotTap = { },
+        onCreate = { day, s, e, allDay ->
+            onEdit(EditorTarget.New(day.atStartOfDay().plusMinutes(s.toLong()), day.atStartOfDay().plusMinutes(e.toLong()), allDay))
+        },
+        onMove = { i, day, startMin, toAllDay ->
+            propose(i) { item ->
+                if (toAllDay) {
+                    item.copy(start = TimeSpec.AllDay(day), end = TimeSpec.AllDay(day.plusDays(maxOf(1, if (item.isAllDay) Duration.between(item.start.local, item.end.local).toDays() else 1))))
+                } else {
+                    val newStart = day.atStartOfDay().plusMinutes(startMin.toLong())
+                    val length = if (item.isAllDay) Duration.ofMinutes(p[S.defaultLength].toLong()) else item.duration
+                    val start = if (item.isAllDay) TimeSpec.Zoned(newStart, host.zone) else item.start.withLocal(newStart.let { local -> toSeriesWall(item.start, local, host.zone) })
+                    item.copy(start = start, end = start.plus(length))
+                }
+            }
+        },
+        onResize = { i, day, endMin ->
+            propose(i) { item ->
+                val end = toSeriesWall(item.start, day.atStartOfDay().plusMinutes(endMin.toLong()), host.zone)
+                item.copy(end = item.end.withLocal(end))
+            }
+        },
+        onDayHeaderTap = onHeader,
+        dragLocked = p[S.dragLock],
+        defaultLength = p[S.defaultLength],
+        tapEmptyCreates = p[S.tapEmpty] == "new_event",
+        modifier = Modifier.fillMaxSize(),
+    )
+    pending?.let { change ->
+        ScopeDialog(
+            masterId = change.instance.masterId,
+            occurrence = change.instance.key.occurrence,
+            edited = change.edited,
+            deleting = false,
+            onPick = { s ->
+                pending = null
+                apply(change, s)
+            },
+            onCancel = { pending = null },
+        )
+    }
+}
+
+/** A wall time seen in [viewZone] as the same instant in the clock [spec] is kept in. */
+fun toSeriesWall(spec: TimeSpec, local: LocalDateTime, viewZone: java.time.ZoneId): LocalDateTime =
+    if (spec is TimeSpec.Zoned && spec.zone != viewZone) local.atZone(viewZone).withZoneSameInstant(spec.zone).toLocalDateTime() else local
+
+/** The schedule: day by day, from a little before [anchor] to months ahead. */
+@Composable
+fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (YearMonth) -> Unit) {
+    val host = LocalHost.current
+    val p = host.prefs
+    val context = LocalContext.current
+    val use24 = Looks.use24h(context, p)
+    var range by remember { mutableStateOf(DayRange(anchor.minusDays(14), anchor.plusDays(120))) }
+    val list by remember(range, host.zone) { host.store.instances(range, host.zone) }.collectAsState(initial = null)
+    val days = remember(list, p[S.agendaEmpty]) {
+        val byDay = sortedMapOf<LocalDate, MutableList<Instance>>()
+        list.orEmpty().forEach { i -> for (d in i.days) if (d in range) byDay.getOrPut(d) { ArrayList() } += i }
+        if (p[S.agendaEmpty]) range.forEach { byDay.getOrPut(it) { ArrayList() } }
+        byDay.entries.map { it.key to it.value.toList() }
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(days.isNotEmpty()) {
+        val i = days.indexOfFirst { it.first >= anchor }
+        if (i > 0) listState.scrollToItem(i)
+    }
+    LaunchedEffect(listState, days) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { idx ->
+            days.getOrNull(idx)?.let { onVisibleMonth(YearMonth.from(it.first)) }
+            if (idx > days.size - 15 && days.isNotEmpty()) range = DayRange(range.first, range.last.plusDays(90))
+        }
+    }
+    if (list != null && days.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.no_events), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    val cal = LocalCalendarColors.current
+    LazyColumn(Modifier.fillMaxSize(), state = listState) {
+        for ((d, items) in days) {
+            item(key = "d$d") {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
+                    val isToday = d == host.today
+                    Column(Modifier.width(52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelMedium, color = if (isToday) cal.today else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).background(if (isToday) cal.today else Color.Transparent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(d.dayOfMonth.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = if (isToday) cal.onToday else MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                    Column(Modifier.weight(1f).padding(start = 8.dp, top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (items.isEmpty()) Text(stringResource(R.string.no_events), Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        for (i in items) AgendaRow(i, d, use24, p[S.agendaLocation], onOpen)
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(96.dp)) }
+    }
+}
+
+@Composable
+private fun AgendaRow(i: Instance, day: LocalDate, use24: Boolean, showPlace: Boolean, onOpen: (Instance) -> Unit) {
+    val color = Color(i.color)
+    val past = i.endLocal < LocalHost.current.now
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = if (past) 0.07f else 0.14f)).clickable { onOpen(i) }.padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(4.dp).height(34.dp).clip(RoundedCornerShape(2.dp)).background(color))
+        Column(Modifier.padding(start = 10.dp).weight(1f)) {
+            Text(
+                (i.icon?.let { "$it " } ?: "") + i.title.ifBlank { stringResource(R.string.no_title) },
+                style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (past) 0.6f else 1f),
+            )
+            val time = when {
+                i.allDay -> stringResource(R.string.all_day)
+                i.startDay < day && i.endDay > day -> stringResource(R.string.all_day)
+                else -> {
+                    val s = if (i.startDay < day) 0 else i.startLocal.hour * 60 + i.startLocal.minute
+                    val e = if (i.endDay > day) 24 * 60 else i.endLocal.hour * 60 + i.endLocal.minute
+                    clock(s, use24) + " – " + clock(e, use24)
+                }
+            }
+            Text(
+                time + if (showPlace && i.location.isNotBlank()) " · ${i.location}" else "",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Twelve months at a glance, each day shaded by how much is on. */
+@Composable
+fun YearView(year: Int, onPickMonth: (YearMonth) -> Unit) {
+    val host = LocalHost.current
+    val context = LocalContext.current
+    val style = Looks.grid(context, host.prefs)
+    val range = DayRange(LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31))
+    val digests by remember(range, host.zone) { host.store.digests(range, host.zone) }.collectAsState(initial = emptyList())
+    val byDay = remember(digests) { digests.associateBy { it.date } }
+    val max = remember(digests) { (digests.maxOfOrNull { it.count } ?: 1).coerceAtLeast(1) }
+    val cal = LocalCalendarColors.current
+    val measurer = rememberTextMeasurer()
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val labelStyle = MaterialTheme.typography.labelSmall
+    LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+        items((1..12).toList()) { m ->
+            val ym = YearMonth.of(year, m)
+            Column(Modifier.padding(8.dp).clip(RoundedCornerShape(12.dp)).clickable { onPickMonth(ym) }.padding(6.dp)) {
+                Text(ym.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()), style = MaterialTheme.typography.titleSmall, color = if (YearMonth.from(host.today) == ym) cal.today else MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(6.dp))
+                val weeks = monthWeeks(ym, style.firstDay, true)
+                Canvas(Modifier.fillMaxWidth().aspectRatio(7f / 6f)) {
+                    val cw = size.width / 7f
+                    val ch = size.height / 6f
+                    weeks.forEachIndexed { r, ws ->
+                        for (c in 0 until 7) {
+                            val d = ws.plusDays(c.toLong())
+                            if (YearMonth.from(d) != ym) continue
+                            val n = byDay[d]?.count ?: 0
+                            val level = if (n == 0) 0 else (1 + (n - 1) * 3 / max).coerceIn(1, 4)
+                            val pad = cw * 0.1f
+                            drawRoundRect(cal.heat.getOrElse(level) { Color.Transparent }.copy(alpha = if (level == 0) 0.35f else 1f), Offset(c * cw + pad, r * ch + pad), Size(cw - pad * 2, ch - pad * 2), androidx.compose.ui.geometry.CornerRadius(cw * 0.22f))
+                            if (d == host.today) drawCircle(cal.today, cw * 0.42f, Offset(c * cw + cw / 2, r * ch + ch / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(cw * 0.1f))
+                            val t = measurer.measure(d.dayOfMonth.toString(), labelStyle.copy(fontSize = 8.sp, color = if (level >= 3) Color.White else onSurface.copy(alpha = 0.75f)))
+                            drawText(t, topLeft = Offset(c * cw + (cw - t.size.width) / 2f, r * ch + (ch - t.size.height) / 2f))
+                        }
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.fillMaxHeight().height(80.dp)) }
+    }
+}

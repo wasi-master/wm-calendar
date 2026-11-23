@@ -33,6 +33,7 @@ include(":engine")
 include(":data")
 
 // Android libraries.
+include(":platform")
 include(":prefs")
 include(":ui:kit")
 include(":ui:grids")

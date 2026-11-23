@@ -1,0 +1,356 @@
+package com.wasimaster.wmcalendar.ui.grids
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wasimaster.wmcalendar.engine.Instance
+import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.TextStyle as JTextStyle
+import java.util.Locale
+
+/** The weekday names over a month grid, starting on [firstDay]. */
+@Composable
+fun WeekdayHeader(firstDay: DayOfWeek, weekend: Set<DayOfWeek>, gutter: Boolean, modifier: Modifier = Modifier, narrow: Boolean = false) {
+    val locale = Locale.getDefault()
+    Row(modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        if (gutter) Box(Modifier.padding(start = 26.dp))
+        for (i in 0 until 7) {
+            val d = firstDay.plus(i.toLong())
+            Text(
+                d.getDisplayName(if (narrow) JTextStyle.NARROW else JTextStyle.SHORT, locale),
+                Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (d in weekend) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** The weeks a month page shows: from the week holding the 1st to the week holding the last day. */
+fun monthWeeks(month: YearMonth, firstDay: DayOfWeek, fixedSix: Boolean): List<LocalDate> {
+    val first = WeekSpanLayout.weekStart(month.atDay(1), firstDay)
+    val last = WeekSpanLayout.weekStart(month.atEndOfMonth(), firstDay)
+    val n = ((last.toEpochDay() - first.toEpochDay()) / 7 + 1).toInt()
+    return List(if (fixedSix) 6 else n) { first.plusWeeks(it.toLong()) }
+}
+
+/**
+ * One month, drawn rather than composed: a draw pass per page and geometry for taps, so a
+ * page turn costs no layout of hundreds of text nodes. Each day still has a node of its own for
+ * TalkBack, with what it holds read out.
+ */
+@Composable
+fun MonthPage(
+    month: YearMonth,
+    instances: List<Instance>,
+    today: LocalDate,
+    selected: LocalDate?,
+    style: GridStyle,
+    marks: (LocalDate) -> DayMarks?,
+    describeDay: (LocalDate, List<Instance>) -> String,
+    onDayTap: (LocalDate) -> Unit,
+    onDayDoubleTap: (LocalDate) -> Unit,
+    onDayLongPress: (LocalDate) -> Unit,
+    onInstanceTap: (Instance) -> Unit,
+    modifier: Modifier = Modifier,
+    fixedSixWeeks: Boolean = false,
+) {
+    val weeks = remember(month, style.firstDay, fixedSixWeeks) { monthWeeks(month, style.firstDay, fixedSixWeeks) }
+    val bars = remember(instances, weeks) { weeks.map { WeekSpanLayout.layout(instances, it) } }
+    val byDay = remember(instances, weeks) {
+        val m = HashMap<LocalDate, MutableList<Instance>>()
+        instances.forEach { i -> for (d in i.days) m.getOrPut(d) { ArrayList() } += i }
+        m
+    }
+    val measurer = rememberTextMeasurer(cacheSize = 512)
+    val colors = MaterialTheme.colorScheme
+    val cal = LocalCalendarColors.current
+    val typo = MaterialTheme.typography
+    val numberStyle = typo.labelLarge
+    val chipText = TextStyle(fontSize = style.chipTextSp.sp, fontWeight = FontWeight.Medium, lineHeight = (style.chipTextSp * 1.22f).sp)
+    val gutter = style.weekNumbers != WeekNumbers.NONE
+    val latest by rememberUpdatedState(Triple(weeks, bars, style))
+    val tapInstance by rememberUpdatedState(onInstanceTap)
+    val tapDay by rememberUpdatedState(onDayTap)
+    val doubleDay by rememberUpdatedState(onDayDoubleTap)
+    val longDay by rememberUpdatedState(onDayLongPress)
+
+    Box(modifier) {
+        Canvas(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                fun hit(o: Offset): Pair<LocalDate, Instance?>? {
+                    val (ws, bs, st) = latest
+                    val g = MonthGeometry(size.width.toFloat(), size.height.toFloat(), ws.size, if (st.weekNumbers != WeekNumbers.NONE) 26.dp.toPx() else 0f, this, st)
+                    val row = g.row(o.y) ?: return null
+                    val col = g.col(o.x) ?: return null
+                    val date = ws[row].plusDays(col.toLong())
+                    val lane = g.lane(row, o.y)
+                    val bar = if (lane != null && lane < g.lanes) bs[row].firstOrNull { it.lane == lane && col in it.firstCol..it.lastCol } else null
+                    return date to bar?.instance
+                }
+                detectTapGestures(
+                    onTap = { o -> hit(o)?.let { (d, i) -> if (i != null) tapInstance(i) else tapDay(d) } },
+                    onDoubleTap = { o -> hit(o)?.let { doubleDay(it.first) } },
+                    onLongPress = { o -> hit(o)?.let { longDay(it.first) } },
+                )
+            },
+        ) {
+            val g = MonthGeometry(size.width, size.height, weeks.size, if (gutter) 26.dp.toPx() else 0f, this, style)
+            weeks.forEachIndexed { r, ws ->
+                drawWeek(g, r, ws, month, bars[r], byDay, today, selected, style, marks, measurer, numberStyle, chipText, colors.surface, colors.onSurface, colors.primary, cal)
+            }
+        }
+        // One node per day for TalkBack and switch access; taps still land on the canvas.
+        Column(Modifier.fillMaxSize().padding(start = if (gutter) 26.dp else 0.dp)) {
+            weeks.forEach { ws ->
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    for (c in 0 until 7) {
+                        val d = ws.plusDays(c.toLong())
+                        val label = describeDay(d, byDay[d].orEmpty())
+                        Box(Modifier.weight(1f).fillMaxSize().clearAndSetSemantics {
+                            contentDescription = label
+                            onClick { onDayTap(d); true }
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Where everything on a month page sits, shared by drawing and tapping. */
+internal class MonthGeometry(val width: Float, val height: Float, val rows: Int, val gutter: Float, density: androidx.compose.ui.unit.Density, style: GridStyle) {
+    val cellW = (width - gutter) / 7f
+    val rowH = height / rows
+    val numberH = with(density) { 26.dp.toPx() }
+    val laneH = with(density) { (style.chipTextSp * 1.22f * style.chipLines + 5f).sp.toPx() }
+    val laneGap = with(density) { 2.dp.toPx() }
+    val lanes = ((rowH - numberH - laneGap) / (laneH + laneGap)).toInt().coerceAtLeast(0)
+    val inset = with(density) { 2.dp.toPx() }
+
+    fun row(y: Float) = (y / rowH).toInt().takeIf { it in 0 until rows }
+    fun col(x: Float) = ((x - gutter) / cellW).toInt().takeIf { x >= gutter && it in 0..6 }
+    fun lane(row: Int, y: Float): Int? {
+        val inRow = y - row * rowH - numberH
+        return if (inRow < 0) null else (inRow / (laneH + laneGap)).toInt()
+    }
+    fun laneTop(row: Int, lane: Int) = row * rowH + numberH + lane * (laneH + laneGap)
+}
+
+@Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod")
+private fun DrawScope.drawWeek(
+    g: MonthGeometry,
+    r: Int,
+    weekStart: LocalDate,
+    month: YearMonth,
+    bars: List<SpanBar>,
+    byDay: Map<LocalDate, List<Instance>>,
+    today: LocalDate,
+    selected: LocalDate?,
+    style: GridStyle,
+    marks: (LocalDate) -> DayMarks?,
+    measurer: TextMeasurer,
+    numberStyle: TextStyle,
+    chipText: TextStyle,
+    surface: Color,
+    onSurface: Color,
+    primary: Color,
+    cal: com.wasimaster.wmcalendar.ui.kit.CalendarColors,
+) {
+    val top = r * g.rowH
+    // Grid lines and weekend wash.
+    drawLine(cal.gridLine, Offset(g.gutter, top), Offset(size.width, top), 1f)
+    for (c in 0 until 7) {
+        val d = weekStart.plusDays(c.toLong())
+        val x = g.gutter + c * g.cellW
+        if (style.tintWeekends && d.dayOfWeek in style.weekend) drawRect(cal.weekendTint, Offset(x, top), Size(g.cellW, g.rowH))
+        if (c > 0) drawLine(cal.gridLine, Offset(x, top), Offset(x, top + g.rowH), 1f)
+    }
+    // Week number.
+    if (g.gutter > 0f) {
+        weekNumber(weekStart.plusDays(3), style.weekNumbers, style.fiscalStartMonth)?.let { n ->
+            val t = measurer.measure(n.toString(), numberStyle.copy(fontSize = 10.sp, color = cal.otherMonthText))
+            drawText(t, topLeft = Offset((g.gutter - t.size.width) / 2f, top + 7.dp.toPx()))
+        }
+    }
+    // Day numbers, today's ring, the selection, and the day's marks.
+    for (c in 0 until 7) {
+        val d = weekStart.plusDays(c.toLong())
+        val inMonth = YearMonth.from(d) == month
+        if (!inMonth && !style.showOtherMonthDays) continue
+        val x = g.gutter + c * g.cellW
+        val cx = x + g.cellW / 2f
+        val cy = top + g.numberH / 2f + 1.dp.toPx()
+        val radius = 11.5.dp.toPx()
+        val isToday = d == today
+        if (isToday) drawCircle(cal.today, radius, Offset(cx, cy))
+        else if (d == selected) drawCircle(primary, radius, Offset(cx, cy), style = Stroke(1.5.dp.toPx()))
+        val color = when {
+            isToday -> cal.onToday
+            !inMonth -> cal.otherMonthText
+            else -> onSurface
+        }
+        val t = measurer.measure(d.dayOfMonth.toString(), numberStyle.copy(color = color, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium))
+        drawText(t, topLeft = Offset(cx - t.size.width / 2f, cy - t.size.height / 2f))
+        marks(d)?.let { m ->
+            m.alt?.takeIf { it.isNotEmpty() }?.let { alt ->
+                val at = measurer.measure(alt, numberStyle.copy(fontSize = 9.sp, color = cal.otherMonthText, fontWeight = FontWeight.Normal))
+                drawText(at, topLeft = Offset(x + g.cellW - at.size.width - 3.dp.toPx(), top + 3.dp.toPx()))
+            }
+            m.moonPhase?.let { phase -> drawMoon(Offset(x + 7.dp.toPx(), top + 8.dp.toPx()), 3.5.dp.toPx(), phase, onSurface.copy(alpha = 0.55f)) }
+            if (m.holiday) drawCircle(cal.today.copy(alpha = 0.8f), 2.dp.toPx(), Offset(cx, top + g.numberH - 2.dp.toPx()))
+        }
+    }
+    // Event bars, lane by lane; a day whose events do not all fit ends in "+N".
+    val shownLanes = g.lanes
+    // A column whose events need more lanes than fit keeps its last lane for "+N".
+    val needed = IntArray(7)
+    for (b in bars) for (c in b.firstCol..b.lastCol) needed[c] = maxOf(needed[c], b.lane + 1)
+    val limit = IntArray(7) { if (needed[it] > shownLanes) shownLanes - 1 else shownLanes }
+    val hiddenPerCol = IntArray(7)
+    for (b in bars) {
+        if ((b.firstCol..b.lastCol).any { b.lane >= limit[it] }) {
+            for (c in b.firstCol..b.lastCol) hiddenPerCol[c]++
+            continue
+        }
+        val past = b.instance.endLocal.toLocalDate() < today
+        val paint = chipPaint(b.instance, style.chipStyle, surface, onSurface, past, style.dimPast)
+        val left = g.gutter + b.firstCol * g.cellW + if (b.startsBefore) 0f else g.inset
+        val right = g.gutter + (b.lastCol + 1) * g.cellW - if (b.endsAfter) 0f else g.inset
+        val y = g.laneTop(r, b.lane)
+        val w = right - left
+        val corner = CornerRadius(style.corner.dp.toPx() * 0.7f)
+        val isSpan = b.instance.allDay || b.instance.spansDays
+        val chipStyle = if (isSpan && style.chipStyle == ChipStyle.DOT) ChipStyle.TINTED else style.chipStyle
+        val p = if (chipStyle != style.chipStyle) chipPaint(b.instance, chipStyle, surface, onSurface, past, style.dimPast) else paint
+        var textLeft = left + 4.dp.toPx()
+        when (chipStyle) {
+            ChipStyle.FILLED -> drawRoundRect(p.fill, Offset(left, y), Size(w, g.laneH), corner)
+            ChipStyle.TINTED -> {
+                drawRoundRect(p.fill, Offset(left, y), Size(w, g.laneH), corner)
+                if (!b.startsBefore) drawRoundRect(p.stripe, Offset(left, y), Size(3.dp.toPx(), g.laneH), corner)
+                textLeft += 2.dp.toPx()
+            }
+            ChipStyle.OUTLINED -> drawRoundRect(
+                p.border ?: p.stripe, Offset(left + 0.5f, y + 0.5f), Size(w - 1f, g.laneH - 1f), corner,
+                style = Stroke(1.2.dp.toPx(), pathEffect = if (p.dashed) PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) else null),
+            )
+            ChipStyle.DOT -> {
+                drawCircle(p.stripe, 3.dp.toPx(), Offset(left + 4.dp.toPx(), y + g.laneH / 2f))
+                textLeft += 6.dp.toPx()
+            }
+        }
+        if (style.patterns) drawPattern(b.instance, Offset(left, y), Size(w, g.laneH), p.stripe)
+        val label = buildString {
+            if (style.showTimesInMonth && !b.instance.allDay && !b.startsBefore) append(shortTime(b.instance.startLocal.toLocalTime(), style.use24h)).append(' ')
+            b.instance.icon?.let { append(it).append(' ') }
+            append(b.instance.title.ifBlank { "·" })
+        }
+        val avail = (right - textLeft - 2.dp.toPx()).toInt().coerceAtLeast(1)
+        val t = measurer.measure(
+            label,
+            chipText.copy(color = p.text, textDecoration = if (p.strike) TextDecoration.LineThrough else null),
+            overflow = TextOverflow.Ellipsis, maxLines = style.chipLines, constraints = Constraints(maxWidth = avail),
+        )
+        clipRect(left, y, right, y + g.laneH) { drawText(t, topLeft = Offset(textLeft, y + (g.laneH - t.size.height) / 2f)) }
+    }
+    // "+N" where lanes ran out.
+    if (shownLanes > 0) for (c in 0 until 7) {
+        val n = hiddenPerCol[c]
+        if (n == 0) continue
+        val y = g.laneTop(r, shownLanes - 1)
+        val t = measurer.measure("+$n", chipText.copy(color = onSurface.copy(alpha = 0.7f), fontWeight = FontWeight.SemiBold))
+        drawText(t, topLeft = Offset(g.gutter + c * g.cellW + 5.dp.toPx(), y + (g.laneH - t.size.height) / 2f))
+    }
+}
+
+/** A short time, "9:30" or "9:30p" style in 12-hour mode, to save space in a cell. */
+fun shortTime(t: java.time.LocalTime, use24h: Boolean): String = if (use24h) {
+    "%d:%02d".format(t.hour, t.minute)
+} else {
+    val h = if (t.hour % 12 == 0) 12 else t.hour % 12
+    (if (t.minute == 0) "$h" else "%d:%02d".format(h, t.minute)) + if (t.hour < 12) "a" else "p"
+}
+
+/** The moon drawn as it looks: a lit disc and a terminator, not an emoji. [phase] is 0 (new) to 7. */
+fun DrawScope.drawMoon(center: Offset, r: Float, phase: Int, color: Color) {
+    drawCircle(color.copy(alpha = color.alpha * 0.35f), r, center)
+    val f = phase / 8f
+    val lit = androidx.compose.ui.graphics.Path().apply {
+        val k = kotlin.math.cos(2 * Math.PI * f).toFloat()
+        val waxing = f <= 0.5f
+        val rect = androidx.compose.ui.geometry.Rect(center.x - r, center.y - r, center.x + r, center.y + r)
+        // Half disc on the lit side, then an ellipse that adds or removes the rest.
+        arcTo(rect, if (waxing) -90f else 90f, 180f, true)
+        val ex = r * k
+        val ellipse = androidx.compose.ui.geometry.Rect(center.x - kotlin.math.abs(ex), center.y - r, center.x + kotlin.math.abs(ex), center.y + r)
+        arcTo(ellipse, if (waxing) 90f else -90f, if (k > 0) -180f else 180f, false)
+        close()
+    }
+    if (phase != 0) drawPath(lit, color)
+}
+
+/** Stripes, dots or hatching from the calendar's id, so two calendars differ by more than hue. */
+internal fun DrawScope.drawPattern(i: Instance, at: Offset, size: Size, color: Color) {
+    val kind = (i.collectionId % 3).toInt()
+    val c = color.copy(alpha = 0.35f)
+    clipRect(at.x, at.y, at.x + size.width, at.y + size.height) {
+        when (kind) {
+            0 -> {
+                var x = at.x - size.height
+                while (x < at.x + size.width) {
+                    drawLine(c, Offset(x, at.y + size.height), Offset(x + size.height, at.y), 1.2f)
+                    x += 6.dp.toPx()
+                }
+            }
+            1 -> {
+                var x = at.x + 3.dp.toPx()
+                while (x < at.x + size.width) {
+                    drawCircle(c, 1.dp.toPx(), Offset(x, at.y + size.height - 3.dp.toPx()))
+                    x += 5.dp.toPx()
+                }
+            }
+            else -> drawLine(c, Offset(at.x, at.y + size.height - 1.5f), Offset(at.x + size.width, at.y + size.height - 1.5f), 2f)
+        }
+    }
+}
+

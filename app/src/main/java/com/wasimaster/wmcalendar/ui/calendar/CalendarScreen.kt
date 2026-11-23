@@ -1,0 +1,403 @@
+package com.wasimaster.wmcalendar.ui.calendar
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wasimaster.wmcalendar.R
+import com.wasimaster.wmcalendar.engine.Instance
+import com.wasimaster.wmcalendar.settings.Looks
+import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmcalendar.ui.LocalHost
+import com.wasimaster.wmcalendar.ui.editor.EditorTarget
+import com.wasimaster.wmcalendar.ui.grids.TimeGridState
+import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
+import com.wasimaster.wmcalendar.ui.kit.LocalMotion
+import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.CalendarMonth
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.DateRange
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ExpandMore
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Menu
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Search
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Settings
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewAgenda
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewColumn
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewDay
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewWeek
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+/** The views the calendar can show. Day, 3-day, N-day and Week are one grid at different widths. */
+enum class ViewKind(val label: Int) {
+    MONTH(R.string.view_month), WEEK(R.string.view_week), THREE(R.string.view_three), DAY(R.string.view_day),
+    NDAYS(R.string.s_ndays), AGENDA(R.string.view_agenda), YEAR(R.string.view_year);
+
+    val isGrid get() = this == WEEK || this == THREE || this == DAY || this == NDAYS
+
+    fun days(n: Int): Int = when (this) {
+        WEEK -> 7
+        THREE -> 3
+        DAY -> 1
+        NDAYS -> n
+        else -> 7
+    }
+
+    val icon
+        get() = when (this) {
+            MONTH -> Icons.Outlined.CalendarMonth
+            WEEK -> Icons.Outlined.ViewWeek
+            THREE, NDAYS -> Icons.Outlined.ViewColumn
+            DAY -> Icons.Outlined.ViewDay
+            AGENDA -> Icons.Outlined.ViewAgenda
+            YEAR -> Icons.Outlined.DateRange
+        }
+
+    companion object {
+        fun of(s: String) = entries.firstOrNull { it.name == s } ?: MONTH
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
+    val host = LocalHost.current
+    val p = host.prefs
+    val context = LocalContext.current
+    val motion = LocalMotion.current
+    val haptics = rememberHaptics()
+    val scope = rememberCoroutineScope()
+    val start = remember { if (p[S.rememberView]) p[S.lastView] else p[S.defaultView] }
+    var view by rememberSaveable { mutableStateOf(start) }
+    val kind = ViewKind.of(view)
+    var selected by rememberSaveable { mutableStateOf(host.today.toString()) }
+    val selectedDate = LocalDate.parse(selected)
+    var shownMonth by remember { mutableStateOf(YearMonth.from(selectedDate)) }
+    var detail by remember { mutableStateOf<Instance?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val style = Looks.grid(context, p)
+    val nDays = p[S.nDays]
+    val gridState = remember {
+        TimeGridState(selectedDate, kind.days(nDays), p[S.hourHeight], p[S.scrollTo].toFloat()).also {
+            it.firstDay = style.firstDay
+            it.snap = Looks.daySnap(p)
+        }
+    }
+    gridState.firstDay = style.firstDay
+    gridState.snap = Looks.daySnap(p)
+
+    fun switchTo(next: ViewKind, anchor: LocalDate = selectedDate) {
+        if (next == kind) return
+        haptics.click()
+        val was = kind
+        view = next.name
+        p[S.lastView] = next.name
+        if (next.isGrid) scope.launch {
+            if (was.isGrid) gridState.morphTo(next.days(nDays), anchor, motion.glide())
+            else {
+                gridState.daysVisible.snapTo(next.days(nDays).toFloat())
+                gridState.snapTo(anchor)
+            }
+        }
+    }
+
+    host.openRequest?.let { req ->
+        LaunchedEffect(req) {
+            detail = req
+            host.openRequest = null
+        }
+    }
+
+    val title = when {
+        kind == ViewKind.MONTH -> monthTitle(shownMonth, host.today)
+        kind.isGrid -> monthTitle(YearMonth.from(gridState.centerDay), host.today)
+        else -> monthTitle(YearMonth.from(selectedDate), host.today)
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = drawer.isOpen,
+        drawerContent = {
+            Drawer(kind, p[S.viewsOffered].map(ViewKind::of), onView = {
+                scope.launch { drawer.close() }
+                switchTo(it)
+            }, open = {
+                scope.launch { drawer.close() }
+                open(it)
+            })
+        },
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, stringResource(R.string.open_drawer)) }
+                    },
+                    title = {
+                        Row(Modifier.clip(MaterialTheme.shapes.small).clickable { menu = true }.padding(vertical = 4.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AnimatedContent(
+                                targetState = title,
+                                transitionSpec = { titleSwap(motion.still) },
+                                label = "title",
+                            ) { t -> Text(t, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                            Icon(Icons.Outlined.ExpandMore, null, Modifier.padding(start = 2.dp).size(20.dp))
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                for (v in p[S.viewsOffered].map(ViewKind::of)) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (v == ViewKind.NDAYS) stringResource(R.string.view_ndays, nDays) else stringResource(v.label)) },
+                                        leadingIcon = { Icon(v.icon, null) },
+                                        onClick = {
+                                            menu = false
+                                            switchTo(v)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    actions = {
+                        TodayButton(host.today.dayOfMonth) {
+                            haptics.click()
+                            selected = host.today.toString()
+                            scope.launch {
+                                when {
+                                    kind.isGrid -> gridState.goTo(host.today, motion.glide())
+                                    else -> Unit
+                                }
+                            }
+                            shownMonth = YearMonth.from(host.today)
+                            TodaySignal.bump()
+                        }
+                        IconButton(onClick = { open("search") }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
+                    },
+                )
+            },
+            floatingActionButton = {
+                if (p[S.showFab]) {
+                    FloatingActionButton(onClick = {
+                        haptics.click()
+                        val base = if (kind.isGrid) gridState.centerDay else selectedDate
+                        val startAt = nextSlot(base, host.now)
+                        onEdit(EditorTarget.New(startAt, startAt.plusMinutes(p[S.defaultLength].toLong()), false))
+                    }) { Icon(Icons.Outlined.Add, stringResource(R.string.new_event)) }
+                }
+            },
+        ) { pad ->
+            Box(Modifier.fillMaxSize().padding(pad)) {
+                AnimatedContent(
+                    targetState = when {
+                        kind.isGrid -> "grid"
+                        else -> kind.name
+                    },
+                    transitionSpec = { fadeIn(motion.fadeIn()) + scaleIn(motion.glide(), initialScale = 0.98f) togetherWith fadeOut(motion.fadeOut()) },
+                    label = "view",
+                ) { which ->
+                    when (which) {
+                        "MONTH" -> MonthView(
+                            selected = selectedDate,
+                            style = style,
+                            onMonth = { shownMonth = it },
+                            onSelect = { selected = it.toString() },
+                            onOpenDay = { d ->
+                                selected = d.toString()
+                                switchTo(ViewKind.DAY, d)
+                                scope.launch { gridState.snapTo(d) }
+                            },
+                            onNew = { d -> onEdit(EditorTarget.New(nextSlot(d, host.now), nextSlot(d, host.now).plusMinutes(p[S.defaultLength].toLong()), false)) },
+                            onOpen = { detail = it },
+                        )
+                        "AGENDA" -> AgendaView(anchor = selectedDate, onOpen = { detail = it }, onVisibleMonth = { shownMonth = it })
+                        "YEAR" -> YearView(year = selectedDate.year, onPickMonth = { m ->
+                            selected = m.atDay(1).toString()
+                            shownMonth = m
+                            switchTo(ViewKind.MONTH)
+                        })
+                        else -> TimeView(
+                            state = gridState,
+                            style = style,
+                            onOpen = { detail = it },
+                            onEdit = onEdit,
+                            onHeader = { d ->
+                                if (kind != ViewKind.DAY) {
+                                    selected = d.toString()
+                                    switchTo(ViewKind.DAY, d)
+                                }
+                            },
+                        )
+                    }
+                }
+                EventSheet(
+                    instance = detail,
+                    onDismiss = { detail = null },
+                    onEdit = { i ->
+                        detail = null
+                        onEdit(EditorTarget.Existing(i.masterId, i.key.occurrence))
+                    },
+                    onHistory = { uid ->
+                        detail = null
+                        open("history/$uid")
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Everything that wants to know Today was tapped, without a reference to the screen. */
+object TodaySignal {
+    var serial by mutableStateOf(0)
+        private set
+
+    fun bump() {
+        serial++
+    }
+}
+
+private fun titleSwap(still: Boolean): ContentTransform =
+    if (still) fadeIn() togetherWith fadeOut()
+    else (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
+
+/** "November" in this year, "November 2027" in any other. */
+fun monthTitle(m: YearMonth, today: LocalDate): String {
+    val name = m.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()).replaceFirstChar { it.titlecase(Locale.getDefault()) }
+    return if (m.year == today.year) name else "$name ${m.year}"
+}
+
+/** The next quarter hour on [day] if it is today, else 9:00 on that day. */
+fun nextSlot(day: LocalDate, now: LocalDateTime): LocalDateTime =
+    if (day == now.toLocalDate()) now.withSecond(0).withNano(0).plusMinutes((15 - now.minute % 15).toLong()) else day.atTime(9, 0)
+
+/** The calendar glyph with today's date in it, as Google and Apple draw it. */
+@Composable
+private fun TodayButton(day: Int, onClick: () -> Unit) {
+    val cal = LocalCalendarColors.current
+    val label = stringResource(R.string.go_to_today)
+    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(24.dp).clip(MaterialTheme.shapes.extraSmall).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(day.toString(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = cal.today)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Drawer(current: ViewKind, offered: List<ViewKind>, onView: (ViewKind) -> Unit, open: (String) -> Unit) {
+    val host = LocalHost.current
+    val calendars by host.store.collections.collectAsState()
+    val nDays = host.prefs[S.nDays]
+    ModalDrawerSheet {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+            Text(stringResource(R.string.app_name), Modifier.padding(horizontal = 28.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
+            for (v in offered) {
+                NavigationDrawerItem(
+                    label = { Text(if (v == ViewKind.NDAYS) stringResource(R.string.view_ndays, nDays) else stringResource(v.label)) },
+                    icon = { Icon(v.icon, null) },
+                    selected = v == current,
+                    onClick = { onView(v) },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+            HorizontalDivider(Modifier.padding(vertical = 12.dp, horizontal = 28.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.calendars), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                Text(stringResource(R.string.edit), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clip(CircleShape).clickable { open("calendars") }.padding(8.dp))
+            }
+            val scope = rememberCoroutineScope()
+            for (c in calendars) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { scope.launch { host.store.setVisible(c.id, !c.visible) } }.padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = c.visible, onCheckedChange = { v -> scope.launch { host.store.setVisible(c.id, v) } },
+                        colors = CheckboxDefaults.colors(checkedColor = Color(c.shownColor), uncheckedColor = Color(c.shownColor)),
+                    )
+                    Text(c.title, Modifier.weight(1f), maxLines = 1)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 12.dp, horizontal = 28.dp))
+            NavigationDrawerItem(
+                label = { Text(stringResource(R.string.settings)) },
+                icon = { Icon(Icons.Outlined.Settings, null) },
+                selected = false,
+                onClick = { open("settings") },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/** A date written the long way in the phone's language: "Tuesday, 24 November". */
+fun longDate(d: LocalDate): String = d.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault()))

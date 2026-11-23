@@ -1,0 +1,92 @@
+package com.wasimaster.wmcalendar.ui
+
+import android.content.Context
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import com.wasimaster.wmcalendar.R
+import com.wasimaster.wmcalendar.Wiring
+import com.wasimaster.wmcalendar.data.CalendarStore
+import com.wasimaster.wmcalendar.engine.UndoToken
+import com.wasimaster.wmcalendar.prefs.PrefStore
+import com.wasimaster.wmcalendar.settings.S
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/**
+ * What every screen shares: the store, the settings, the clock, and the one place an undo is
+ * offered. Held once at the root and handed down through [LocalHost].
+ */
+@Stable
+class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefStore, val scope: CoroutineScope) {
+    val snackbar = SnackbarHostState()
+    var now by mutableStateOf(LocalDateTime.now())
+        private set
+    var zone by mutableStateOf(ZoneId.systemDefault())
+        private set
+    val today: LocalDate get() = now.toLocalDate()
+
+    /** An occurrence another screen asked the calendar to open, such as a search result. */
+    var openRequest by mutableStateOf<com.wasimaster.wmcalendar.engine.Instance?>(null)
+
+    fun tick() {
+        now = LocalDateTime.now()
+        zone = ZoneId.systemDefault()
+    }
+
+    /** Shows what was done with an Undo button; the store can take any change back. */
+    fun offerUndo(token: UndoToken) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val seconds = prefs[S.undoSeconds]
+            val result = withTimeoutOrNull(seconds * 1000L) {
+                snackbar.showSnackbar(token.label, context.getString(R.string.undo), withDismissAction = true, duration = SnackbarDuration.Indefinite)
+            }
+            if (result == null) snackbar.currentSnackbarData?.dismiss()
+            if (result == SnackbarResult.ActionPerformed) store.undo(token)
+        }
+    }
+
+    fun say(text: String) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(text, duration = SnackbarDuration.Short)
+        }
+    }
+
+    /** Runs a change and offers to take it back. */
+    fun change(block: suspend () -> UndoToken) {
+        scope.launch { offerUndo(block()) }
+    }
+}
+
+val LocalHost = staticCompositionLocalOf<AppHost> { error("No AppHost") }
+
+@Composable
+fun rememberAppHost(scope: CoroutineScope): AppHost {
+    val context = LocalContext.current
+    val host = remember { AppHost(context.applicationContext, Wiring.store(context), Wiring.prefs(context), scope) }
+    // The clock moves once a minute, on the minute: the now line and "today" follow it.
+    LaunchedEffect(host) {
+        while (true) {
+            host.tick()
+            val n = LocalDateTime.now()
+            delay(((60 - n.second) * 1000L - n.nano / 1_000_000).coerceAtLeast(200))
+        }
+    }
+    return host
+}

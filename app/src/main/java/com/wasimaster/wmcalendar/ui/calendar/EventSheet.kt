@@ -1,0 +1,261 @@
+package com.wasimaster.wmcalendar.ui.calendar
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.wasimaster.wmcalendar.R
+import com.wasimaster.wmcalendar.engine.EditScope
+import com.wasimaster.wmcalendar.engine.Instance
+import com.wasimaster.wmcalendar.engine.Item
+import com.wasimaster.wmcalendar.settings.Looks
+import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmcalendar.ui.LocalHost
+import com.wasimaster.wmcalendar.ui.editor.ScopeDialog
+import com.wasimaster.wmcalendar.ui.editor.alarmLabel
+import com.wasimaster.wmcalendar.ui.editor.describeRules
+import com.wasimaster.wmcalendar.ui.editor.timeRange
+import com.wasimaster.wmcalendar.ui.kit.LocalMotion
+import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ContentCopy
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Delete
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Edit
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Group
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.History
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.LocationOn
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.MoreVert
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Notes
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Notifications
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Repeat
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Schedule
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.SwapHoriz
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/**
+ * An event, to read first: what, when, where, how it repeats, who comes. Edit is one tap away,
+ * so a tap on an event never changes anything by accident. Drawn in the app's own tree rather
+ * than as a window, so it can grow out of the event it came from.
+ */
+@Composable
+fun EventSheet(instance: Instance?, onDismiss: () -> Unit, onEdit: (Instance) -> Unit, onHistory: (String) -> Unit) {
+    val motion = LocalMotion.current
+    Box(Modifier.fillMaxSize()) {
+        AnimatedVisibility(instance != null, enter = fadeIn(motion.fadeIn()), exit = fadeOut(motion.fadeOut())) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickable(remember { MutableInteractionSource() }, null) { onDismiss() })
+        }
+        // Holds the last event while the sheet slides away, so its content does not blank out.
+        var shown by remember { mutableStateOf<Instance?>(null) }
+        if (instance != null) shown = instance
+        AnimatedVisibility(
+            instance != null,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(motion.glide()) { it } + fadeIn(motion.fadeIn()),
+            exit = slideOutVertically(motion.glide()) { it } + fadeOut(motion.fadeOut()),
+        ) {
+            shown?.let { SheetBody(it, onDismiss, onEdit, onHistory) }
+        }
+    }
+    if (instance != null) BackHandler { onDismiss() }
+}
+
+@Composable
+private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> Unit, onHistory: (String) -> Unit) {
+    val host = LocalHost.current
+    val context = LocalContext.current
+    val motion = LocalMotion.current
+    val haptics = rememberHaptics()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val calendars by host.store.collections.collectAsState()
+    val coll = calendars.firstOrNull { it.id == i.collectionId }
+    val item by produceState<Item?>(null, i.itemId, host.store.changes.collectAsState().value) { value = host.store.item(i.itemId) }
+    val master by produceState<Item?>(null, i.masterId, host.store.changes.collectAsState().value) { value = host.store.item(i.masterId) }
+    val drag = remember { Animatable(0f) }
+    var deleting by remember { mutableStateOf(false) }
+    var moveMenu by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val use24 = Looks.use24h(context, host.prefs)
+    val color = Color(i.color)
+
+    LaunchedEffect(i.key) { drag.snapTo(0f) }
+
+    fun delete(scope_: EditScope) {
+        scope.launch {
+            val token = host.store.delete(i.masterId, i.key.occurrence, scope_)
+            onDismiss()
+            haptics.confirm()
+            host.offerUndo(token)
+        }
+    }
+
+    Surface(
+        Modifier.fillMaxWidth().widthIn(max = 640.dp)
+            .offset { IntOffset(0, drag.value.roundToInt()) }
+            .draggable(
+                rememberDraggableState { d -> scope.launch { drag.snapTo((drag.value + d).coerceAtLeast(0f)) } },
+                Orientation.Vertical,
+                onDragStopped = { v ->
+                    if (drag.value > with(density) { 120.dp.toPx() } || v > 2400f) onDismiss() else drag.animateTo(0f, motion.glide())
+                },
+            ),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 2.dp,
+    ) {
+        Column(Modifier.navigationBarsPadding().heightIn(max = 620.dp).verticalScroll(rememberScrollState())) {
+            Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = 8.dp).size(14.dp).clip(RoundedCornerShape(4.dp)).background(color))
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text(
+                        (i.icon?.let { "$it " } ?: "") + i.title.ifBlank { stringResource(R.string.no_title) },
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(timeRange(i, use24), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+                Box {
+                    IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
+                    DropdownMenu(more, onDismissRequest = { more = false }) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.duplicate)) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
+                            more = false
+                            scope.launch {
+                                val (_, token) = host.store.duplicate(i.masterId)
+                                haptics.confirm()
+                                host.offerUndo(token)
+                            }
+                        })
+                        if (!i.readOnly) DropdownMenuItem(text = { Text(stringResource(R.string.move_to_calendar)) }, leadingIcon = { Icon(Icons.Outlined.SwapHoriz, null) }, onClick = {
+                            more = false
+                            moveMenu = true
+                        })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.history)) }, leadingIcon = { Icon(Icons.Outlined.History, null) }, onClick = {
+                            more = false
+                            master?.uid?.let(onHistory)
+                        })
+                    }
+                    DropdownMenu(moveMenu, onDismissRequest = { moveMenu = false }) {
+                        for (c in calendars.filter { !it.readOnly && it.id != i.collectionId && it.holdsEvents }) {
+                            DropdownMenuItem(text = { Text(c.title) }, leadingIcon = { Box(Modifier.size(12.dp).clip(CircleShape).background(Color(c.shownColor))) }, onClick = {
+                                moveMenu = false
+                                scope.launch { host.offerUndo(host.store.move(i.masterId, c.id)) }
+                            })
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            master?.takeIf { it.isRecurring }?.let { m -> Line(Icons.Outlined.Repeat, describeRules(context, m)) }
+            coll?.let { Line(Icons.Outlined.Schedule, it.title, dot = Color(it.shownColor)) }
+            item?.location?.takeIf { it.isNotBlank() }?.let { Line(Icons.Outlined.LocationOn, it) }
+            item?.alarms?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Notifications, a.joinToString("\n") { alarmLabel(context, it.minutesBefore, i.allDay) }) }
+            item?.attendees?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Group, a.joinToString("\n") { it.label }) }
+            item?.description?.takeIf { it.isNotBlank() }?.let { Line(Icons.Outlined.Notes, it) }
+            if (i.readOnly) Text(stringResource(R.string.read_only), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!i.readOnly) {
+                    FilledTonalButton(onClick = { onEdit(i) }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.edit))
+                    }
+                    FilledTonalButton(onClick = {
+                        when {
+                            i.recurring -> deleting = true
+                            host.prefs[S.confirmDelete] -> confirm = true
+                            else -> delete(EditScope.ALL)
+                        }
+                    }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Outlined.Delete, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.delete))
+                    }
+                }
+            }
+        }
+    }
+    if (deleting) {
+        ScopeDialog(i.masterId, i.key.occurrence, edited = null, deleting = true, onPick = { s -> deleting = false; delete(s) }, onCancel = { deleting = false })
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(stringResource(R.string.delete)) },
+            text = { Text(i.title) },
+            confirmButton = { TextButton(onClick = { confirm = false; delete(EditScope.ALL) }) { Text(stringResource(R.string.delete)) } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun Line(icon: ImageVector, text: String, dot: Color? = null) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
+        if (dot != null) Box(Modifier.padding(top = 4.dp, start = 3.dp, end = 3.dp).size(14.dp).clip(CircleShape).background(dot))
+        else Icon(icon, null, Modifier.size(20.dp).graphicsLayer { alpha = 0.8f }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
