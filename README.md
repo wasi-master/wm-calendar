@@ -1,0 +1,42 @@
+# WM Calendar
+
+WM Calendar is the fourth app in the WM suite, after WM Keyboard, WM Pass and WM Translate. It is an Android calendar, free under the MIT licence, with no ads and no tracking.
+
+It is in early development. This file lists what works today.
+
+## Views
+
+- Month, as pages that swipe, with spans across days, lanes and "+N" when a day is full.
+- Week, three days and one day, all one grid that morphs between them. Pinch to change the hour height. A second time zone can sit beside the hours.
+- Schedule, a list of what is coming.
+- Year, a heat map of busy days.
+
+## Making and changing events
+
+- Long-press a day or an empty hour to make an event there. Drag an event to move it, across days and into the all-day strip, or drag its edge to change its length.
+- Repeating events follow RFC 5545. A change to one asks whether it applies to this occurrence, this and the following ones, or all of them, and says how many it touches first.
+- Every change can be undone, and each event keeps its own history of changes.
+- Search covers every event ever saved, not only recent ones.
+
+## Reminders
+
+WM Calendar rings its own reminders instead of leaving them to the system.
+
+- Each reminder is recorded once, so a restart, a time zone change or a sync can never ring it twice.
+- The next eight are set with Android's exact alarms. A copy of the next 64 is kept where the phone can read it before it is unlocked, so a phone that restarted overnight still rings in the morning.
+- A check runs every hour. A reminder whose moment passed while nothing could ring it is shown as late, with the time it was due.
+- A reminder can be a notification, an alarm that rings until answered, or a full screen alarm. Snooze lengths are set in Settings, Notifications.
+
+**Reminder Health** (Settings, Notifications) reads every switch on the phone that can silence or delay a reminder: notification permission, reminder types turned off, exact alarms, full screen permission, battery optimisation, background restriction and Android's standby ranking. Each one opens the system screen that fixes it. On phones whose maker adds its own app killer, it links to the steps for that maker. It can send a real test reminder and shows how late it rang, and it lists the next reminders and what rang recently.
+
+## First run
+
+A single page asks for what reminders need, which calendar new events go to, and how many settings to show. Each part can be skipped and changed later.
+
+## Building
+
+```bash
+./gradlew :app:assembleDebug
+```
+
+The shared suite libraries live in the `vendor/wm-suite` submodule.

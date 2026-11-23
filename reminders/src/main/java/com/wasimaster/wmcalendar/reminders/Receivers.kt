@@ -1,0 +1,96 @@
+package com.wasimaster.wmcalendar.reminders
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.UserManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.wasimaster.wmcalendar.platform.CalendarDb
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.concurrent.thread
+
+/** Rings a reminder, and answers its Snooze and Dismiss. */
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        val app = context.applicationContext
+        thread(name = "reminder") {
+            try {
+                handle(app, intent)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    private fun handle(context: Context, intent: Intent) {
+        val key = intent.getStringExtra(Reminders.EXTRA_KEY)
+        val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked != false
+        when (intent.action) {
+            Reminders.ACTION_FIRE -> {
+                if (key == null) return
+                if (!unlocked) {
+                    // Before unlock: ring from the copy, without the store. The ledger catches up after unlock.
+                    Reminders.ensureChannels(context)
+                    Notifier.show(context, null, key, intent.getStringExtra(Reminders.EXTRA_TITLE))
+                    Reminders.noteLockedRing(context, key)
+                    return
+                }
+                val store = CalendarDb.store(context)
+                if (store.ledger.claim(key)) {
+                    val now = Instant.now()
+                    val zone = ZoneId.systemDefault()
+                    val plan = store.ledger.plan(now.minus(Duration.ofDays(1)), now.plus(Duration.ofMinutes(5)), zone, Reminders.config().defaultLevel)
+                    Notifier.show(context, plan.firstOrNull { it.key == key }, key, store.ledger.record(key)?.title)
+                }
+                Reminders.rearm(context, "fired")
+            }
+            Reminders.ACTION_SNOOZE -> {
+                if (key == null) return
+                val minutes = intent.getIntExtra(Reminders.EXTRA_MINUTES, 10).toLong()
+                NotificationManagerCompat.from(context).cancel(Reminders.requestCode(key))
+                CalendarDb.store(context).ledger.snooze(key, Instant.now().plus(Duration.ofMinutes(minutes)))
+                Reminders.rearm(context, "snoozed")
+            }
+            Reminders.ACTION_DISMISS -> {
+                if (key == null) return
+                NotificationManagerCompat.from(context).cancel(Reminders.requestCode(key))
+                CalendarDb.store(context).ledger.dismiss(key)
+            }
+            Reminders.ACTION_WAKE -> Reminders.rearm(context, "wake")
+            Reminders.ACTION_TEST -> {
+                val due = intent.getLongExtra(Reminders.EXTRA_AT, System.currentTimeMillis())
+                Reminders.recordTest(context, due)
+                Reminders.ensureChannels(context)
+                val late = System.currentTimeMillis() - due
+                val n = NotificationCompat.Builder(context, Reminders.CH_REMINDERS)
+                    .setSmallIcon(R.drawable.ic_reminder)
+                    .setContentTitle(context.getString(R.string.test_title))
+                    .setContentText(context.getString(R.string.test_text, (late / 1000.0).let { "%.1f".format(it) }))
+                    .setAutoCancel(true)
+                    .setContentIntent(Reminders.openApp(context))
+                    .build()
+                runCatching { NotificationManagerCompat.from(context).notify(7, n) }
+            }
+        }
+    }
+}
+
+/** Re-arms after anything that clears alarms or moves the clock. */
+class RearmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        val app = context.applicationContext
+        thread(name = "rearm") {
+            try {
+                Reminders.rearm(app, intent.action?.substringAfterLast('.') ?: "broadcast")
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Reminders.scheduleAudit(app)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}

@@ -113,6 +113,9 @@ fun SettingsPageScreen(page: Page, onBack: () -> Unit, open: (String) -> Unit) {
                 }
             }
         }
+        if (page == Page.NOTIFICATIONS) SettingsGroup(stringResource(R.string.health_title)) {
+            item { NavRow(title = stringResource(R.string.health_title), subtitle = stringResource(R.string.health_row_sum), route = "health") { open("health") } }
+        }
         if (page == Page.ABOUT) AboutRows()
     }
 }

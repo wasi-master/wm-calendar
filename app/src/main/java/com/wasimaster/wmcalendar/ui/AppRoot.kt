@@ -48,6 +48,15 @@ import com.wasimaster.wmcalendar.ui.kit.LocalMotion
 import com.wasimaster.wmcalendar.ui.kit.rememberSystemAnimationsOff
 import com.wasimaster.wmsuite.settings.LocalReduceMotion
 import com.wasimaster.wmsuite.settings.LocalSharedTransition
+import androidx.compose.runtime.LaunchedEffect
+import com.wasimaster.wmcalendar.Wiring
+import com.wasimaster.wmcalendar.engine.DayRange
+import com.wasimaster.wmcalendar.engine.Instance
+import com.wasimaster.wmcalendar.ui.health.HealthScreen
+import com.wasimaster.wmcalendar.ui.onboarding.WelcomeScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -86,11 +95,24 @@ fun AppRoot() {
 @Composable
 private fun Graph() {
     val nav = rememberNavController()
+    val host = LocalHost.current
     val motion = LocalMotion.current
+    val start = remember { if (host.prefs[S.onboarded]) "calendar" else "welcome" }
+    // A tapped reminder: find its occurrence and open it over the calendar.
+    LaunchedEffect(Unit) {
+        Wiring.pendingOpen.filterNotNull().collect { (id, occ) ->
+            Wiring.pendingOpen.value = null
+            val found = withContext(Dispatchers.IO) { findOccurrence(host, id, occ) }
+            if (found != null) {
+                if (!nav.popBackStack("calendar", inclusive = false)) nav.navigate("calendar")
+                host.openRequest = found
+            }
+        }
+    }
     val ms = if (motion.still) 0 else (340 / motion.speed).toInt()
     ProvideSettingsKit(nav) {
         NavHost(
-            nav, startDestination = "calendar",
+            nav, startDestination = start,
             enterTransition = { slideInHorizontally(tween(ms)) { it / 8 } + fadeIn(tween(ms)) },
             exitTransition = { fadeOut(tween(ms / 2)) + scaleOut(tween(ms), targetScale = 0.97f) },
             popEnterTransition = { fadeIn(tween(ms)) + scaleIn(tween(ms), initialScale = 0.97f) },
@@ -121,6 +143,10 @@ private fun Graph() {
                 }
                 EditorScreen(target, onDone = { nav.popBackStack() })
             }
+            composable("welcome") {
+                WelcomeScreen(onDone = { nav.navigate("calendar") { popUpTo("welcome") { inclusive = true } } })
+            }
+            composable("health") { HealthScreen(onBack = { nav.popBackStack() }) }
             composable("search") {
                 val host = LocalHost.current
                 SearchScreen(onBack = { nav.popBackStack() }, onOpen = { host.openRequest = it; nav.popBackStack() })
@@ -136,3 +162,12 @@ private fun Graph() {
 
 /** A date as a route argument. */
 fun LocalDate.arg(): String = toString()
+
+/** The occurrence a reminder was for: by its wall time when known, else the item's next one. */
+private fun findOccurrence(host: AppHost, itemId: Long, occurrence: LocalDateTime?): Instance? {
+    val item = host.store.itemNow(itemId) ?: return null
+    val day = (occurrence ?: item.start.local).toLocalDate()
+    val list = host.store.queryInstances(DayRange(day.minusDays(1), day.plusDays(1)), host.zone)
+    val mine = list.filter { it.itemId == itemId || it.masterId == itemId }
+    return mine.firstOrNull { occurrence != null && it.key.occurrence == occurrence } ?: mine.firstOrNull()
+}

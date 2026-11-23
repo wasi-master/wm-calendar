@@ -35,6 +35,7 @@ include(":data")
 // Android libraries.
 include(":platform")
 include(":prefs")
+include(":reminders")
 include(":ui:kit")
 include(":ui:grids")
 

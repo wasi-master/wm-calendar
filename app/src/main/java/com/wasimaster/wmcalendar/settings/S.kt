@@ -17,6 +17,7 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.CalendarMonth
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Dashboard
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.EditCalendar
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Info
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Notifications
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Palette
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Tune
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewAgenda
@@ -32,6 +33,7 @@ enum class Page(val route: String, @StringRes val title: Int, @StringRes val sum
     AGENDA("settings/agenda", R.string.page_agenda, R.string.page_agenda_sum, Icons.Outlined.ViewAgenda, 0xFF5B6B2F),
     EDITING("settings/editing", R.string.page_editing, R.string.page_editing_sum, Icons.Outlined.EditCalendar, 0xFF8A5100),
     NAVIGATION("settings/navigation", R.string.page_navigation, R.string.page_navigation_sum, Icons.Outlined.Dashboard, 0xFF46566B),
+    NOTIFICATIONS("settings/notifications", R.string.page_notifications, R.string.page_notifications_sum, Icons.Outlined.Notifications, 0xFFB0462A),
     EXTRAS("settings/extras", R.string.page_extras, R.string.page_extras_sum, Icons.Outlined.Bedtime, 0xFF5E4A8F),
     MOTION("settings/motion", R.string.page_motion, R.string.page_motion_sum, Icons.Outlined.Animation, 0xFF9C3F5E),
     ACCESSIBILITY("settings/accessibility", R.string.page_accessibility, R.string.page_accessibility_sum, Icons.Outlined.Accessibility, 0xFF2E6B2F),
@@ -162,6 +164,19 @@ object S : SettingsRegistry() {
     ))
     val showFab = toggle("show_fab", true, Page.NAVIGATION, R.string.g_button, R.string.s_show_fab)
     val fabLong = choice("fab_long", "full", listOf("full" to R.string.c_full_editor, "quick" to R.string.c_quick_add), Page.NAVIGATION, R.string.g_button, R.string.s_fab_long, level = SettingLevel.STANDARD, visibleWhen = { this[showFab] })
+
+    // ---- Notifications ----
+    val alertLevel = choice(
+        "alert_level", "NOTIFY",
+        listOf("SILENT" to R.string.c_level_silent, "NOTIFY" to R.string.c_level_notify, "ALARM" to R.string.c_level_alarm, "FULLSCREEN" to R.string.c_level_fullscreen),
+        Page.NOTIFICATIONS, R.string.g_reminders, R.string.s_alert_level, R.string.s_alert_level_sum,
+    )
+    val snoozeFirst = stepper("snooze_first", 5, listOf(1, 2, 5, 10, 15, 20, 30, 45, 60, 120), Page.NOTIFICATIONS, R.string.g_snooze, R.string.s_snooze_first) { "$it min" }
+    val snoozeSecond = stepper("snooze_second", 15, listOf(1, 2, 5, 10, 15, 20, 30, 45, 60, 120, 240), Page.NOTIFICATIONS, R.string.g_snooze, R.string.s_snooze_second) { "$it min" }
+    val lockDetails = toggle("lock_details", false, Page.NOTIFICATIONS, R.string.g_privacy, R.string.s_lock_details, R.string.s_lock_details_sum, level = SettingLevel.STANDARD, portability = Portability.DEVICE)
+    val alarmClockAll = toggle("alarm_clock_all", false, Page.NOTIFICATIONS, R.string.g_delivery, R.string.s_alarm_clock_all, R.string.s_alarm_clock_all_sum, level = SettingLevel.ADVANCED, portability = Portability.DEVICE)
+    /** Done once: the first-run checklist was walked or skipped. */
+    val onboarded = add(Setting("onboarded", false, Codecs.bool, Page.ABOUT.route, R.string.g_settings, R.string.welcome_title, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
 
     // ---- Weather, moon, other calendars ----
     private val altOptions = listOf(

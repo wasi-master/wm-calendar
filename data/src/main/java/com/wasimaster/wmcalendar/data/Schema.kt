@@ -2,7 +2,7 @@ package com.wasimaster.wmcalendar.data
 
 /** The store's tables. Every version's steps are kept, so any old database climbs to the newest. */
 object Schema {
-    const val VERSION = 1
+    const val VERSION = 2
 
     private val V1 = listOf(
         """CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)""",
@@ -43,7 +43,15 @@ object Schema {
         """CREATE VIRTUAL TABLE IF NOT EXISTS item_fts USING fts4(summary, location, description, people, tags, tokenize=unicode61)""",
     )
 
-    val steps: List<List<String>> = listOf(V1)
+    // Reminders: one row per occurrence and alarm, so a reminder is raised once, whatever re-arms it.
+    private val V2 = listOf(
+        """CREATE TABLE IF NOT EXISTS reminder(
+            rkey TEXT PRIMARY KEY, item_id INTEGER NOT NULL, fire_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'PENDING',
+            armed_at INTEGER, fired_at INTEGER, snooze_until INTEGER, latency_ms INTEGER, title TEXT NOT NULL DEFAULT '')""",
+        """CREATE INDEX IF NOT EXISTS reminder_fire ON reminder(fire_at)""",
+    )
+
+    val steps: List<List<String>> = listOf(V1, V2)
 
     /** Brings [sql] up to [VERSION], one version at a time. */
     fun migrate(sql: Sql) {

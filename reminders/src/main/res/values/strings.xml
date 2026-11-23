@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ch_reminders">Reminders</string>
+    <string name="ch_reminders_desc">Events about to start</string>
+    <string name="ch_alarms">Alarm reminders</string>
+    <string name="ch_alarms_desc">Reminders that ring like an alarm until answered, through Do Not Disturb</string>
+    <string name="ch_quiet">Quiet reminders</string>
+    <string name="ch_late">Late reminders</string>
+    <string name="reminder_generic">Upcoming event</string>
+    <string name="all_day_label">All day</string>
+    <string name="reminder_late">Late: %s</string>
+    <string name="reminder_missed">This reminder was due at %s and could not ring then</string>
+    <string name="snooze_n">Snooze %d min</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="test_title">Test reminder</string>
+    <string name="test_text">Rang %s s after it was due</string>
+</resources>

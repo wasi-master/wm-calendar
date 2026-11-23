@@ -87,6 +87,12 @@ class CalendarStore(
 
     override suspend fun item(id: Long): Item? = withContext(io) { loadItem(id) }
 
+    /** An item now, on the calling thread: for receivers and workers that are already off the main thread. */
+    fun itemNow(id: Long): Item? = loadItem(id)
+
+    /** The record of every reminder. */
+    val ledger: ReminderLedger by lazy { ReminderLedger(sql, this, clock) }
+
     override suspend fun series(masterId: Long): Pair<Item, List<Item>>? = withContext(io) {
         loadItem(masterId)?.let { it to overridesOf(masterId) }
     }
