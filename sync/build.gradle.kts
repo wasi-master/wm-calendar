@@ -18,6 +18,8 @@ java {
 dependencies {
     api(project(":data"))
     implementation(libs.okhttp)
+    // Optional AI reading of quick add: the suite's dependency-free chat layer, any provider.
+    api("com.wasimaster.wmsuite:ai")
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("org.xerial:sqlite-jdbc:3.54.1.0")
