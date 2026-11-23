@@ -126,6 +126,7 @@ dependencies {
     implementation("com.wasimaster.wmsuite:theme")
     implementation("com.wasimaster.wmsuite:ui-core")
     implementation("com.wasimaster.wmsuite:settings-ui")
+    implementation("com.wasimaster.wmsuite:when")
     implementation("com.wasimaster.wmsuite:icons")
     implementation("com.wasimaster.wmsuite:calendar-core")
     implementation("com.wasimaster.wmsuite:sinks")

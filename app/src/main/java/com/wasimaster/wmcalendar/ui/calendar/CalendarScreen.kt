@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -273,12 +274,25 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             },
             floatingActionButton = {
                 if (p[S.showFab]) {
-                    FloatingActionButton(onClick = {
-                        haptics.click()
+                    fun full() {
                         val base = if (kind.isGrid) gridState.centerDay else selectedDate
                         val startAt = nextSlot(base, host.now)
                         onEdit(EditorTarget.New(startAt, startAt.plusMinutes(p[S.defaultLength].toLong()), false))
-                    }) { Icon(Icons.Outlined.Add, stringResource(R.string.new_event)) }
+                    }
+                    val longQuick = p[S.fabLong] == "quick"
+                    // A FAB with a long press: Material's own takes only a tap.
+                    androidx.compose.material3.Surface(
+                        shape = androidx.compose.material3.FloatingActionButtonDefaults.shape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(56.dp).clip(androidx.compose.material3.FloatingActionButtonDefaults.shape).combinedClickable(
+                            onClickLabel = stringResource(if (longQuick) R.string.new_event else R.string.quick_title),
+                            onLongClickLabel = stringResource(if (longQuick) R.string.quick_title else R.string.new_event),
+                            onClick = { haptics.click(); if (longQuick) full() else open("quickadd") },
+                            onLongClick = { haptics.click(); if (longQuick) open("quickadd") else full() },
+                        ),
+                    ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, stringResource(R.string.new_event)) } }
                 }
             },
         ) { pad ->

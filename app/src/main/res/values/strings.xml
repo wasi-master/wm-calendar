@@ -246,6 +246,7 @@
     <string name="s_views_offered">Views in the menu</string>
     <string name="s_show_fab">Show the new-event button</string>
     <string name="s_fab_long">Long-press the button</string>
+    <string name="s_fab_long_sum">A tap opens the other one</string>
     <string name="s_alt_calendar">Second calendar</string>
     <string name="s_alt_calendar_sum">Its date beside each day</string>
     <string name="s_hijri_adjust">Hijri date adjustment</string>
@@ -938,4 +939,60 @@
     <string name="s_own_google">Own Google client id</string>
     <string name="s_own_ms">Own Microsoft client id</string>
     <string name="s_own_google_sum">Used to sign in instead of the built-in one</string>
+
+    <!-- Quick add -->
+    <string name="g_quick">Quick add</string>
+    <string name="s_quick_language">Language of quick add</string>
+    <string name="s_quick_language_sum">Which words are read as dates and times</string>
+    <string name="c_auto_lang">Any of them</string>
+    <string name="c_lang_en">English</string>
+    <string name="c_lang_de">German</string>
+    <string name="c_lang_es">Spanish</string>
+    <string name="c_lang_fr">French</string>
+    <string name="s_quick_suggest">Suggest past titles</string>
+    <string name="s_quick_suggest_sum">With how long they usually ran and where</string>
+    <string name="s_quick_free">Offer free times</string>
+    <string name="s_quick_free_sum">When no time is given, show the next gaps in your working hours</string>
+    <string name="s_ai">AI reading</string>
+    <string name="s_ai_sum">Ask a model to read what you typed, on a tap</string>
+    <string name="s_templates">Templates</string>
+    <string name="quick_title">Quick add</string>
+    <string name="quick_hint">Lunch with Sam tomorrow at 1 for an hour</string>
+    <string name="quick_speak">Speak</string>
+    <string name="quick_mic_refused">Speaking needs the microphone permission</string>
+    <string name="quick_mic_failed">Nothing was heard</string>
+    <string name="quick_no_when">Say when: a day, a time or both</string>
+    <string name="quick_or">Or %1$s</string>
+    <string name="quick_free">Free %1$s</string>
+    <string name="quick_ask_ai">Ask AI to read it</string>
+    <string name="quick_ai_read">The AI read it as</string>
+    <string name="quick_use_ai">Use this reading</string>
+    <string name="quick_use_phone">Use the phone’s reading</string>
+    <string name="quick_process">Add to calendar</string>
+    <string name="quick_more">More details</string>
+    <string name="quick_save_template">Save as template</string>
+    <string name="quick_template_saved">Saved “%1$s” as a template</string>
+    <string name="quick_template_deleted">Deleted template “%1$s”</string>
+
+    <!-- AI -->
+    <string name="ai_intro">Quick add reads dates and times on the phone. A model can read harder sentences too, but only when you tap Ask AI, and only what you typed is sent.</string>
+    <string name="ai_off">Off</string>
+    <string name="ai_from_keyboard">WM Keyboard’s</string>
+    <string name="ai_own">My own</string>
+    <string name="ai_kb_checking">Asking WM Keyboard…</string>
+    <string name="ai_kb_missing">WM Keyboard is not installed.</string>
+    <string name="ai_kb_untrusted">The WM Keyboard here is not signed by the same developer, so it is not asked.</string>
+    <string name="ai_kb_old">This WM Keyboard cannot share its AI yet. Update it, or set up your own below.</string>
+    <string name="ai_kb_off">WM Keyboard does not share its AI with WM Calendar. Turn sharing on in its AI settings.</string>
+    <string name="ai_kb_ok">Using %1$s from WM Keyboard</string>
+    <string name="ai_kb_empty">WM Keyboard shares its AI, but has no model set up.</string>
+    <string name="ai_url">Address</string>
+    <string name="ai_key">API key</string>
+    <string name="ai_key_optional">API key (optional)</string>
+    <string name="ai_key_sum">Kept on this phone, encrypted</string>
+    <string name="ai_model">Model</string>
+    <string name="ai_sends">Only the text you typed, today’s date and your time zone are sent.</string>
+    <string name="ai_test">Test</string>
+    <string name="ai_not_ready">No AI is set up</string>
+    <string name="ai_test_ok">Read “%1$s” at %2$s</string>
 </resources>

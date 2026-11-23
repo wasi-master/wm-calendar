@@ -3,6 +3,9 @@
     <shortcut android:shortcutId="new" android:enabled="true" android:icon="@drawable/ic_shortcut_add" android:shortcutShortLabel="@string/new_event">
         <intent android:action="android.intent.action.INSERT" android:mimeType="vnd.android.cursor.dir/event" android:targetPackage="com.wasimaster.wmcalendar" android:targetClass="com.wasimaster.wmcalendar.MainActivity" />
     </shortcut>
+    <shortcut android:shortcutId="quick" android:enabled="true" android:icon="@drawable/ic_shortcut_add" android:shortcutShortLabel="@string/quick_title">
+        <intent android:action="com.wasimaster.wmcalendar.QUICK_ADD" android:targetPackage="com.wasimaster.wmcalendar" android:targetClass="com.wasimaster.wmcalendar.MainActivity" />
+    </shortcut>
     <shortcut android:shortcutId="today" android:enabled="true" android:icon="@drawable/ic_shortcut_today" android:shortcutShortLabel="@string/today">
         <intent android:action="com.wasimaster.wmcalendar.TODAY" android:targetPackage="com.wasimaster.wmcalendar" android:targetClass="com.wasimaster.wmcalendar.MainActivity" />
     </shortcut>

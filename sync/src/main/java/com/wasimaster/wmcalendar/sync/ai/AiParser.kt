@@ -48,6 +48,8 @@ enum class AiService(val id: String, val label: String, val dialect: Dialect, va
     OLLAMA("ollama", "Ollama", OllamaDialect, "", false, true, ""),
     LM_STUDIO("lm_studio", "LM Studio", OpenAiDialect, "", false, true, ""),
     OPENAI_COMPATIBLE("openai_compatible", "OpenAI-compatible service", OpenAiDialect, "", false, true, ""),
+    /** WM Keyboard's own server row: llama-server, vLLM, LocalAI. */
+    TRANSLATE_SERVER("translate_server", "Your own server", OpenAiDialect, "", false, true, ""),
     ;
 
     companion object {

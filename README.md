@@ -19,6 +19,16 @@ It is in early development. This file lists what works today.
 - Every change can be undone, and each event keeps its own history of changes.
 - Search covers every event ever saved, not only recent ones.
 
+## Quick add
+
+- Type an event the way you would say it: "Lunch with Sam tomorrow at 1 for an hour at Cafe Luna", "Standup every weekday at 9:30", "Dentist 3/4 remind me 1 day before". The words read as a date, a time, a length, a repeat, a reminder or a place light up as you type, and what will be saved shows underneath with the calendar it goes to.
+- It reads English, German, Spanish and French, on the phone, with nothing sent anywhere. It can follow the phone's language or read any of the four (Settings, Creating and editing).
+- A date that could be read two ways, like 3/4, offers the other reading. With no time given, it offers the next free stretches in your working hours. Past titles that start with what you typed come up with how long they ran and where.
+- Save what you type often as a template; long-press a template to delete it. More details opens the full editor with everything filled in.
+- The microphone button takes speech through WM Keyboard's recogniser when it is installed, otherwise the phone's.
+- Quick add opens from a long press on the new-event button (Settings, Navigation and layout, to swap it with a tap), from the app icon's menu, from text shared to WM Calendar, and from "Add to calendar" in other apps' text selection menu.
+- **AI reading** is off unless you turn it on (Settings, Creating and editing, AI reading). Then Ask AI sends the sentence to a model, and its reading shows beside the phone's for you to pick. The model can be the one already set up in WM Keyboard, so there is one key to keep, or your own: Claude, OpenAI, Gemini, Grok, DeepSeek, a local Ollama or LM Studio, any OpenAI-compatible service, or your own server. Only the text you typed, today's date and your time zone are sent. Sharing from WM Keyboard needs a WM Keyboard version that offers it to WM Calendar; until then WM Calendar says so.
+
 ## Tasks, habits and countdowns
 
 - **Tasks** (side menu) are grouped as overdue, today, tomorrow, this week, later, no date and done. Type in the field at the top to add one. A task can have notes, a date with or without a time, a priority, a repeat, a reminder and subtasks. Ticking a repeating task moves it to its next date. The same tasks can be shown as a board of to do, doing and done.
@@ -40,7 +50,7 @@ It is in early development. This file lists what works today.
 
 - Home-screen widgets (three more under Tasks, habits and countdowns): **Schedule** (the coming days, event by event, with a button for a new event), **Today**, **Next event** (with how long until it) and **Month** (today ringed, days with events marked, each day opens there). They follow the theme's colours, light and dark, with a solid, see-through or no backdrop and their own text size (Settings, Widgets). They redraw at every change, every quarter hour, at midnight and when the clock or time zone changes.
 - Two Quick Settings tiles: **New event**, and **Next event**, which shows the next event's name and how soon it starts.
-- Long-press the app icon for New event, Today and Search.
+- Long-press the app icon for New event, Quick add, Today and Search.
 
 ## Making it yours
 

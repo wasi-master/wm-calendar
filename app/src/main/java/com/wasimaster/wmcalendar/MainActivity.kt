@@ -50,6 +50,10 @@ class MainActivity : ComponentActivity() {
         take(intent)
     }
 
+    /** Quick add with [text] typed in, trimmed to what fits one event. */
+    private fun quickRoute(text: String?): String =
+        "quickadd" + (text?.trim()?.take(500)?.takeIf { it.isNotEmpty() }?.let { "?text=" + android.net.Uri.encode(it) } ?: "")
+
     /** A tapped reminder opens its event; a calendar file opens the import; a webcal link, subscribing. */
     private fun take(intent: Intent?) {
         when (intent?.action) {
@@ -63,6 +67,13 @@ class MainActivity : ComponentActivity() {
             }
             "com.wasimaster.wmcalendar.SEARCH" -> {
                 Wiring.pendingRoute.value = "search"; return
+            }
+            "com.wasimaster.wmcalendar.QUICK_ADD" -> {
+                Wiring.pendingRoute.value = quickRoute(intent.getStringExtra(Intent.EXTRA_TEXT)); return
+            }
+            Intent.ACTION_PROCESS_TEXT -> {
+                // Text picked in another app: "Add to calendar" in its selection menu.
+                Wiring.pendingRoute.value = quickRoute(intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()); return
             }
             Intent.ACTION_INSERT, Intent.ACTION_EDIT -> {
                 // Another app (a mail, a booking, Maps) adding an event: the editor opens with what it sent.
@@ -88,6 +99,9 @@ class MainActivity : ComponentActivity() {
                 return
             }
             Intent.ACTION_SEND -> {
+                if (intent.type == "text/plain") {
+                    Wiring.pendingRoute.value = quickRoute(intent.getStringExtra(Intent.EXTRA_TEXT)); return
+                }
                 @Suppress("DEPRECATION")
                 val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM) ?: return
                 Wiring.pendingImport.value = uri

@@ -181,7 +181,7 @@ object S : SettingsRegistry() {
     val pinchViews = toggle("pinch_views", true, Page.NAVIGATION, R.string.g_views, R.string.s_pinch_views, R.string.s_pinch_views_sum, level = SettingLevel.STANDARD)
     /** Named sets of shown calendars: "Work=3|5;Family=7". */
     val calendarSets = add(Setting("calendar_sets", "", Codecs.word(null), Page.NAVIGATION.route, R.string.g_views, R.string.sets_title, control = Control.Custom, portability = Portability.DEVICE, visibleWhen = { false }))
-    val fabLong = choice("fab_long", "full", listOf("full" to R.string.c_full_editor, "quick" to R.string.c_quick_add), Page.NAVIGATION, R.string.g_button, R.string.s_fab_long, level = SettingLevel.STANDARD, visibleWhen = { this[showFab] })
+    val fabLong = choice("fab_long", "quick", listOf("full" to R.string.c_full_editor, "quick" to R.string.c_quick_add), Page.NAVIGATION, R.string.g_button, R.string.s_fab_long, R.string.s_fab_long_sum, level = SettingLevel.STANDARD, visibleWhen = { this[showFab] })
 
     // ---- Notifications ----
     val alertLevel = choice(
@@ -209,6 +209,17 @@ object S : SettingsRegistry() {
     )
 
     // ---- Widgets ----
+    // Quick add and AI
+    val quickLanguage = choice("quick_language", "auto", listOf("auto" to R.string.c_auto_lang, "en" to R.string.c_lang_en, "de" to R.string.c_lang_de, "es" to R.string.c_lang_es, "fr" to R.string.c_lang_fr), Page.EDITING, R.string.g_quick, R.string.s_quick_language, R.string.s_quick_language_sum, level = SettingLevel.STANDARD)
+    val quickSuggest = toggle("quick_suggest", true, Page.EDITING, R.string.g_quick, R.string.s_quick_suggest, R.string.s_quick_suggest_sum, level = SettingLevel.STANDARD)
+    val quickFreeTime = toggle("quick_free_time", true, Page.EDITING, R.string.g_quick, R.string.s_quick_free, R.string.s_quick_free_sum, level = SettingLevel.STANDARD)
+    val aiSource = add(Setting("ai_source", "off", Codecs.word(listOf("off", "keyboard", "own")), Page.EDITING.route, R.string.g_quick, R.string.s_ai, R.string.s_ai_sum, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.STANDARD))
+    val aiService = add(Setting("ai_service", "anthropic", Codecs.word(null), Page.EDITING.route, R.string.g_quick, R.string.s_ai, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    val aiUrl = add(Setting("ai_url", "", Codecs.word(null), Page.EDITING.route, R.string.g_quick, R.string.s_ai, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    val aiModel = add(Setting("ai_model", "", Codecs.word(null), Page.EDITING.route, R.string.g_quick, R.string.s_ai, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    /** Saved quick-add templates: JSON list of {name, title, minutes, location}. */
+    val templates = add(Setting("templates", "[]", Codecs.word(null), Page.EDITING.route, R.string.g_quick, R.string.s_templates, control = Control.Custom, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+
     // Tasks, habits and countdowns
     val tasksInViews = toggle("tasks_in_views", true, Page.TASKS, R.string.g_tasks, R.string.s_tasks_in_views, R.string.s_tasks_in_views_sum)
     val doneTasksInViews = toggle("done_tasks_in_views", true, Page.TASKS, R.string.g_tasks, R.string.s_done_in_views, R.string.s_done_in_views_sum, visibleWhen = { this[tasksInViews] })

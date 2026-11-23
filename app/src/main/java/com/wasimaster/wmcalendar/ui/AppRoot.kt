@@ -187,6 +187,10 @@ private fun Graph() {
             composable("planner?task={task}", arguments = listOf(navArgument("task") { type = NavType.LongType; defaultValue = 0L })) { e ->
                 com.wasimaster.wmcalendar.ui.tasks.PlannerScreen(e.arguments?.getLong("task")?.takeIf { it != 0L }, onBack = { nav.popBackStack() })
             }
+            composable("quickadd?text={text}", arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
+                com.wasimaster.wmcalendar.ui.editor.QuickAddScreen(e.arguments?.getString("text").orEmpty(), onBack = { nav.popBackStack() }, onMore = { nav.popBackStack() })
+            }
+            composable("ai") { com.wasimaster.wmcalendar.ui.editor.AiScreen(onBack = { nav.popBackStack() }) }
             composable("habits") { com.wasimaster.wmcalendar.ui.habits.HabitsScreen(onBack = { nav.popBackStack() }) }
             composable("countdowns") { com.wasimaster.wmcalendar.ui.countdowns.CountdownsScreen(onBack = { nav.popBackStack() }) }
             composable("google") { com.wasimaster.wmcalendar.ui.files.OnlineScreen(com.wasimaster.wmcalendar.sync.Online.GOOGLE, onBack = { nav.popBackStack() }) }
