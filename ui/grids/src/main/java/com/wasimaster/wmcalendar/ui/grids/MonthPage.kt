@@ -238,6 +238,10 @@ private fun DrawScope.drawWeek(
             }
             m.moonPhase?.let { phase -> drawMoon(Offset(x + 7.dp.toPx(), top + 8.dp.toPx()), 3.5.dp.toPx(), phase, onSurface.copy(alpha = 0.55f)) }
             if (m.holiday) drawCircle(cal.today.copy(alpha = 0.8f), 2.dp.toPx(), Offset(cx, top + g.numberH - 2.dp.toPx()))
+            m.weather?.takeIf { g.cellW > 36.dp.toPx() }?.let { w ->
+                val wt = measurer.measure(w, numberStyle.copy(fontSize = 9.sp, color = cal.otherMonthText, fontWeight = FontWeight.Normal))
+                drawText(wt, topLeft = Offset(x + g.cellW - wt.size.width - 3.dp.toPx(), top + g.numberH - wt.size.height))
+            }
         }
     }
     // Event bars, lane by lane; a day whose events do not all fit ends in "+N".

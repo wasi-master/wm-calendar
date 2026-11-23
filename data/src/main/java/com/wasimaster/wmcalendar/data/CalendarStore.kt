@@ -546,6 +546,36 @@ class CalendarStore(
         }
     }
 
+    // ---- working days ----
+
+    /** Days in [range] that a holiday calendar marks, shown or hidden. */
+    fun holidayDays(range: DayRange, zone: ZoneId): Set<LocalDate> {
+        val hol = _collections.value.filter { it.isHolidays && it.route == Route.ACTIVE }.map { it.copy(visible = true) }
+        if (hol.isEmpty()) return emptySet()
+        return queryInstances(range, zone, hol).filter { it.busy || it.allDay }.flatMap { it.days.toList() }.toSet()
+    }
+
+    /**
+     * Re-applies [masterId]'s working-day rule (see [com.wasimaster.wmcalendar.engine.SkipRule]) with the
+     * days off as [isOff] says now. One journal step; nothing written when nothing changes.
+     */
+    suspend fun applyWorkdays(masterId: Long, isOff: (LocalDate) -> Boolean, until: LocalDateTime, actor: String = "you"): UndoToken? = withContext(io) {
+        val (m, o) = seriesNow(masterId)
+        val (next, overrides) = com.wasimaster.wmcalendar.engine.Workdays.apply(m, o, isOff, until)
+        val moved = o.filter { it.extra[com.wasimaster.wmcalendar.engine.SkipRule.MOVED] != null }
+        val fresh = overrides.filter { it.id == 0L }
+        if (normal(next) == normal(m) && moved.size == fresh.size && moved.map { normal(it) }.toSet() == fresh.map { normal(it) }.toSet()) return@withContext null
+        mutate(actor, "Working days for “${m.title.ifBlank { "event" }}”") {
+            moved.forEach { delete(it.id) }
+            update(next)
+            fresh.forEach { insert(it.copy(masterId = masterId)) }
+        }.second
+    }
+
+    /** Every series with a working-day rule, for re-applying when holidays change. */
+    fun seriesWithWorkdays(): List<Long> =
+        sql.query("SELECT id FROM item WHERE recurring = 1 AND master_id IS NULL AND deleted = 0 AND json LIKE '%X-WM-SKIP%'") { it.long(0) }
+
     // ---- files and subscriptions ----
 
     /** The series with [uid], wherever it is: its master's id and calendar. */

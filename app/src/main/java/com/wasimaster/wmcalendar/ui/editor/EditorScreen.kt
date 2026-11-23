@@ -96,6 +96,7 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.LocationOn
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Notifications
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Palette
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Repeat
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Weekend
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Schedule
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.CalendarMonth
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
@@ -139,6 +140,8 @@ private data class Draft(
     val location: String = "",
     val notes: String = "",
     val busy: Boolean = true,
+    /** What the series does on days off: "" keeps them; else a [com.wasimaster.wmcalendar.engine.SkipRule]. */
+    val skip: String = "",
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -185,6 +188,7 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
                     title = item.title, allDay = item.isAllDay, start = item.start.local, end = item.end.local,
                     zone = (item.start as? TimeSpec.Zoned)?.zone, rules = m.rules, alarms = item.alarms.map { it.minutesBefore },
                     collectionId = item.collectionId, color = item.color, location = item.location, notes = item.description, busy = item.busy,
+                    skip = m.extra[com.wasimaster.wmcalendar.engine.SkipRule.KEY] ?: "",
                 )
             }
         }
@@ -207,6 +211,7 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
             collectionId = d.collectionId, title = d.title.trim(), start = spec(d.start), end = spec(d.end), rules = d.rules,
             alarms = d.alarms.map { m -> b?.alarms?.firstOrNull { it.minutesBefore == m } ?: Alarm(m) },
             color = d.color, location = d.location.trim(), description = d.notes, busy = d.busy,
+            extra = (b?.extra ?: emptyMap()).let { e -> if (d.skip.isEmpty() || d.rules.isEmpty()) e - com.wasimaster.wmcalendar.engine.SkipRule.KEY else e + (com.wasimaster.wmcalendar.engine.SkipRule.KEY to d.skip) },
         )
     }
 
@@ -215,16 +220,22 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
         val item = build()
         p[S.defaultCalendar] = d.collectionId.toString()
         scope.launch {
+            var savedId = 0L
             val token = when (target) {
-                is EditorTarget.New -> host.store.create(item).second
+                is EditorTarget.New -> host.store.create(item).also { savedId = it.first }.second
                 is EditorTarget.Existing -> {
                     val master = host.store.item(target.masterId)
                     if (master?.isRecurring == true && scopeChoice == null) {
                         asking = item
                         return@launch
                     }
+                    savedId = target.masterId
                     host.store.edit(target.masterId, target.occurrence, item, scopeChoice ?: EditScope.ALL)
                 }
+            }
+            // Days off: skipped or moved occurrences written into the series now.
+            if (item.isRecurring && (d.skip.isNotEmpty() || original?.skip?.isNotEmpty() == true) && savedId != 0L) {
+                runCatching { com.wasimaster.wmcalendar.sync.WorkdayRules.applyOne(context, savedId) }
             }
             haptics.confirm()
             onDone()
@@ -286,6 +297,7 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             RepeatField(d.rules, d.start.toLocalDate(), d.allDay, d.zone) { draft = d.copy(rules = it) }
+            if (d.rules.isNotEmpty()) SkipField(d.skip) { draft = d.copy(skip = it) }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             ReminderField(d.alarms, d.allDay) { draft = d.copy(alarms = it) }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
@@ -408,6 +420,27 @@ private fun DateTimeRow(label: String, at: LocalDateTime, allDay: Boolean, use24
                 color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
             )
+        }
+    }
+}
+
+/** What a repeating event does on holidays and weekends. */
+@Composable
+private fun SkipField(value: String, onChange: (String) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val options = listOf(
+        "" to R.string.skip_keep, "skip:h" to R.string.skip_holidays, "skip:hw" to R.string.skip_holidays_weekends,
+        "next:hw" to R.string.skip_next, "previous:hw" to R.string.skip_previous,
+    )
+    Field(Icons.Outlined.Weekend) {
+        Box {
+            Text(
+                stringResource(options.firstOrNull { it.first == value }?.second ?: R.string.skip_keep),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { menu = true }.padding(vertical = 10.dp),
+            )
+            DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                for ((v, label) in options) DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { menu = false; onChange(v) })
+            }
         }
     }
 }

@@ -696,4 +696,26 @@
     <string name="widget_in_h">In %1$d h %2$d min</string>
     <string name="tile_next">Next event</string>
     <string name="tomorrow">Tomorrow</string>
+
+    <!-- Weather, holidays, working days -->
+    <string name="g_weather">Weather</string>
+    <string name="s_weather">Weather in the calendar</string>
+    <string name="s_weather_sum">Sixteen days of forecast from Open-Meteo for one place you choose; only that place is sent</string>
+    <string name="s_weather_place">Place</string>
+    <string name="s_weather_unit">Temperature in</string>
+    <string name="c_celsius">Celsius</string>
+    <string name="c_fahrenheit">Fahrenheit</string>
+    <string name="weather_place_none">None chosen</string>
+    <string name="weather_place_hint">A town or city</string>
+    <string name="weather_place_nothing">No place by that name</string>
+    <string name="weather_rain">%d%% rain</string>
+    <string name="s_holiday_dots">Mark holidays</string>
+    <string name="s_holiday_dots_sum">A dot under each day a holiday calendar marks, shown or not</string>
+    <string name="holidays_add">Public holidays</string>
+    <string name="holidays_country">Country</string>
+    <string name="skip_keep">On holidays: as usual</string>
+    <string name="skip_holidays">Skip holidays</string>
+    <string name="skip_holidays_weekends">Skip holidays and weekends</string>
+    <string name="skip_next">Move to the next working day</string>
+    <string name="skip_previous">Move to the working day before</string>
 </resources>

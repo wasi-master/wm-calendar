@@ -18,6 +18,12 @@ It is in early development. This file lists what works today.
 - Every change can be undone, and each event keeps its own history of changes.
 - Search covers every event ever saved, not only recent ones.
 
+## Weather, holidays and working days
+
+- **Weather** in month cells and on each event: sixteen days of forecast from Open-Meteo for a place you choose by name. The phone's location is never asked for, and only that place's coordinates are sent (Settings, Weather, moon and other calendars).
+- **Public holidays** for any country, from Calendars, add, Public holidays. Holiday days get a dot in the month.
+- A repeating event can **skip holidays**, skip holidays and weekends, or **move to the working day after or before**. The result is written into the event as ordinary skipped and moved occurrences, so other calendar apps show the same days. When a holiday calendar changes, the events that follow it are moved again.
+
 ## Widgets and shortcuts
 
 - Four home-screen widgets: **Schedule** (the coming days, event by event, with a button for a new event), **Today**, **Next event** (with how long until it) and **Month** (today ringed, days with events marked, each day opens there). They follow the theme's colours, light and dark, with a solid, see-through or no backdrop and their own text size (Settings, Widgets). They redraw at every change, every quarter hour, at midnight and when the clock or time zone changes.

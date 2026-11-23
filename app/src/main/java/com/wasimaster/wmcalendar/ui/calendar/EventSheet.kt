@@ -177,6 +177,16 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                         style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
                     )
                     Text(timeRange(i, use24), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    // The day's weather, where the forecast reaches.
+                    val wx = com.wasimaster.wmcalendar.weather.Weather.days.collectAsState().value[i.startDay]
+                    if (host.prefs[S.weather] && wx != null) {
+                        val f = host.prefs[S.weatherUnit] == "F"
+                        Text(
+                            wx.icon + " " + com.wasimaster.wmcalendar.weather.Weather.temp(wx.max, f) + " / " + com.wasimaster.wmcalendar.weather.Weather.temp(wx.min, f) +
+                                (wx.rain?.takeIf { it >= 10 }?.let { " · " + stringResource(R.string.weather_rain, it) } ?: ""),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
                 Box {
                     IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }

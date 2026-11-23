@@ -102,6 +102,10 @@ object IcsSubscriptions {
         return IcsCodec.decode(text, zone)
     }
 
+    /** Public holiday calendars, which mark days off for working-day rules and month cells. */
+    fun isHolidayCalendar(url: String, name: String?): Boolean =
+        url.contains("%23holiday", true) || url.contains("#holiday", true) || name?.contains("holiday", true) == true
+
     /** Subscribes: account, calendar and first contents together, or nothing at all. */
     suspend fun add(store: CalendarStore, probe: Probe, name: String, color: Int, refreshMinutes: Int, remind: Boolean, clock: () -> Instant = Instant::now): Long {
         val key = key(probe.url)
@@ -115,6 +119,7 @@ object IcsSubscriptions {
             Collection(
                 accountId = acct, source = SourceKind.ICS_URL, name = name, color = color, readOnly = true, key = key, remoteId = probe.url,
                 alertOwner = if (remind) AlertOwner.WM else AlertOwner.NONE,
+                isHolidays = isHolidayCalendar(probe.url, probe.calendar.name),
             )
         }
         try {

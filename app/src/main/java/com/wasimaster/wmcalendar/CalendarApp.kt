@@ -52,6 +52,8 @@ class CalendarApp : Application() {
             store.foldDuplicates = prefs[S.foldDuplicates]
             Phone.start(this@CalendarApp)
             com.wasimaster.wmcalendar.widgets.WidgetClock.start(this@CalendarApp)
+            com.wasimaster.wmcalendar.weather.Weather.load(this@CalendarApp)
+            com.wasimaster.wmcalendar.weather.Weather.refreshIfStale(this@CalendarApp)
             com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(this@CalendarApp)
             // Every change to events re-plans reminders and goes out to the phone's calendars,
             // once the burst of a drag or an import settles.

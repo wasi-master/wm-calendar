@@ -110,7 +110,7 @@ fun SettingsPageScreen(page: Page, onBack: () -> Unit, open: (String) -> Unit) {
         for ((group, list) in groups) {
             SettingsGroup(stringResource(group)) {
                 for (s in list) {
-                    if (s.control is Control.Custom && s.key !in setOf(S.secondZone.key, S.backupFolder.key, S.themeStudio.key)) continue
+                    if (s.control is Control.Custom && s.key !in setOf(S.secondZone.key, S.backupFolder.key, S.themeStudio.key, S.weatherPlace.key)) continue
                     item(visible = p.visible(s), level = s.level) { AutoRow(s) }
                 }
             }
@@ -120,6 +120,9 @@ fun SettingsPageScreen(page: Page, onBack: () -> Unit, open: (String) -> Unit) {
         }
         if (page == Page.SYNC) SyncRows(open)
         if (page == Page.BACKUP) BackupRows(open)
+        if (page == Page.EXTRAS) androidx.compose.runtime.DisposableEffect(Unit) {
+            onDispose { host.scope.launch { com.wasimaster.wmcalendar.weather.Weather.refreshIfStale(context, force = true) } }
+        }
         if (page == Page.WIDGETS || page == Page.LOOK) androidx.compose.runtime.DisposableEffect(Unit) {
             onDispose { com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context) }
         }
@@ -176,6 +179,7 @@ fun AutoRow(s: Setting<*>) {
         Control.Custom -> when (s.key) {
             S.secondZone.key -> ZoneRow(s as Setting<String>, title, summary)
             S.backupFolder.key -> com.wasimaster.wmcalendar.ui.files.BackupFolderRow()
+            S.weatherPlace.key -> com.wasimaster.wmcalendar.weather.PlaceRow()
             S.themeStudio.key -> {
                 val openRoute = LocalSettingsOpen.current
                 NavRow(title = title, subtitle = summary, route = "theme", highlightKey = s.title) { openRoute?.invoke("theme") }
@@ -243,7 +247,7 @@ fun SettingsSearchScreen(open: (String) -> Unit, onBack: () -> Unit) {
     val p = LocalHost.current.prefs
     var q by remember { mutableStateOf("") }
     val index = remember {
-        S.all.filter { it.control !is Control.Custom || it.key in setOf(S.secondZone.key, S.backupFolder.key, S.themeStudio.key) }.map { s ->
+        S.all.filter { it.control !is Control.Custom || it.key in setOf(S.secondZone.key, S.backupFolder.key, S.themeStudio.key, S.weatherPlace.key) }.map { s ->
             val words = buildList {
                 add(context.getString(s.title))
                 if (s.summary != 0) add(context.getString(s.summary))

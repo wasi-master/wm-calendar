@@ -111,6 +111,7 @@ class DeviceMirror(private val context: Context, private val store: CalendarStor
                         accountId = account, source = SourceKind.DEVICE, name = cal.name, color = cal.color or (0xFF shl 24),
                         readOnly = !cal.writable || !writable, visible = cal.visible, key = key, remoteId = cal.id.toString(),
                         route = if (taken) Route.SHADOW else Route.ACTIVE, alertOwner = defaultOwner,
+                        isHolidays = key?.contains("#holiday@") == true,
                     ),
                     actor = "device",
                 )

@@ -42,7 +42,10 @@ object Jobs {
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        Wiring.sync(applicationContext).syncAll()
+        val runs = Wiring.sync(applicationContext).syncAll()
+        // New holidays move the events that skip them.
+        if (runs.any { it.ok && (it.added + it.updated + it.removed) > 0 }) runCatching { WorkdayRules.applyAll(applicationContext) }
+        com.wasimaster.wmcalendar.weather.Weather.refreshIfStale(applicationContext)
         return Result.success()
     }
 }

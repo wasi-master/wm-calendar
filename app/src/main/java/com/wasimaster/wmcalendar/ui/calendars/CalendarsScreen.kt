@@ -111,6 +111,12 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
         scope.launch { Phone.run(context) }
     }
     var swapping by remember { mutableStateOf<Collection?>(null) }
+    var pickingCountry by remember { mutableStateOf(false) }
+    if (pickingCountry) HolidayCountries(onDone = { url ->
+        pickingCountry = false
+        // The subscribe screen checks the address and shows the holidays before adding them.
+        if (url != null) Wiring.pendingSubscribe.value = url
+    })
     WmScreen(
         title = stringResource(R.string.calendars), onBack = onBack, route = "calendars",
         actions = {
@@ -126,6 +132,10 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
                         menu = false
                         val account = accounts.firstOrNull { it.kind == SourceKind.LOCAL }?.id ?: host.store.localAccount(context.getString(R.string.starter_account))
                         editing = Collection(accountId = account, source = SourceKind.LOCAL, name = "", color = CALENDAR_COLORS[(calendars.size * 5) % CALENDAR_COLORS.size].first.toInt())
+                    })
+                    if (!BuildConfig.OFFLINE) DropdownMenuItem(text = { Text(stringResource(R.string.holidays_add)) }, leadingIcon = { Icon(Icons.Outlined.Event, null) }, onClick = {
+                        menu = false
+                        pickingCountry = true
                     })
                     if (!BuildConfig.OFFLINE) DropdownMenuItem(text = { Text(stringResource(R.string.subscribe_title)) }, leadingIcon = { Icon(Icons.Outlined.Link, null) }, onClick = {
                         menu = false

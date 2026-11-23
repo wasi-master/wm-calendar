@@ -231,6 +231,10 @@ object S : SettingsRegistry() {
     val altCalendar = choice("alt_calendar", "none", altOptions, Page.EXTRAS, R.string.g_alt, R.string.s_alt_calendar, R.string.s_alt_calendar_sum)
     val hijriAdjust = stepper("hijri_adjust", 0, listOf(-2, -1, 0, 1, 2), Page.EXTRAS, R.string.g_alt, R.string.s_hijri_adjust, R.string.s_hijri_adjust_sum, visibleWhen = { this[altCalendar] == "hijri" }) { if (it > 0) "+$it" else it.toString() }
     val moon = toggle("moon", false, Page.EXTRAS, R.string.g_sky, R.string.s_moon, R.string.s_moon_sum)
+    val weather = toggle("weather", false, Page.EXTRAS, R.string.g_weather, R.string.s_weather, R.string.s_weather_sum, visibleWhen = { !com.wasimaster.wmcalendar.BuildConfig.OFFLINE })
+    val weatherPlace = add(Setting("weather_place", "", Codecs.word(null), Page.EXTRAS.route, R.string.g_weather, R.string.s_weather_place, control = Control.Custom, portability = Portability.DEVICE, visibleWhen = { this[weather] }))
+    val weatherUnit = choice("weather_unit", if (java.util.Locale.getDefault().country in setOf("US", "LR", "MM")) "F" else "C", listOf("C" to R.string.c_celsius, "F" to R.string.c_fahrenheit), Page.EXTRAS, R.string.g_weather, R.string.s_weather_unit, visibleWhen = { this[weather] })
+    val holidayDots = toggle("holiday_dots", true, Page.EXTRAS, R.string.g_sky, R.string.s_holiday_dots, R.string.s_holiday_dots_sum, level = SettingLevel.STANDARD)
 
     // ---- Motion ----
     val motionLevel = choice("motion_level", "STANDARD", listOf("OFF" to R.string.c_off, "REDUCED" to R.string.c_reduced, "STANDARD" to R.string.c_standard, "EXPRESSIVE" to R.string.c_expressive), Page.MOTION, R.string.g_motion, R.string.s_motion_level)

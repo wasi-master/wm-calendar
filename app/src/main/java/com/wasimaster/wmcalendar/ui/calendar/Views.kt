@@ -99,15 +99,25 @@ fun rememberMarks(range: DayRange): (LocalDate) -> DayMarks? {
     val adjust = p[S.hijriAdjust]
     val moon = p[S.moon]
     val zone = LocalHost.current.zone
-    return remember(range, alt, adjust, moon, zone) {
+    val host = LocalHost.current
+    val weatherOn = p[S.weather]
+    val fahrenheit = p[S.weatherUnit] == "F"
+    val forecast by com.wasimaster.wmcalendar.weather.Weather.days.collectAsState()
+    val holidays by androidx.compose.runtime.produceState(emptySet<LocalDate>(), range, p[S.holidayDots], host.store.collections.collectAsState().value) {
+        value = if (!p[S.holidayDots]) emptySet() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.holidayDays(range, zone) }
+    }
+    return remember(range, alt, adjust, moon, zone, forecast, weatherOn, fahrenheit, holidays) {
         val phases: Map<LocalDate, Int> = if (!moon) emptyMap() else {
             val mid = range.first.plusDays(range.days / 2L).atStartOfDay(zone).toInstant().toEpochMilli()
             MoonPhase.quarters(mid, past = 3, coming = 6).associate { java.time.Instant.ofEpochMilli(it.atMillis).atZone(zone).toLocalDate() to it.phaseIndex }
         }
-        if (alt == AltCalendar.NONE && phases.isEmpty()) { _ -> null } else { d ->
+        val weather = if (weatherOn) forecast else emptyMap()
+        if (alt == AltCalendar.NONE && phases.isEmpty() && weather.isEmpty() && holidays.isEmpty()) { _ -> null } else { d ->
             DayMarks(
                 alt = if (alt.hasDayLabel) AltCalendars.dayLabel(alt, d.year, d.monthValue, d.dayOfMonth, adjust) else null,
                 moonPhase = phases[d],
+                weather = weather[d]?.let { it.icon + com.wasimaster.wmcalendar.weather.Weather.temp(it.max, fahrenheit) },
+                holiday = d in holidays,
             )
         }
     }
