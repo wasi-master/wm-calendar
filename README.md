@@ -69,6 +69,13 @@ WM Calendar rings its own reminders instead of leaving them to the system.
 - Birthdays and anniversaries from contacts can show as a calendar of their own, repeating every year.
 - WM Calendar can be the phone's default calendar app: other apps' "add to calendar" opens its editor filled in, and links to an event or a day open here.
 
+## Google and Microsoft accounts
+
+- **Google Calendar and Google Tasks** connect directly from Calendars, add, Google account, without the phone's own Google sync. **Outlook.com and Microsoft 365** calendars connect from Microsoft account. You sign in on the service's own page in your browser, and WM Calendar never sees the password. What it keeps is a sign-in token, encrypted on the phone and left out of backups.
+- Changes come down as soon as the service reports them, using Google's sync tokens. If the service has forgotten where WM Calendar left off, everything is read again. Edits made here go up within seconds. A repeating event's changed and cancelled days come across both ways.
+- A calendar that already reaches the phone through its Google sync is not shown twice. When you connect, you choose whether to use the direct connection or the phone's copy. The other copy stays hidden under Calendars, Hidden copies, where you can switch.
+- Builds made without a client id for a service do not offer it. Anyone can bring their own client id from Google's or Microsoft's console, under "Use my own client id" on the sign-in page. That sign-in comes back to the phone's own loopback address.
+
 ## CalDAV accounts
 
 - Connect Nextcloud, iCloud, Fastmail, mailbox.org, Posteo, Yahoo, Zoho, GMX, WEB.DE or any other CalDAV server from Calendars, add, CalDAV account. For a known service you type only your user name and password. For any other server the address is enough, because WM Calendar finds the calendars from it.
@@ -83,7 +90,7 @@ WM Calendar rings its own reminders instead of leaving them to the system.
 - Files from Google, Outlook, Apple, Thunderbird and Nextcloud read correctly, including Outlook's Windows time zone names and vendor-prefixed zone names. What WM Calendar does not use itself (extra attendee details, vendor properties, e-mail alarms) is kept and written back out unchanged.
 - **Subscribe** to a calendar by its address (webcal or https): holidays, fixtures, a school's term dates, a published work calendar. The address is checked first, so you see the calendar's name and events before subscribing, and a link to a web page instead of a calendar says so. A Google Calendar embed link is turned into its calendar file. Each subscription has its own refresh interval, and is only downloaded again when the server says it changed. Its events do not ring unless you ask them to.
 - If a subscription's file suddenly loses most of its events, the old copy is kept until you choose; a server's bad day does not empty a calendar.
-- **Sync Health** (Settings, Sync and subscriptions) shows for each subscription and CalDAV account when it last came in, what went wrong if anything, when it is next due, and a log of every run. A failing one waits longer each time before trying again.
+- **Sync Health** (Settings, Sync and subscriptions) shows for each subscription and online account when it last came in, what went wrong if anything, when it is next due, and a log of every run. A failing one waits longer each time before trying again.
 - **Backups** go to a folder you choose, daily or weekly, keeping as many as you set. Each backup is a zip of plain .ics files plus your settings, so it opens in any calendar app. Each copy is read back and checked before older ones are deleted. Restoring brings calendars back into calendars of the same name and leaves everything already here alone.
 
 ## First run
@@ -97,3 +104,8 @@ A single page asks for what reminders need, which calendar new events go to, and
 ```
 
 The shared suite libraries live in the `vendor/wm-suite` submodule.
+
+Online accounts need client ids, given as Gradle properties (or in `local.properties`):
+
+- `wmcalendar.googleClientId`: an iOS-type OAuth client. Google sends the sign-in back on its reversed id, which the build registers.
+- `wmcalendar.msClientId`: a public client with the redirect `wmcalendar://oauth`.

@@ -47,6 +47,9 @@ android {
         // A build without a client id does not offer that service.
         buildConfigField("String", "GOOGLE_CLIENT_ID", "\"${appKey("wmcalendar.googleClientId")}\"")
         buildConfigField("String", "MS_CLIENT_ID", "\"${appKey("wmcalendar.msClientId")}\"")
+        // Google sends the sign-in back on the reversed client id; without one, a scheme nothing uses.
+        manifestPlaceholders["googleScheme"] = appKey("wmcalendar.googleClientId").removeSuffix(".apps.googleusercontent.com")
+            .let { if (it.isEmpty()) "com.wasimaster.wmcalendar.nogoogle" else "com.googleusercontent.apps.$it" }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

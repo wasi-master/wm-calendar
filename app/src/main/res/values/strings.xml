@@ -912,4 +912,30 @@
         <item quantity="one">%d event</item>
         <item quantity="other">%d events</item>
     </plurals>
+    <!-- Google and Microsoft accounts -->
+    <string name="google_title">Google account</string>
+    <string name="ms_title">Microsoft account</string>
+    <string name="google_intro">Connect Google Calendar and Google Tasks directly, without the phone’s Google sync. You sign in on Google’s own page in your browser, so WM Calendar never sees your password.</string>
+    <string name="ms_intro">Connect Outlook.com or Microsoft 365 calendars. You sign in on Microsoft’s own page in your browser, so WM Calendar never sees your password.</string>
+    <string name="online_sign_in">Sign in</string>
+    <string name="online_no_id">This build has no client id for this service. Use your own client id to connect.</string>
+    <string name="online_use_own">Use my own client id</string>
+    <string name="online_builtin">Use the built-in one</string>
+    <string name="online_own_id">Client id</string>
+    <string name="online_own_secret">Client secret (desktop clients)</string>
+    <string name="online_own_secret_sum">Kept encrypted on this phone</string>
+    <string name="online_own_sum">Make a desktop or public client in the service’s console. The sign-in comes back to this phone’s own loopback address, 127.0.0.1.</string>
+    <string name="online_no_browser">No browser could open the sign-in page</string>
+    <string name="online_no_refresh">The service gave no lasting access. Remove WM Calendar from your account’s connected apps, then sign in again.</string>
+    <string name="online_found">On %s</string>
+    <string name="online_on_phone">Also on this phone as “%s”</string>
+    <string name="online_overlap">Some of these calendars already reach the phone through its own account sync. Each one is shown once, from one of the two.</string>
+    <string name="online_direct">Connect directly</string>
+    <string name="online_phone_copy">Use the phone’s copy</string>
+    <string name="online_direct_sum">The direct connection is used and the phone’s copy is kept hidden. You can switch back under Calendars, Hidden copies.</string>
+    <string name="online_phone_copy_sum">The phone’s copy stays in use; the direct one is kept hidden, ready to switch to.</string>
+    <string name="g_accounts">Accounts</string>
+    <string name="s_own_google">Own Google client id</string>
+    <string name="s_own_ms">Own Microsoft client id</string>
+    <string name="s_own_google_sum">Used to sign in instead of the built-in one</string>
 </resources>

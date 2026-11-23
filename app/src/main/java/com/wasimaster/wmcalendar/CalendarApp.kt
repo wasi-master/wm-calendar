@@ -68,7 +68,7 @@ class CalendarApp : Application() {
                 // Edits made here go up to CalDAV at once; a sync's own writes do not start another.
                 val fresh = store.journalSince(pushedUpTo)
                 if (fresh.isNotEmpty()) pushedUpTo = fresh.last().id
-                if (fresh.any { it.actor != "sync" && it.actor != "device" } && store.accounts.value.any { it.kind == com.wasimaster.wmcalendar.engine.SourceKind.CALDAV }) {
+                if (fresh.any { it.actor != "sync" && it.actor != "device" } && store.accounts.value.any { it.kind in setOf(com.wasimaster.wmcalendar.engine.SourceKind.CALDAV, com.wasimaster.wmcalendar.engine.SourceKind.GOOGLE, com.wasimaster.wmcalendar.engine.SourceKind.MSGRAPH) }) {
                     runCatching { sync(this@CalendarApp).syncWritable() }
                 }
             }
@@ -116,6 +116,7 @@ object Wiring {
         engine ?: SyncEngine(
             store(context), OkHttp(),
             davFor = { a -> com.wasimaster.wmcalendar.platform.Secrets.get(context.applicationContext, "dav:${a.id}")?.let { com.wasimaster.wmcalendar.sync.dav.OkDavHttp(a.user, it) } },
+            restFor = { a -> com.wasimaster.wmcalendar.sync.SignIn.rest(context.applicationContext, a) },
         ).also { engine = it }
     }
 

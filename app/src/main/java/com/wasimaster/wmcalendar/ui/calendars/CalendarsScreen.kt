@@ -148,6 +148,14 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
                         menu = false
                         pickingCountry = true
                     })
+                    if (!BuildConfig.OFFLINE) DropdownMenuItem(text = { Text(stringResource(R.string.google_title)) }, leadingIcon = { Icon(Icons.Outlined.Link, null) }, onClick = {
+                        menu = false
+                        open("google")
+                    })
+                    if (!BuildConfig.OFFLINE) DropdownMenuItem(text = { Text(stringResource(R.string.ms_title)) }, leadingIcon = { Icon(Icons.Outlined.Link, null) }, onClick = {
+                        menu = false
+                        open("microsoft")
+                    })
                     if (!BuildConfig.OFFLINE) DropdownMenuItem(text = { Text(stringResource(R.string.caldav_title)) }, leadingIcon = { Icon(Icons.Outlined.Link, null) }, onClick = {
                         menu = false
                         open("caldav")
@@ -216,7 +224,7 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
             val account = accounts.firstOrNull { it.id == accountId }
             SettingsGroup(account?.let { accountTitle(it) } ?: "") {
                 for (c in list) item(key = c.id) {
-                    val sub = c.source == SourceKind.ICS_URL || c.source == SourceKind.CALDAV
+                    val sub = c.source in setOf(SourceKind.ICS_URL, SourceKind.CALDAV, SourceKind.GOOGLE, SourceKind.GOOGLE_TASKS, SourceKind.MSGRAPH)
                     val subtitle = when {
                         sub && account?.lastError != null -> stringResource(R.string.sync_problem)
                         sub && account?.lastSuccess != null -> stringResource(R.string.sync_ago, ago(account.lastSuccess!!))
@@ -270,9 +278,10 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
             },
             onDelete = {
                 editing = null
-                if (c.source == SourceKind.ICS_URL || c.source == SourceKind.CALDAV) scope.launch {
+                if (c.source in setOf(SourceKind.ICS_URL, SourceKind.CALDAV, SourceKind.GOOGLE, SourceKind.GOOGLE_TASKS, SourceKind.MSGRAPH)) scope.launch {
                     host.store.accountStore.remove(c.accountId)
                     com.wasimaster.wmcalendar.platform.Secrets.put(context, "dav:${c.accountId}", null)
+                    com.wasimaster.wmcalendar.platform.Secrets.put(context, com.wasimaster.wmcalendar.sync.SignIn.tokenName(c.accountId), null)
                     host.say(context.getString(R.string.unsubscribed, c.title))
                 } else scope.launch { host.offerUndo(host.store.deleteCollection(c.id)) }
             },
@@ -325,7 +334,7 @@ private fun CalendarDialog(c: Collection, canDelete: Boolean, onDone: (Collectio
     var color by remember { mutableStateOf(c.shownColor) }
     var remind by remember { mutableStateOf(c.alertOwner == AlertOwner.WM) }
     var confirm by remember { mutableStateOf(false) }
-    val sub = c.source == SourceKind.ICS_URL || c.source == SourceKind.CALDAV
+    val sub = c.source in setOf(SourceKind.ICS_URL, SourceKind.CALDAV, SourceKind.GOOGLE, SourceKind.GOOGLE_TASKS, SourceKind.MSGRAPH)
     AlertDialog(
         onDismissRequest = { onDone(null) },
         title = { Text(stringResource(if (c.id == 0L) R.string.add_calendar else R.string.calendar)) },

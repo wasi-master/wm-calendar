@@ -1,0 +1,171 @@
+package com.wasimaster.wmcalendar.sync.google
+
+import com.wasimaster.wmcalendar.engine.Alarm
+import com.wasimaster.wmcalendar.engine.Attendee
+import com.wasimaster.wmcalendar.engine.Item
+import com.wasimaster.wmcalendar.engine.ItemType
+import com.wasimaster.wmcalendar.engine.Partstat
+import com.wasimaster.wmcalendar.engine.Privacy
+import com.wasimaster.wmcalendar.engine.Status
+import com.wasimaster.wmcalendar.engine.TimeSpec
+import com.wasimaster.wmcalendar.engine.ics.ContentLines
+import com.wasimaster.wmcalendar.engine.ics.IcsCodec
+import com.wasimaster.wmcalendar.engine.ics.IcsSeries
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.security.MessageDigest
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** Google Calendar's event JSON to and from the model, through the ICS codec for repeats. */
+object GoogleCodec {
+    const val ID = "google:id"
+    const val ETAG = "google:etag"
+
+    /** Google's event colours by colorId. */
+    val COLORS = mapOf(
+        "1" to 0xFF7986CB, "2" to 0xFF33B679, "3" to 0xFF8E24AA, "4" to 0xFFE67C73, "5" to 0xFFF6BF26, "6" to 0xFFF4511E,
+        "7" to 0xFF039BE5, "8" to 0xFF616161, "9" to 0xFF3F51B5, "10" to 0xFF0B8043, "11" to 0xFFD50000,
+    ).mapValues { it.value.toInt() }
+
+    private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
+    private fun JsonObject.obj(k: String) = this[k] as? JsonObject
+    private fun JsonObject.arr(k: String) = this[k] as? JsonArray
+
+    /** An id Google accepts as a client-chosen one (base32hex), the same for the same UID every time. */
+    fun idFor(uid: String): String = MessageDigest.getInstance("SHA-1").digest(uid.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    fun time(o: JsonObject?, fallbackZone: ZoneId): TimeSpec? {
+        o ?: return null
+        o.str("date")?.let { return TimeSpec.AllDay(LocalDate.parse(it)) }
+        val dt = o.str("dateTime") ?: return null
+        val zone = o.str("timeZone")?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: fallbackZone
+        return TimeSpec.Zoned(OffsetDateTime.parse(dt).atZoneSameInstant(zone).toLocalDateTime(), zone)
+    }
+
+    private val ICS_LOCAL = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
+
+    private fun dtstartLine(s: TimeSpec): String = when (s) {
+        is TimeSpec.AllDay -> "DTSTART;VALUE=DATE:" + s.date.format(DateTimeFormatter.BASIC_ISO_DATE)
+        is TimeSpec.Zoned -> "DTSTART;TZID=${s.zone.id}:" + s.local.format(ICS_LOCAL)
+        is TimeSpec.Floating -> "DTSTART:" + s.local.format(ICS_LOCAL)
+    }
+
+    /** Google's recurrence lines read the way an .ics file would be. */
+    private fun recurrence(start: TimeSpec, lines: List<String>, zone: ZoneId): Item? {
+        if (lines.isEmpty()) return null
+        val text = (listOf("BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:r", dtstartLine(start)) + lines + listOf("END:VEVENT", "END:VCALENDAR")).joinToString("\r\n")
+        return IcsCodec.decode(text, zone).series.firstOrNull()?.master
+    }
+
+    fun recurrenceLines(i: Item): List<String> {
+        if (!i.isRecurring && i.exdates.isEmpty()) return emptyList()
+        val text = IcsCodec.encode(listOf(IcsSeries(i.copy(alarms = emptyList(), attendees = emptyList()))))
+        return ContentLines.unfold(text).filter { l -> listOf("RRULE", "EXRULE", "RDATE", "EXDATE").any { l.startsWith("$it:") || l.startsWith("$it;") } }
+    }
+
+    private fun partstat(s: String?) = when (s) {
+        "accepted" -> Partstat.ACCEPTED; "declined" -> Partstat.DECLINED; "tentative" -> Partstat.TENTATIVE; else -> Partstat.NEEDS_ACTION
+    }
+
+    private fun partstatOut(p: Partstat) = when (p) {
+        Partstat.ACCEPTED -> "accepted"; Partstat.DECLINED -> "declined"; Partstat.TENTATIVE -> "tentative"; else -> "needsAction"
+    }
+
+    /** One event of the list. [defaults] are the calendar's own reminders, used when the event says so. */
+    fun item(e: JsonObject, collectionId: Long, zone: ZoneId, defaults: List<Int>): Item? {
+        val start = time(e.obj("start"), zone) ?: return null
+        val end = time(e.obj("end"), zone) ?: start.plus(if (start.isAllDay) Duration.ofDays(1) else Duration.ofHours(1))
+        val rec = recurrence(start, e.arr("recurrence")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(), zone)
+        val rem = e.obj("reminders")
+        val alarms = if (rem?.get("useDefault")?.jsonPrimitive?.booleanOrNull != false) defaults.map { Alarm(minutesBefore = it) }
+        else rem.arr("overrides")?.mapNotNull { o -> o.jsonObject.takeIf { it.str("method") == "popup" }?.get("minutes")?.jsonPrimitive?.intOrNull?.let { Alarm(minutesBefore = it) } }.orEmpty()
+        val id = e.str("id") ?: return null
+        return Item(
+            collectionId = collectionId, uid = e.str("iCalUID") ?: "$id@google.com", type = ItemType.EVENT,
+            title = e.str("summary").orEmpty(), description = e.str("description").orEmpty(), location = e.str("location").orEmpty(),
+            url = e.str("hangoutLink").orEmpty(), color = e.str("colorId")?.let { COLORS[it] },
+            start = start, end = end,
+            rules = rec?.rules.orEmpty(), rdates = rec?.rdates.orEmpty(), exdates = rec?.exdates.orEmpty(),
+            recurrenceId = e.obj("originalStartTime")?.let { time(it, zone) },
+            status = when (e.str("status")) { "tentative" -> Status.TENTATIVE; "cancelled" -> Status.CANCELLED; else -> Status.CONFIRMED },
+            busy = e.str("transparency") != "transparent",
+            privacy = when (e.str("visibility")) { "private" -> Privacy.PRIVATE; "confidential" -> Privacy.CONFIDENTIAL; else -> Privacy.PUBLIC },
+            alarms = alarms,
+            attendees = e.arr("attendees")?.map { a ->
+                val o = a.jsonObject
+                Attendee(o.str("email").orEmpty(), o.str("displayName").orEmpty(), partstat(o.str("responseStatus")), o["optional"]?.jsonPrimitive?.booleanOrNull == true,
+                    o["self"]?.jsonPrimitive?.booleanOrNull == true, o["organizer"]?.jsonPrimitive?.booleanOrNull == true)
+            }.orEmpty(),
+            organizer = e.obj("organizer")?.str("email"),
+            sequence = e["sequence"]?.jsonPrimitive?.intOrNull ?: 0,
+            extra = buildMap { put(ID, id); e.str("etag")?.let { put(ETAG, it) } },
+        )
+    }
+
+    private fun timeOut(s: TimeSpec, zone: ZoneId) = buildJsonObject {
+        when (s) {
+            is TimeSpec.AllDay -> put("date", s.date.toString())
+            is TimeSpec.Zoned -> { put("dateTime", s.local.atZone(s.zone).toOffsetDateTime().toString()); put("timeZone", s.zone.id) }
+            is TimeSpec.Floating -> { put("dateTime", s.local.atZone(zone).toOffsetDateTime().toString()); put("timeZone", zone.id) }
+        }
+    }
+
+    /** The JSON written for [i]: the master of a series or a one-off (an override goes as an instance). */
+    fun json(i: Item, zone: ZoneId, newId: String? = null, recurringEventId: String? = null) = buildJsonObject {
+        newId?.let { put("id", it); put("iCalUID", i.uid) }
+        put("summary", i.title)
+        put("description", i.description)
+        put("location", i.location)
+        put("start", timeOut(i.start, zone))
+        put("end", timeOut(i.end, zone))
+        if (recurringEventId == null) put("recurrence", buildJsonArray { recurrenceLines(i).forEach { add(JsonPrimitive(it)) } })
+        i.recurrenceId?.let { put("originalStartTime", timeOut(it, zone)) }
+        put("status", when (i.status) { Status.TENTATIVE -> "tentative"; Status.CANCELLED -> "cancelled"; else -> "confirmed" })
+        put("transparency", if (i.busy) "opaque" else "transparent")
+        put("visibility", when (i.privacy) { Privacy.PRIVATE -> "private"; Privacy.CONFIDENTIAL -> "confidential"; else -> "default" })
+        i.color?.let { c -> COLORS.entries.firstOrNull { it.value == c }?.key?.let { put("colorId", it) } }
+        put("reminders", buildJsonObject {
+            put("useDefault", false)
+            put("overrides", buildJsonArray {
+                i.alarms.filter { it.at == null && it.minutesBefore >= 0 }.take(5).forEach { a -> add(buildJsonObject { put("method", "popup"); put("minutes", a.minutesBefore) }) }
+            })
+        })
+        if (i.attendees.isNotEmpty()) put("attendees", buildJsonArray {
+            i.attendees.forEach { a -> add(buildJsonObject { put("email", a.email); if (a.name.isNotBlank()) put("displayName", a.name); put("responseStatus", partstatOut(a.partstat)); if (a.optional) put("optional", true) }) }
+        })
+    }
+
+    /** Events of one list read into series: overrides under their master, cancelled ones as skipped dates. */
+    fun series(events: List<JsonObject>, collectionId: Long, zone: ZoneId, defaults: List<Int>): List<IcsSeries> {
+        val masters = LinkedHashMap<String, Item>()
+        val overrides = HashMap<String, MutableList<Item>>()
+        val cancelled = HashMap<String, MutableList<TimeSpec>>()
+        for (e in events) {
+            val parent = e.str("recurringEventId")
+            if (parent != null) {
+                val rid = time(e.obj("originalStartTime"), zone) ?: continue
+                if (e.str("status") == "cancelled") cancelled.getOrPut(parent) { ArrayList() } += rid
+                else item(e, collectionId, zone, defaults)?.let { overrides.getOrPut(parent) { ArrayList() } += it }
+            } else if (e.str("status") != "cancelled") item(e, collectionId, zone, defaults)?.let { masters[e.str("id")!!] = it }
+        }
+        return masters.map { (id, m) ->
+            val master = m.copy(exdates = (m.exdates + cancelled[id].orEmpty()).distinct())
+            IcsSeries(master, overrides[id].orEmpty().map { it.copy(uid = master.uid) })
+        }
+    }
+}

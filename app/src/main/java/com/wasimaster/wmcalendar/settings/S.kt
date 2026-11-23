@@ -198,6 +198,8 @@ object S : SettingsRegistry() {
 
     // ---- Phone calendars ----
     val deviceCalendars = toggle("device_calendars", true, Page.SYNC, R.string.g_phone, R.string.s_device_calendars, R.string.s_device_calendars_sum, portability = Portability.DEVICE)
+    val googleOwnClientId = add(Setting("google_own_client_id", "", Codecs.word(null), Page.SYNC.route, R.string.g_accounts, R.string.s_own_google, R.string.s_own_google_sum, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
+    val msOwnClientId = add(Setting("ms_own_client_id", "", Codecs.word(null), Page.SYNC.route, R.string.g_accounts, R.string.s_own_ms, R.string.s_own_google_sum, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
     val taskApps = add(Setting("task_apps", "", Codecs.word(null), Page.SYNC.route, R.string.g_phone, R.string.s_task_apps, R.string.s_task_apps_sum, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
     val birthdays = toggle("birthdays", false, Page.SYNC, R.string.g_phone, R.string.s_birthdays, R.string.s_birthdays_sum, portability = Portability.DEVICE)
     val foldDuplicates = toggle("fold_duplicates", true, Page.SYNC, R.string.g_phone, R.string.s_fold, R.string.s_fold_sum, level = SettingLevel.STANDARD)

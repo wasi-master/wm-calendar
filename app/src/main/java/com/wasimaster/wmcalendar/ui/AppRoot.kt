@@ -189,6 +189,8 @@ private fun Graph() {
             }
             composable("habits") { com.wasimaster.wmcalendar.ui.habits.HabitsScreen(onBack = { nav.popBackStack() }) }
             composable("countdowns") { com.wasimaster.wmcalendar.ui.countdowns.CountdownsScreen(onBack = { nav.popBackStack() }) }
+            composable("google") { com.wasimaster.wmcalendar.ui.files.OnlineScreen(com.wasimaster.wmcalendar.sync.Online.GOOGLE, onBack = { nav.popBackStack() }) }
+            composable("microsoft") { com.wasimaster.wmcalendar.ui.files.OnlineScreen(com.wasimaster.wmcalendar.sync.Online.MICROSOFT, onBack = { nav.popBackStack() }) }
             composable("caldav") { com.wasimaster.wmcalendar.ui.files.CalDavScreen(onBack = { nav.popBackStack() }) }
             composable("health") { HealthScreen(onBack = { nav.popBackStack() }) }
             composable("theme") { com.wasimaster.wmcalendar.ui.theme.ThemeStudio(onBack = { nav.popBackStack() }) }

@@ -26,10 +26,13 @@ class SyncEngine(
     private val clock: () -> Instant = Instant::now,
     /** The signed-in connection for a CalDAV account; null when its password is missing. */
     private val davFor: (Account) -> com.wasimaster.wmcalendar.sync.dav.DavHttp? = { null },
+    /** JSON with a fresh access token for a Google or Microsoft account; null when signed out. */
+    private val restFor: (Account) -> com.wasimaster.wmcalendar.sync.oauth.RestJson? = { null },
 ) {
     private val locks = ConcurrentHashMap<Long, Mutex>()
 
-    private val syncable = setOf(SourceKind.ICS_URL, SourceKind.CALDAV)
+    private val syncable = setOf(SourceKind.ICS_URL, SourceKind.CALDAV, SourceKind.GOOGLE, SourceKind.MSGRAPH)
+    private val twoWay = setOf(SourceKind.CALDAV, SourceKind.GOOGLE, SourceKind.MSGRAPH)
 
     fun accounts(): List<Account> = store.accounts.value.filter { it.kind in syncable && it.state != AccountState.DISABLED && it.state != AccountState.SETUP }
 
@@ -44,7 +47,7 @@ class SyncEngine(
     }
 
     /** Pushes and pulls the accounts that take edits (CalDAV) after a change here. */
-    suspend fun syncWritable(): List<SyncRun> = accounts().filter { it.kind == SourceKind.CALDAV }.map { sync(it.id, force = false) }
+    suspend fun syncWritable(): List<SyncRun> = accounts().filter { it.kind in twoWay }.map { sync(it.id, force = false) }
 
     /** Syncs every account that is due, or all of them when [force]. */
     suspend fun syncAll(force: Boolean = false): List<SyncRun> = accounts().filter { force || nextDue(it) <= clock() }.map { sync(it.id, force) }
@@ -60,6 +63,16 @@ class SyncEngine(
                     SourceKind.CALDAV -> {
                         val h = davFor(account) ?: throw SyncProblem("Sign in again: the password for this account is missing", SyncProblem.Kind.AUTH)
                         val o = com.wasimaster.wmcalendar.sync.dav.CalDavSync(store, com.wasimaster.wmcalendar.sync.dav.Dav(h), zone()).sync(account)
+                        IcsSubscriptions.RefreshOutcome(unchanged = o.pushed + o.added + o.updated + o.removed == 0, added = o.added, updated = o.updated + o.pushed, removed = o.removed)
+                    }
+                    SourceKind.GOOGLE -> {
+                        val rest = restFor(account) ?: throw SyncProblem("Sign in to Google again", SyncProblem.Kind.AUTH)
+                        val o = com.wasimaster.wmcalendar.sync.google.GoogleSync(store, com.wasimaster.wmcalendar.sync.google.GoogleApi(rest), zone(), clock).sync(account)
+                        IcsSubscriptions.RefreshOutcome(unchanged = o.pushed + o.added + o.updated + o.removed == 0, added = o.added, updated = o.updated + o.pushed, removed = o.removed)
+                    }
+                    SourceKind.MSGRAPH -> {
+                        val rest = restFor(account) ?: throw SyncProblem("Sign in to Microsoft again", SyncProblem.Kind.AUTH)
+                        val o = com.wasimaster.wmcalendar.sync.graph.GraphSync(store, com.wasimaster.wmcalendar.sync.graph.GraphApi(rest), zone()).sync(account)
                         IcsSubscriptions.RefreshOutcome(unchanged = o.pushed + o.added + o.updated + o.removed == 0, added = o.added, updated = o.updated + o.pushed, removed = o.removed)
                     }
                     else -> throw SyncProblem("Not a source that syncs", SyncProblem.Kind.SERVER)
