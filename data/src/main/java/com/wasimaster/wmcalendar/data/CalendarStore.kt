@@ -117,6 +117,12 @@ class CalendarStore(
             .distinctUntilChanged()
             .flowOn(io)
 
+    /** Whether dated tasks are drawn in the calendar, and ticked ones too. Set from settings. */
+    var tasksInViews = true
+        set(v) { if (field != v) { field = v; _changes.value++ } }
+    var doneTasksInViews = true
+        set(v) { if (field != v) { field = v; _changes.value++ } }
+
     /** The occurrences in [range] from shown calendars, whole days first, then by start. */
     fun queryInstances(range: DayRange, zone: ZoneId, colls: List<Collection> = _collections.value): List<Instance> {
         ensureHorizon(range)
@@ -135,6 +141,7 @@ class CalendarStore(
         for (id in masters.sortedBy { m -> shown[loadItem(m)?.collectionId]?.let { if (it.readOnly) 1 else 0 } ?: 2 }) {
             val master = loadItem(id) ?: continue
             val coll = shown[master.collectionId] ?: continue
+            if (master.isTask && (!tasksInViews || (!doneTasksInViews && master.isDone))) continue
             val list = Expansion.occurrences(master, if (master.isRecurring) overridesOf(id) else emptyList(), range, zone, coll)
             if (seen == null || master.uid.startsWith("device:")) out += list
             else for (i in list) if (seen.add(master.uid to i.startLocal)) out += i
@@ -376,6 +383,33 @@ class CalendarStore(
     override suspend fun create(item: Item, actor: String): Pair<Long, UndoToken> = mutateIo(actor, "Add “${item.title.ifBlank { "event" }}”") {
         insert(item.copy(id = 0, uid = item.uid.ifBlank { EditPlanner.newUid() }))
     }
+
+    /** Writes [item] as it is: a task ticked, a field changed outside the editor. Undoable like any change. */
+    suspend fun put(item: Item, label: String, actor: String = "you"): UndoToken = mutateIo(actor, label) { update(item) }.second
+
+    /** Writes several items as they are, as one change. */
+    suspend fun putAll(items: List<Item>, label: String, actor: String = "you"): UndoToken = mutateIo(actor, label) { items.forEach { update(it) } }.second
+
+    /** Deletes whole series [ids] (with their changed occurrences) as one change. */
+    suspend fun deleteAll(ids: List<Long>, label: String, actor: String = "you"): UndoToken = mutateIo(actor, label) {
+        for (id in ids) {
+            overridesOf(id).forEach { delete(it.id) }
+            delete(id)
+        }
+    }.second
+
+    /** Every task's master (or one-off), in visible task lists unless [all]. */
+    fun tasks(all: Boolean = false): List<Item> {
+        val shown = _collections.value.filter { it.route == com.wasimaster.wmcalendar.engine.Route.ACTIVE && (all || it.visible) }.map { it.id }.toSet()
+        return sql.query("SELECT id FROM item WHERE type = 'TASK' AND master_id IS NULL AND deleted = 0") { it.long(0) }
+            .mapNotNull { loadItem(it) }.filter { it.collectionId in shown }
+    }
+
+    /** [tasks], again at every change. */
+    fun tasksFlow(all: Boolean = false): kotlinx.coroutines.flow.Flow<List<Item>> = combine(_changes, _collections) { _, _ -> tasks(all) }.flowOn(io)
+
+    val habits: HabitStore by lazy { HabitStore(sql) }
+    val countdowns: CountdownStore by lazy { CountdownStore(sql) }
 
     private fun apply(tx: Tx, ops: List<ItemOp>) {
         val refs = HashMap<Int, Long>()
@@ -752,6 +786,6 @@ class CalendarStore(
         const val MAX_INDEXED = 4000
 
         /** Extra keys naming where an item lives at its source; a copy or a move must not carry them. */
-        val SOURCE_BOUND = listOf("dav:", "device:", "google:", "graph:")
+        val SOURCE_BOUND = listOf("dav:", "device:", "google:", "graph:", "tp:")
     }
 }

@@ -101,6 +101,12 @@ private fun Graph() {
     val host = LocalHost.current
     val motion = LocalMotion.current
     val start = remember { if (host.prefs[S.onboarded]) "calendar" else "welcome" }
+    val tasksShown = host.prefs[S.tasksInViews]
+    val doneShown = host.prefs[S.doneTasksInViews]
+    LaunchedEffect(tasksShown, doneShown) {
+        host.store.tasksInViews = tasksShown
+        host.store.doneTasksInViews = doneShown
+    }
     // A file or a webcal link another app handed over.
     LaunchedEffect(Unit) {
         Wiring.pendingImport.filterNotNull().collect { nav.navigate("import") }
@@ -177,6 +183,12 @@ private fun Graph() {
             composable("welcome") {
                 WelcomeScreen(onDone = { nav.navigate("calendar") { popUpTo("welcome") { inclusive = true } } })
             }
+            composable("tasks") { com.wasimaster.wmcalendar.ui.tasks.TasksScreen(onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
+            composable("planner?task={task}", arguments = listOf(navArgument("task") { type = NavType.LongType; defaultValue = 0L })) { e ->
+                com.wasimaster.wmcalendar.ui.tasks.PlannerScreen(e.arguments?.getLong("task")?.takeIf { it != 0L }, onBack = { nav.popBackStack() })
+            }
+            composable("habits") { com.wasimaster.wmcalendar.ui.habits.HabitsScreen(onBack = { nav.popBackStack() }) }
+            composable("countdowns") { com.wasimaster.wmcalendar.ui.countdowns.CountdownsScreen(onBack = { nav.popBackStack() }) }
             composable("caldav") { com.wasimaster.wmcalendar.ui.files.CalDavScreen(onBack = { nav.popBackStack() }) }
             composable("health") { HealthScreen(onBack = { nav.popBackStack() }) }
             composable("theme") { com.wasimaster.wmcalendar.ui.theme.ThemeStudio(onBack = { nav.popBackStack() }) }

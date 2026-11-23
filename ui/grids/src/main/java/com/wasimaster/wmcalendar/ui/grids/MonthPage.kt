@@ -287,7 +287,7 @@ private fun DrawScope.drawWeek(
         val label = buildString {
             if (style.showTimesInMonth && !b.instance.allDay && !b.startsBefore) append(shortTime(b.instance.startLocal.toLocalTime(), style.use24h)).append(' ')
             b.instance.icon?.let { append(it).append(' ') }
-            append(b.instance.title.ifBlank { "·" })
+            append(chipTitle(b.instance, "·"))
         }
         val avail = (right - textLeft - 2.dp.toPx()).toInt().coerceAtLeast(1)
         val t = measurer.measure(

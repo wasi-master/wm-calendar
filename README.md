@@ -10,6 +10,7 @@ It is in early development. This file lists what works today.
 - Week, three days and one day, all one grid that morphs between them. Pinch to change the hour height. A second time zone can sit beside the hours.
 - Schedule, a list of what is coming.
 - Year, a heat map of busy days.
+- Day dial: the day's events as arcs on a 24-hour clock face, with a hand at the current time. Swipe sideways for the next day (Settings, Navigation, to add it to the views).
 
 ## Making and changing events
 
@@ -17,6 +18,17 @@ It is in early development. This file lists what works today.
 - Repeating events follow RFC 5545. A change to one asks whether it applies to this occurrence, this and the following ones, or all of them, and says how many it touches first.
 - Every change can be undone, and each event keeps its own history of changes.
 - Search covers every event ever saved, not only recent ones.
+
+## Tasks, habits and countdowns
+
+- **Tasks** (side menu) are grouped as overdue, today, tomorrow, this week, later, no date and done. Type in the field at the top to add one. A task can have notes, a date with or without a time, a priority, a repeat, a reminder and subtasks. Ticking a repeating task moves it to its next date. The same tasks can be shown as a board of to do, doing and done.
+- Dated tasks show on their day in every view with their box, struck through once done (Settings, Tasks, habits and countdowns).
+- **Plan the day** lays out the day's events with the free time between them inside your working hours. Pick tasks and tap a free stretch, or Fit, and they are put there, each as long as the task length setting.
+- Lists from **OpenTasks** and **Tasks.org** can show here (Calendars, Task apps). Ticks and changes made here go back to the app.
+- **Habits**: every day, on chosen weekdays, or a number of times a week, with a target count for things like glasses of water. Hold today's ring to check in, so a brushed tap does not count. The last days can be filled in or cleared with a tap. Each habit shows its streak and its best, and streak milestones are marked once each.
+- **Countdowns** to trips, deadlines and dates that come round every year. Any event's menu has Count down to this.
+- Three more widgets: **Tasks**, ticked from the home screen; **Countdown**; and **Habits**, checked in with a tap.
+- Backups carry habits with every check-in, and countdowns.
 
 ## Weather, holidays and working days
 
@@ -26,7 +38,7 @@ It is in early development. This file lists what works today.
 
 ## Widgets and shortcuts
 
-- Four home-screen widgets: **Schedule** (the coming days, event by event, with a button for a new event), **Today**, **Next event** (with how long until it) and **Month** (today ringed, days with events marked, each day opens there). They follow the theme's colours, light and dark, with a solid, see-through or no backdrop and their own text size (Settings, Widgets). They redraw at every change, every quarter hour, at midnight and when the clock or time zone changes.
+- Home-screen widgets (three more under Tasks, habits and countdowns): **Schedule** (the coming days, event by event, with a button for a new event), **Today**, **Next event** (with how long until it) and **Month** (today ringed, days with events marked, each day opens there). They follow the theme's colours, light and dark, with a solid, see-through or no backdrop and their own text size (Settings, Widgets). They redraw at every change, every quarter hour, at midnight and when the clock or time zone changes.
 - Two Quick Settings tiles: **New event**, and **Next event**, which shows the next event's name and how soon it starts.
 - Long-press the app icon for New event, Today and Search.
 

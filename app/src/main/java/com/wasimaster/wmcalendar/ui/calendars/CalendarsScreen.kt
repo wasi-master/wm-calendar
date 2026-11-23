@@ -110,6 +110,17 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
         if (ok) p[S.birthdays] = true
         scope.launch { Phone.run(context) }
     }
+    var connecting by remember { mutableStateOf<com.wasimaster.wmcalendar.platform.device.TaskApp?>(null) }
+    fun setTaskApp(app: com.wasimaster.wmcalendar.platform.device.TaskApp, on: Boolean) {
+        val now = p[S.taskApps].split(",").filter { it.isNotBlank() }.toSet()
+        p[S.taskApps] = (if (on) now + app.authority else now - app.authority).joinToString(",")
+        scope.launch { Phone.run(context) }
+    }
+    val askTasks = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        val app = connecting ?: return@rememberLauncherForActivityResult
+        connecting = null
+        if (r.values.any { it } || app.canRead(context)) setTaskApp(app, true) else host.say(context.getString(R.string.task_app_refused, app.label))
+    }
     var swapping by remember { mutableStateOf<Collection?>(null) }
     var pickingCountry by remember { mutableStateOf(false) }
     if (pickingCountry) HolidayCountries(onDone = { url ->
@@ -169,6 +180,16 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
                         p[S.birthdays] = on
                         scope.launch { Phone.run(context) }
                     }
+                }
+            }
+        }
+        val taskApps = remember { com.wasimaster.wmcalendar.platform.device.TaskApp.entries.filter { it.installed(context) } }
+        if (taskApps.isNotEmpty()) SettingsGroup(stringResource(R.string.task_apps)) {
+            for (app in taskApps) item(key = "app-" + app.authority) {
+                val on = app.authority in p[S.taskApps].split(",") && app.canRead(context)
+                ToggleSetting(title = app.label, subtitle = stringResource(R.string.task_app_sum, app.label), checked = on) { want ->
+                    if (want && !app.canRead(context)) { connecting = app; askTasks.launch(app.permissions) }
+                    else setTaskApp(app, want)
                 }
             }
         }

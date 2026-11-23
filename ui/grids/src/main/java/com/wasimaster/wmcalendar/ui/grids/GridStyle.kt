@@ -76,6 +76,9 @@ fun weekNumber(date: LocalDate, mode: WeekNumbers, fiscalStartMonth: Int = 1): I
     }
 }
 
+/** The words on a chip: a task carries its box, ticked when done. */
+fun chipTitle(i: Instance, empty: String): String = (if (i.isTask) (if (i.done) "☑ " else "☐ ") else "") + i.title.ifBlank { empty }
+
 /** How an event looks: its fill, its text, its outline, faded for the past or for an answer of no. */
 @Immutable
 data class ChipPaint(val fill: Color, val text: Color, val stripe: Color, val border: Color?, val strike: Boolean, val dashed: Boolean)

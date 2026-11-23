@@ -56,6 +56,11 @@ class MainActivity : ComponentActivity() {
             "com.wasimaster.wmcalendar.TODAY" -> {
                 Wiring.pendingDate.value = java.time.LocalDate.now(); return
             }
+            "com.wasimaster.wmcalendar.OPEN" -> {
+                // Only the app's own screens: a widget names one of these.
+                intent.getStringExtra("route")?.takeIf { it in setOf("tasks", "habits", "countdowns", "planner") }?.let { Wiring.pendingRoute.value = it }
+                return
+            }
             "com.wasimaster.wmcalendar.SEARCH" -> {
                 Wiring.pendingRoute.value = "search"; return
             }

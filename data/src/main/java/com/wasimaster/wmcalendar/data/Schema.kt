@@ -2,7 +2,7 @@ package com.wasimaster.wmcalendar.data
 
 /** The store's tables. Every version's steps are kept, so any old database climbs to the newest. */
 object Schema {
-    const val VERSION = 3
+    const val VERSION = 4
 
     private val V1 = listOf(
         """CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)""",
@@ -60,7 +60,18 @@ object Schema {
         """CREATE INDEX IF NOT EXISTS sync_log_account ON sync_log(account_id, ts)""",
     )
 
-    val steps: List<List<String>> = listOf(V1, V2, V3)
+    // Habits and their check-ins; countdowns.
+    private val V4 = listOf(
+        """CREATE TABLE IF NOT EXISTS habit(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, icon TEXT, color INTEGER NOT NULL, schedule TEXT NOT NULL DEFAULT 'daily',
+            target INTEGER NOT NULL DEFAULT 1, remind_at TEXT, archived INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS habit_log(habit_id INTEGER NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(habit_id, day))""",
+        """CREATE TABLE IF NOT EXISTS countdown(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, target TEXT NOT NULL, all_day INTEGER NOT NULL DEFAULT 1, color INTEGER NOT NULL,
+            icon TEXT, yearly INTEGER NOT NULL DEFAULT 0, item_uid TEXT, ord INTEGER NOT NULL DEFAULT 0, on_widget INTEGER NOT NULL DEFAULT 1)""",
+    )
+
+    val steps: List<List<String>> = listOf(V1, V2, V3, V4)
 
     /** Brings [sql] up to [VERSION], one version at a time. */
     fun migrate(sql: Sql) {

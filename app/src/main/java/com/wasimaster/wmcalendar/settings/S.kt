@@ -20,6 +20,7 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Info
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Notifications
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Sync
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Widgets
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Checklist
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Backup
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Palette
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Tune
@@ -39,6 +40,7 @@ enum class Page(val route: String, @StringRes val title: Int, @StringRes val sum
     NOTIFICATIONS("settings/notifications", R.string.page_notifications, R.string.page_notifications_sum, Icons.Outlined.Notifications, 0xFFB0462A),
     SYNC("settings/sync", R.string.page_sync, R.string.page_sync_sum, Icons.Outlined.Sync, 0xFF2F6B5B),
     BACKUP("settings/backup", R.string.page_backup, R.string.page_backup_sum, Icons.Outlined.Backup, 0xFF6B5A2F),
+    TASKS("settings/tasks", R.string.page_tasks, R.string.page_tasks_sum, Icons.Outlined.Checklist, 0xFF2E7D5B),
     WIDGETS("settings/widgets", R.string.page_widgets, R.string.page_widgets_sum, Icons.Outlined.Widgets, 0xFF3F51B5),
     EXTRAS("settings/extras", R.string.page_extras, R.string.page_extras_sum, Icons.Outlined.Bedtime, 0xFF5E4A8F),
     MOTION("settings/motion", R.string.page_motion, R.string.page_motion_sum, Icons.Outlined.Animation, 0xFF9C3F5E),
@@ -169,9 +171,9 @@ object S : SettingsRegistry() {
 
     // ---- Navigation ----
     val viewsOffered = add(Setting(
-        "views_offered", listOf("MONTH", "WEEK", "THREE", "DAY", "NDAYS", "AGENDA"), Codecs.words(listOf("MONTH", "WEEK", "THREE", "DAY", "NDAYS", "AGENDA", "YEAR")),
+        "views_offered", listOf("MONTH", "WEEK", "THREE", "DAY", "NDAYS", "AGENDA"), Codecs.words(listOf("MONTH", "WEEK", "THREE", "DAY", "NDAYS", "AGENDA", "YEAR", "DIAL")),
         Page.NAVIGATION.route, R.string.g_views, R.string.s_views_offered, level = SettingLevel.STANDARD,
-        control = Control.Multi(listOf("MONTH" to R.string.view_month, "WEEK" to R.string.view_week, "THREE" to R.string.view_three, "DAY" to R.string.view_day, "NDAYS" to R.string.s_ndays, "AGENDA" to R.string.view_agenda, "YEAR" to R.string.view_year)),
+        control = Control.Multi(listOf("MONTH" to R.string.view_month, "WEEK" to R.string.view_week, "THREE" to R.string.view_three, "DAY" to R.string.view_day, "NDAYS" to R.string.s_ndays, "AGENDA" to R.string.view_agenda, "YEAR" to R.string.view_year, "DIAL" to R.string.view_dial)),
     ))
     val showFab = toggle("show_fab", true, Page.NAVIGATION, R.string.g_button, R.string.s_show_fab)
     val fabSide = choice("fab_side", "end", listOf("end" to R.string.c_side_end, "start" to R.string.c_side_start, "center" to R.string.c_side_center), Page.NAVIGATION, R.string.g_button, R.string.s_fab_side, R.string.s_fab_side_sum, level = SettingLevel.STANDARD, visibleWhen = { this[showFab] })
@@ -196,6 +198,7 @@ object S : SettingsRegistry() {
 
     // ---- Phone calendars ----
     val deviceCalendars = toggle("device_calendars", true, Page.SYNC, R.string.g_phone, R.string.s_device_calendars, R.string.s_device_calendars_sum, portability = Portability.DEVICE)
+    val taskApps = add(Setting("task_apps", "", Codecs.word(null), Page.SYNC.route, R.string.g_phone, R.string.s_task_apps, R.string.s_task_apps_sum, control = Control.Custom, portability = Portability.DEVICE, level = SettingLevel.ADVANCED, visibleWhen = { false }))
     val birthdays = toggle("birthdays", false, Page.SYNC, R.string.g_phone, R.string.s_birthdays, R.string.s_birthdays_sum, portability = Portability.DEVICE)
     val foldDuplicates = toggle("fold_duplicates", true, Page.SYNC, R.string.g_phone, R.string.s_fold, R.string.s_fold_sum, level = SettingLevel.STANDARD)
     val deviceAlerts = choice(
@@ -204,6 +207,19 @@ object S : SettingsRegistry() {
     )
 
     // ---- Widgets ----
+    // Tasks, habits and countdowns
+    val tasksInViews = toggle("tasks_in_views", true, Page.TASKS, R.string.g_tasks, R.string.s_tasks_in_views, R.string.s_tasks_in_views_sum)
+    val doneTasksInViews = toggle("done_tasks_in_views", true, Page.TASKS, R.string.g_tasks, R.string.s_done_in_views, R.string.s_done_in_views_sum, visibleWhen = { this[tasksInViews] })
+    val doneKeep = choice("done_keep", "7", listOf("0" to R.string.c_done_hide, "1" to R.string.c_done_day, "7" to R.string.c_done_week, "all" to R.string.c_done_all), Page.TASKS, R.string.g_tasks, R.string.s_done_keep, level = SettingLevel.STANDARD)
+    val taskLength = stepper("task_length", 30, listOf(15, 30, 45, 60, 90, 120), Page.TASKS, R.string.g_tasks, R.string.s_task_length, R.string.s_task_length_sum) { "$it min" }
+    val taskBoard = toggle("task_board", false, Page.TASKS, R.string.g_tasks, R.string.s_task_board, R.string.s_task_board_sum, level = SettingLevel.ADVANCED)
+    val taskRemind = toggle("task_remind", true, Page.TASKS, R.string.g_tasks, R.string.s_task_remind, R.string.s_task_remind_sum, level = SettingLevel.STANDARD)
+    val habitMilestones = toggle("habit_milestones", true, Page.TASKS, R.string.g_habits, R.string.s_habit_milestones, R.string.s_habit_milestones_sum)
+    val habitHold = toggle("habit_hold", true, Page.TASKS, R.string.g_habits, R.string.s_habit_hold, R.string.s_habit_hold_sum, level = SettingLevel.STANDARD)
+    val habitDays = stepper("habit_days", 7, listOf(5, 7, 14), Page.TASKS, R.string.g_habits, R.string.s_habit_days) { "$it days" }
+    val countdownUnit = choice("countdown_unit", "auto", listOf("auto" to R.string.c_auto, "days" to R.string.c_days, "weeks" to R.string.c_weeks), Page.TASKS, R.string.g_countdowns, R.string.s_countdown_unit, level = SettingLevel.STANDARD)
+    val countdownPast = toggle("countdown_past", true, Page.TASKS, R.string.g_countdowns, R.string.s_countdown_past, R.string.s_countdown_past_sum, level = SettingLevel.ADVANCED)
+
     val widgetDays = stepper("widget_days", 7, listOf(1, 2, 3, 5, 7, 14, 30), Page.WIDGETS, R.string.g_widgets, R.string.s_widget_days, level = SettingLevel.BASIC) { if (it == 1) "1 day" else "$it days" }
     val widgetBackdrop = choice("widget_backdrop", "solid", listOf("solid" to R.string.c_solid, "translucent" to R.string.c_translucent, "none" to R.string.c_none), Page.WIDGETS, R.string.g_widgets, R.string.s_widget_backdrop)
     val widgetText = slider("widget_text", 13f, 10f..18f, 7, Page.WIDGETS, R.string.g_widgets, R.string.s_widget_text) { "%.0f sp".format(it) }

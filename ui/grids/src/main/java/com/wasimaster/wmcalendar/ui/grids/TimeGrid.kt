@@ -505,7 +505,7 @@ fun TimeGrid(
                     val a = if (carried) 0.35f else 1f
                     drawRoundRect(p.fill.copy(alpha = p.fill.alpha * a), Offset(x0, y), Size(x1 - x0, laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f))
                     p.border?.let { drawRoundRect(it, Offset(x0, y), Size(x1 - x0, laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f), style = Stroke(1.2.dp.toPx())) }
-                    val t = measurer.measure(b.instance.title, typo.labelMedium.copy(color = p.text.copy(alpha = a)), constraints = Constraints(maxWidth = (x1 - x0 - 8.dp.toPx()).toInt().coerceAtLeast(1)), overflow = TextOverflow.Ellipsis, maxLines = 1)
+                    val t = measurer.measure(chipTitle(b.instance, ""), typo.labelMedium.copy(color = p.text.copy(alpha = a)), constraints = Constraints(maxWidth = (x1 - x0 - 8.dp.toPx()).toInt().coerceAtLeast(1)), overflow = TextOverflow.Ellipsis, maxLines = 1)
                     drawText(t, topLeft = Offset(x0 + 5.dp.toPx(), y + (laneH - 3.dp.toPx() - t.size.height) / 2f))
                 }
                 val hidden = spanBars.count { it.lane >= lanes }
@@ -627,7 +627,7 @@ private fun DrawScope.drawBlock(
     val short = hgt < textStyle.fontSize.toPx() * 2.6f
     val title = buildString {
         p.instance.icon?.let { append(it).append(' ') }
-        append(p.instance.title.ifBlank { "(No title)" })
+        append(chipTitle(p.instance, "(No title)"))
         if (short) append("  ").append(time)
     }
     val deco = if (paint.strike) TextDecoration.LineThrough else null

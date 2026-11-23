@@ -88,6 +88,9 @@ object Phone {
                 account = context.getString(R.string.contacts),
             ),
         )
+        // OpenTasks and Tasks.org lists, for the apps connected under Calendars.
+        val apps = p[S.taskApps].split(",").mapNotNull { com.wasimaster.wmcalendar.platform.device.TaskApp.of(it.trim()) }.toSet()
+        if (apps.isNotEmpty() || store.accounts.value.any { it.kind == SourceKind.TASKS_PROVIDER }) runCatching { Wiring.taskApps(context).run(apps) }
     }
 
     /** Applies the reminders choice to every phone calendar. */

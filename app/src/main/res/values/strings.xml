@@ -733,4 +733,183 @@
     <string name="caldav_already">Already here as “%s”; added as a hidden copy</string>
     <string name="caldav_add">Add</string>
     <string name="caldav_added">Account added and synced</string>
+
+    <!-- Tasks -->
+    <string name="tasks_title">Tasks</string>
+    <string name="tasks_list_name">Tasks</string>
+    <string name="tasks_empty">Nothing to do. Type a task above to add it.</string>
+    <string name="tasks_overdue">Overdue</string>
+    <string name="tasks_week">This week</string>
+    <string name="tasks_later">Later</string>
+    <string name="tasks_someday">No date</string>
+    <string name="tasks_done">Done</string>
+    <string name="tasks_as_board">Show as a board</string>
+    <string name="tasks_as_list">Show as a list</string>
+    <string name="all_lists">All lists</string>
+    <string name="task_add_hint">Add a task</string>
+    <string name="task_hint">What needs doing?</string>
+    <string name="subtask_hint">Subtask</string>
+    <string name="untitled_task">Untitled task</string>
+    <string name="task_done">Done</string>
+    <string name="task_is_done">Done</string>
+    <string name="task_mark_done">Mark as done</string>
+    <string name="task_when">When</string>
+    <string name="task_list">List</string>
+    <string name="task_remind_me">Remind me</string>
+    <string name="task_completed">“%s” done</string>
+    <string name="task_next">“%s” done; it comes back next time</string>
+    <string name="task_reopened">“%s” not done</string>
+    <string name="task_started">“%s” in progress</string>
+    <string name="task_changed">“%s” changed</string>
+    <string name="task_deleted">“%s” deleted</string>
+    <string name="subtasks">Subtasks</string>
+    <string name="add_subtask">Add a subtask</string>
+    <string name="no_date">No date</string>
+    <string name="pick_date">Pick a date</string>
+    <string name="add_time">Add a time</string>
+    <string name="add">Add</string>
+    <string name="ok">OK</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+    <string name="yesterday">Yesterday</string>
+    <string name="repeat">Repeat</string>
+    <string name="repeat_monthly">Monthly</string>
+    <string name="priority">Priority</string>
+    <string name="priority_none">None</string>
+    <string name="priority_low">Low</string>
+    <string name="priority_medium">Medium</string>
+    <string name="priority_high">High</string>
+    <string name="board_todo">To do</string>
+    <string name="board_doing">Doing</string>
+    <string name="board_done">Done</string>
+    <string name="plan_in_calendar">Plan a time for it</string>
+
+    <!-- Planner -->
+    <string name="planner_title">Plan the day</string>
+    <string name="planner_to_plan">To plan (%d)</string>
+    <string name="planner_nothing">No tasks left to plan for this day.</string>
+    <string name="planner_fit">Fit into free time</string>
+    <string name="planner_day">The day</string>
+    <string name="planner_past">No free time left in working hours on this day.</string>
+    <string name="planner_gap">Free %1$s – %2$s · %3$s</string>
+    <string name="planner_gap_put">Put here: %1$s – %2$s · %3$s free</string>
+    <string name="planner_no_room">No free stretch is long enough. Shorten the task length in Settings, Tasks.</string>
+    <plurals name="planner_placed">
+        <item quantity="one">%d task planned</item>
+        <item quantity="other">%d tasks planned</item>
+    </plurals>
+
+    <!-- Habits -->
+    <string name="habits_title">Habits</string>
+    <string name="habits_empty">No habits yet. Add one to track it day by day.</string>
+    <string name="habits_show_archived">Show archived</string>
+    <string name="habits_hide_archived">Hide archived</string>
+    <string name="habit_new">New habit</string>
+    <string name="habit_edit">Edit habit</string>
+    <string name="habit_name">Name</string>
+    <string name="habit_icon">Emoji</string>
+    <string name="habit_how_often">How often</string>
+    <string name="habit_daily">Every day</string>
+    <string name="habit_on_days">On some days</string>
+    <string name="habit_times_week">Times a week</string>
+    <string name="habit_target">Check-ins a day</string>
+    <string name="habit_target_n">%d a day</string>
+    <string name="habit_best">best %d</string>
+    <string name="habit_check_in">Check in “%s”</string>
+    <string name="habit_checked">“%s” checked in</string>
+    <string name="habit_unchecked">“%s” taken back</string>
+    <string name="habit_deleted">“%s” deleted</string>
+    <string name="habit_archive">Archive</string>
+    <string name="habit_unarchive">Bring back</string>
+    <string name="habit_milestone">%d in a row</string>
+    <plurals name="streak_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="streak_weeks">
+        <item quantity="one">%d week</item>
+        <item quantity="other">%d weeks</item>
+    </plurals>
+    <plurals name="habit_per_week">
+        <item quantity="one">Once a week</item>
+        <item quantity="other">%d times a week</item>
+    </plurals>
+
+    <!-- Countdowns -->
+    <string name="countdowns_title">Countdowns</string>
+    <string name="countdowns_empty">No countdowns yet. Add one here, or from an event’s menu.</string>
+    <string name="countdown_new">New countdown</string>
+    <string name="countdown_edit">Edit countdown</string>
+    <string name="countdown_name">Name</string>
+    <string name="countdown_yearly">Every year</string>
+    <string name="countdown_yearly_sum">For birthdays and anniversaries: counts to the next one</string>
+    <string name="countdown_widget">Show on the widget</string>
+    <string name="countdown_to_this">Count down to this</string>
+    <string name="countdown_added">Countdown added</string>
+    <string name="countdown_deleted">“%s” deleted</string>
+    <string name="cd_today">today</string>
+    <string name="cd_minutes">minutes</string>
+    <string name="cd_min_short">min</string>
+    <string name="cd_weeks_days">weeks · days</string>
+    <string name="cd_ago">%s ago</string>
+    <plurals name="cd_days">
+        <item quantity="one">day</item>
+        <item quantity="other">days</item>
+    </plurals>
+    <plurals name="cd_weeks">
+        <item quantity="one">week</item>
+        <item quantity="other">weeks</item>
+    </plurals>
+
+    <!-- Settings: tasks, habits, countdowns -->
+    <string name="page_tasks">Tasks, habits and countdowns</string>
+    <string name="page_tasks_sum">Tasks in the calendar, done tasks, check-ins, streaks</string>
+    <string name="g_tasks">Tasks</string>
+    <string name="g_habits">Habits</string>
+    <string name="g_countdowns">Countdowns</string>
+    <string name="s_tasks_in_views">Tasks in the calendar</string>
+    <string name="s_tasks_in_views_sum">Dated tasks show on their day beside events</string>
+    <string name="s_done_in_views">Done tasks in the calendar</string>
+    <string name="s_done_in_views_sum">Keep ticked tasks on their day, struck through</string>
+    <string name="s_done_keep">Done tasks in the list</string>
+    <string name="c_done_hide">Hide at once</string>
+    <string name="c_done_day">For a day</string>
+    <string name="c_done_week">For a week</string>
+    <string name="c_done_all">Always</string>
+    <string name="s_task_length">Planned task length</string>
+    <string name="s_task_length_sum">How much time the planner gives each task</string>
+    <string name="s_task_board">Open tasks as a board</string>
+    <string name="s_task_board_sum">To do, doing and done side by side, instead of a list</string>
+    <string name="s_task_remind">Remind me of new tasks</string>
+    <string name="s_task_remind_sum">A task given a date starts with a reminder at that time</string>
+    <string name="s_habit_milestones">Mark streak milestones</string>
+    <string name="s_habit_milestones_sum">7, 30, 100 days and more, once each</string>
+    <string name="s_habit_hold">Hold to check in</string>
+    <string name="s_habit_hold_sum">The ring fills while held, so a brushed tap does not count</string>
+    <string name="s_habit_days">Days shown on each habit</string>
+    <string name="s_countdown_unit">Count in</string>
+    <string name="c_auto">Days, then weeks when far off</string>
+    <string name="c_days">Days</string>
+    <string name="c_weeks">Weeks</string>
+    <string name="s_countdown_past">Keep passed countdowns</string>
+    <string name="s_countdown_past_sum">Show how long ago they were, until deleted</string>
+    <string name="widget_tasks_desc">Today’s and overdue tasks, ticked from the home screen</string>
+    <string name="widget_countdown_desc">Days left to your next countdown</string>
+    <string name="widget_habits_desc">Today’s habits, checked in with a tap</string>
+    <string name="widget_no_tasks">Nothing due</string>
+    <plurals name="widget_days_left">
+        <item quantity="one">%d day to go</item>
+        <item quantity="other">%d days to go</item>
+    </plurals>
+    <string name="task_apps">Task apps</string>
+    <string name="task_app_sum">Show %s’s lists here as task lists; ticks and changes go back to it</string>
+    <string name="task_app_refused">%s did not allow access to its tasks</string>
+    <string name="s_task_apps">Task apps</string>
+    <string name="s_task_apps_sum">OpenTasks and Tasks.org lists shown here</string>
+    <string name="view_dial">Day dial</string>
+    <string name="dial_desc">%1$s on a 24-hour dial, %2$d timed events</string>
+    <plurals name="dial_events">
+        <item quantity="one">%d event</item>
+        <item quantity="other">%d events</item>
+    </plurals>
 </resources>

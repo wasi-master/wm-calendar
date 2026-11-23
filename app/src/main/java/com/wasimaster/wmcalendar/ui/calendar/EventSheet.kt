@@ -82,6 +82,7 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Delete
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Edit
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Group
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.History
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.HourglassEmpty
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Share
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.LocationOn
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.MoreVert
@@ -137,6 +138,7 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
     var moveMenu by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    var taskSheet by remember { mutableStateOf(false) }
     val use24 = Looks.use24h(context, host.prefs)
     val color = Color(i.color)
 
@@ -208,6 +210,18 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                             val summary = (i.title.ifBlank { context.getString(R.string.no_title) }) + "\n" + timeRange(i, use24) + (if (i.location.isNotBlank()) "\n" + i.location else "")
                             scope.launch { com.wasimaster.wmcalendar.ui.files.Files.shareSeries(context, host.store, i.masterId, summary) }
                         })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.countdown_to_this)) }, leadingIcon = { Icon(Icons.Outlined.HourglassEmpty, null) }, onClick = {
+                            more = false
+                            val m = master
+                            host.store.countdowns.save(
+                                com.wasimaster.wmcalendar.engine.Countdown(
+                                    title = i.title.ifBlank { context.getString(R.string.no_title) }, target = i.startLocal, allDay = i.allDay, color = i.color,
+                                    icon = i.icon, yearly = m?.rules?.firstOrNull()?.freq == com.wasimaster.wmsuite.calendar.Freq.YEARLY, itemUid = m?.uid,
+                                ),
+                            )
+                            com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context)
+                            host.say(context.getString(R.string.countdown_added))
+                        })
                         DropdownMenuItem(text = { Text(stringResource(R.string.history)) }, leadingIcon = { Icon(Icons.Outlined.History, null) }, onClick = {
                             more = false
                             master?.uid?.let(onHistory)
@@ -231,9 +245,15 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
             item?.attendees?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Group, a.joinToString("\n") { it.label }) }
             item?.description?.takeIf { it.isNotBlank() }?.let { Line(Icons.Outlined.Notes, it) }
             if (i.readOnly) Text(stringResource(R.string.read_only), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            if (i.isTask && !i.readOnly) master?.let { m ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    com.wasimaster.wmcalendar.ui.tasks.TaskCheck(m.isDone, color, { com.wasimaster.wmcalendar.ui.tasks.toggleTask(host, m); onDismiss() })
+                    Text(stringResource(if (m.isDone) R.string.task_is_done else R.string.task_mark_done), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!i.readOnly) {
-                    FilledTonalButton(onClick = { onEdit(i) }, modifier = Modifier.weight(1f)) {
+                    FilledTonalButton(onClick = { if (i.isTask) taskSheet = true else onEdit(i) }, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.edit))
@@ -253,6 +273,7 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
             }
         }
     }
+    if (taskSheet) com.wasimaster.wmcalendar.ui.tasks.TaskSheet(com.wasimaster.wmcalendar.ui.tasks.TaskTarget.Edit(i.masterId), onDismiss = { taskSheet = false; onDismiss() }, onOpenSubtask = {})
     if (deleting) {
         ScopeDialog(i.masterId, i.key.occurrence, edited = null, deleting = true, onPick = { s -> deleting = false; delete(s) }, onCancel = { deleting = false })
     }

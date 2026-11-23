@@ -107,6 +107,9 @@ object WidgetKit {
         runCatching { TodayWidget().updateAll(context) }
         runCatching { NextWidget().updateAll(context) }
         runCatching { MonthWidget().updateAll(context) }
+        runCatching { TasksWidget().updateAll(context) }
+        runCatching { CountdownWidget().updateAll(context) }
+        runCatching { HabitsWidget().updateAll(context) }
     }
 
     fun eventColor(i: Instance) = ColorProvider(Color(i.color))

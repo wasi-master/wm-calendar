@@ -61,6 +61,18 @@ class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefSto
         }
     }
 
+    /** Shows [text] with an Undo that runs [undo]; for what the journal does not hold (habits, countdowns). */
+    fun sayUndo(text: String, undo: () -> Unit) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = withTimeoutOrNull(prefs[S.undoSeconds] * 1000L) {
+                snackbar.showSnackbar(text, context.getString(R.string.undo), withDismissAction = true, duration = SnackbarDuration.Indefinite)
+            }
+            if (result == null) snackbar.currentSnackbarData?.dismiss()
+            if (result == SnackbarResult.ActionPerformed) undo()
+        }
+    }
+
     fun say(text: String) {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()

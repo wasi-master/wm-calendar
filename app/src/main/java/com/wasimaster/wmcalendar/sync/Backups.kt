@@ -37,11 +37,13 @@ data class BackupContents(
     val calendars: List<Pair<BackupCalendar, IcsCalendar>>,
     val subscriptions: List<BackupCalendar>,
     val settings: String?,
+    val habits: List<Pair<com.wasimaster.wmcalendar.engine.Habit, Map<java.time.LocalDate, Int>>> = emptyList(),
+    val countdowns: List<com.wasimaster.wmcalendar.engine.Countdown> = emptyList(),
 ) {
     val events: Int get() = calendars.sumOf { it.second.series.size }
 }
 
-data class BackupCalendar(val name: String, val color: Int, val url: String? = null)
+data class BackupCalendar(val name: String, val color: Int, val url: String? = null, val tasks: Boolean = false)
 
 /**
  * Backups: one zip holding each calendar of this phone as a standard .ics file, the
@@ -73,7 +75,7 @@ object Backups {
                     zip.putNextEntry(ZipEntry(file))
                     zip.write(IcsCodec.encode(store.exportSeries(listOf(c.id)), c.title, c.shownColor).toByteArray())
                     zip.closeEntry()
-                    add(buildJsonObject { put("file", file); put("name", c.title); put("color", c.shownColor) })
+                    add(buildJsonObject { put("file", file); put("name", c.title); put("color", c.shownColor); put("type", c.type.name) })
                 }
             }
             val subList = buildJsonArray {
@@ -81,6 +83,25 @@ object Backups {
             }
             zip.putNextEntry(ZipEntry("settings.json"))
             zip.write(prefs.exportJson().toString().toByteArray())
+            zip.closeEntry()
+            // Habits with every check-in, and countdowns: plain JSON beside the calendars.
+            zip.putNextEntry(ZipEntry("habits.json"))
+            zip.write(buildJsonArray {
+                val log = store.habits.log.value
+                for (h in store.habits.habits.value) add(buildJsonObject {
+                    put("name", h.name); h.icon?.let { put("icon", it) }; put("color", h.color); put("schedule", h.schedule.encode()); put("target", h.target)
+                    put("archived", h.archived); put("created", h.created.toString())
+                    put("log", buildJsonObject { log[h.id].orEmpty().forEach { (d, c) -> put(d.toString(), c) } })
+                })
+            }.toString().toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("countdowns.json"))
+            zip.write(buildJsonArray {
+                for (c in store.countdowns.all.value) add(buildJsonObject {
+                    put("title", c.title); put("target", c.target.toString()); put("allDay", c.allDay); put("color", c.color); c.icon?.let { put("icon", it) }
+                    put("yearly", c.yearly); c.itemUid?.let { put("item", it) }; put("widget", c.showOnWidget)
+                })
+            }.toString().toByteArray())
             zip.closeEntry()
             zip.putNextEntry(ZipEntry("manifest.json"))
             zip.write(buildJsonObject {
@@ -123,7 +144,36 @@ object Backups {
         if ((manifest["format"] as? JsonPrimitive)?.contentOrNull != "wmcalendar-backup") return null
         fun cal(o: JsonObject) = BackupCalendar(
             (o["name"] as? JsonPrimitive)?.contentOrNull ?: "", (o["color"] as? JsonPrimitive)?.intOrNull ?: 0xFF1E5BC6.toInt(), (o["url"] as? JsonPrimitive)?.contentOrNull,
+            tasks = (o["type"] as? JsonPrimitive)?.contentOrNull == "TASKS",
         )
+        fun str(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
+        fun bool(o: JsonObject, k: String, d: Boolean) = str(o, k)?.toBooleanStrictOrNull() ?: d
+        val habits = files["habits.json"]?.let { b ->
+            runCatching {
+                Json.parseToJsonElement(String(b)).jsonArray.mapNotNull { el ->
+                    val o = el.jsonObject
+                    val h = com.wasimaster.wmcalendar.engine.Habit(
+                        name = str(o, "name") ?: return@mapNotNull null, icon = str(o, "icon"), color = str(o, "color")?.toIntOrNull() ?: 0xFF1E5BC6.toInt(),
+                        schedule = com.wasimaster.wmcalendar.engine.HabitSchedule.decode(str(o, "schedule") ?: "daily"), target = str(o, "target")?.toIntOrNull() ?: 1,
+                        archived = bool(o, "archived", false), created = str(o, "created")?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } ?: java.time.LocalDate.now(),
+                    )
+                    val log = (o["log"] as? JsonObject)?.entries?.mapNotNull { (d, v) -> runCatching { java.time.LocalDate.parse(d) to (v as JsonPrimitive).content.toInt() }.getOrNull() }?.toMap().orEmpty()
+                    h to log
+                }
+            }.getOrNull()
+        }.orEmpty()
+        val countdowns = files["countdowns.json"]?.let { b ->
+            runCatching {
+                Json.parseToJsonElement(String(b)).jsonArray.mapNotNull { el ->
+                    val o = el.jsonObject
+                    com.wasimaster.wmcalendar.engine.Countdown(
+                        title = str(o, "title") ?: return@mapNotNull null, target = str(o, "target")?.let { runCatching { java.time.LocalDateTime.parse(it) }.getOrNull() } ?: return@mapNotNull null,
+                        allDay = bool(o, "allDay", true), color = str(o, "color")?.toIntOrNull() ?: 0xFF1E5BC6.toInt(), icon = str(o, "icon"), yearly = bool(o, "yearly", false),
+                        itemUid = str(o, "item"), showOnWidget = bool(o, "widget", true),
+                    )
+                }
+            }.getOrNull()
+        }.orEmpty()
         val calendars = (manifest["calendars"] as? JsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
             val o = el.jsonObject
             val file = (o["file"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
@@ -135,6 +185,8 @@ object Backups {
             calendars = calendars,
             subscriptions = (manifest["subscriptions"] as? JsonArray ?: JsonArray(emptyList())).map { cal(it.jsonObject) }.filter { !it.url.isNullOrBlank() },
             settings = files["settings.json"]?.let { String(it) },
+            habits = habits,
+            countdowns = countdowns,
         )
     }.getOrNull()
 
@@ -148,7 +200,10 @@ object Backups {
         for ((meta, cal) in b.calendars) {
             val existing = store.collections.value.firstOrNull { it.source == SourceKind.LOCAL && it.title == meta.name }
             val id = existing?.id ?: store.saveCollection(
-                Collection(accountId = store.localAccount(context.getString(com.wasimaster.wmcalendar.R.string.starter_account)), source = SourceKind.LOCAL, name = meta.name, color = meta.color),
+                Collection(
+                    accountId = store.localAccount(context.getString(com.wasimaster.wmcalendar.R.string.starter_account)), source = SourceKind.LOCAL, name = meta.name, color = meta.color,
+                    type = if (meta.tasks) com.wasimaster.wmcalendar.engine.CollectionType.TASKS else com.wasimaster.wmcalendar.engine.CollectionType.EVENTS,
+                ),
                 actor = "restore",
             )
             added += store.import(id, cal.series, ImportMode.SKIP_EXISTING, "Restore “${meta.name}”", actor = "restore").first.added
@@ -161,6 +216,14 @@ object Backups {
                 runCatching { IcsSubscriptions.add(store, IcsSubscriptions.probe(OkHttp(), url, ZoneId.systemDefault()), sub.name, sub.color, IcsSubscriptions.DEFAULT_REFRESH, remind = false) }
             }
         }
+        // A habit or countdown already here by the same name stays as it is.
+        val habitStore = store.habits
+        for ((h, log) in b.habits) {
+            if (habitStore.habits.value.any { it.name == h.name }) continue
+            val id = habitStore.save(h)
+            log.forEach { (d, c) -> habitStore.set(id, d, c) }
+        }
+        for (c in b.countdowns) if (store.countdowns.all.value.none { it.title == c.title && it.target == c.target }) store.countdowns.save(c)
         if (settings) b.settings?.let { runCatching { Wiring.prefs(context).importJson(it) } }
         return added
     }

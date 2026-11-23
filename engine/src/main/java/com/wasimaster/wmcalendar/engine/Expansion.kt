@@ -69,6 +69,8 @@ object Expansion {
     }
 
     private fun build(master: Item, item: Item, start: TimeSpec, end: TimeSpec, occurrence: LocalDateTime, collection: Collection, viewZone: ZoneId): Instance? {
+        // A task with no date is in the task list only, not on any day.
+        if (item.isTask && Tasks.NO_DATE in item.extra) return null
         val s = start.instant(viewZone)
         var e = end.instant(viewZone)
         if (e < s) e = s

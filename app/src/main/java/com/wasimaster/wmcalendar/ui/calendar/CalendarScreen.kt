@@ -40,6 +40,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Checklist
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Schedule
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.HourglassEmpty
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.LocalFireDepartment
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -97,7 +101,7 @@ import java.util.Locale
 /** The views the calendar can show. Day, 3-day, N-day and Week are one grid at different widths. */
 enum class ViewKind(val label: Int) {
     MONTH(R.string.view_month), WEEK(R.string.view_week), THREE(R.string.view_three), DAY(R.string.view_day),
-    NDAYS(R.string.s_ndays), AGENDA(R.string.view_agenda), YEAR(R.string.view_year);
+    NDAYS(R.string.s_ndays), AGENDA(R.string.view_agenda), YEAR(R.string.view_year), DIAL(R.string.view_dial);
 
     val isGrid get() = this == WEEK || this == THREE || this == DAY || this == NDAYS
 
@@ -117,6 +121,7 @@ enum class ViewKind(val label: Int) {
             DAY -> Icons.Outlined.ViewDay
             AGENDA -> Icons.Outlined.ViewAgenda
             YEAR -> Icons.Outlined.DateRange
+            DIAL -> Icons.Outlined.Schedule
         }
 
     companion object {
@@ -306,6 +311,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                             onNew = { d -> onEdit(EditorTarget.New(nextSlot(d, host.now), nextSlot(d, host.now).plusMinutes(p[S.defaultLength].toLong()), false)) },
                             onOpen = { detail = it },
                         )
+                        "DIAL" -> DialView(day = selectedDate, onDay = { selected = it.toString() }, onOpen = { detail = it })
                         "AGENDA" -> AgendaView(anchor = selectedDate, onOpen = { detail = it }, onVisibleMonth = { shownMonth = it })
                         "YEAR" -> YearView(year = selectedDate.year, onPickMonth = { m ->
                             selected = m.atDay(1).toString()
@@ -406,6 +412,15 @@ private fun Drawer(current: ViewKind, offered: List<ViewKind>, onView: (ViewKind
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
+            HorizontalDivider(Modifier.padding(vertical = 12.dp, horizontal = 28.dp))
+            for ((route, label, icon) in listOf(
+                Triple("tasks", R.string.tasks_title, Icons.Outlined.Checklist),
+                Triple("habits", R.string.habits_title, Icons.Outlined.LocalFireDepartment),
+                Triple("countdowns", R.string.countdowns_title, Icons.Outlined.HourglassEmpty),
+            )) NavigationDrawerItem(
+                label = { Text(stringResource(label)) }, icon = { Icon(icon, null) }, selected = false,
+                onClick = { open(route) }, modifier = Modifier.padding(horizontal = 12.dp),
+            )
             HorizontalDivider(Modifier.padding(vertical = 12.dp, horizontal = 28.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.calendars), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))

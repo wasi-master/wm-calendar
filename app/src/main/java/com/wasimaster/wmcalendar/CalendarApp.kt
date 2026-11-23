@@ -51,6 +51,8 @@ class CalendarApp : Application() {
             runCatching { store.accountStore.sweepUnfinished() }
             Jobs.schedule(this@CalendarApp)
             store.foldDuplicates = prefs[S.foldDuplicates]
+            store.tasksInViews = prefs[S.tasksInViews]
+            store.doneTasksInViews = prefs[S.doneTasksInViews]
             Phone.start(this@CalendarApp)
             com.wasimaster.wmcalendar.widgets.WidgetClock.start(this@CalendarApp)
             com.wasimaster.wmcalendar.weather.Weather.load(this@CalendarApp)
@@ -97,6 +99,12 @@ object Wiring {
 
     @Volatile private var engine: SyncEngine? = null
     @Volatile private var mirror: DeviceMirror? = null
+
+    @Volatile private var taskMirror: com.wasimaster.wmcalendar.platform.device.TaskAppMirror? = null
+
+    fun taskApps(context: Context) = taskMirror ?: synchronized(this) {
+        taskMirror ?: com.wasimaster.wmcalendar.platform.device.TaskAppMirror(context.applicationContext, store(context)).also { taskMirror = it }
+    }
 
     fun mirror(context: Context): DeviceMirror = mirror ?: synchronized(this) {
         mirror ?: DeviceMirror(context.applicationContext, store(context)).also { mirror = it }
