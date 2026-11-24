@@ -1,12 +1,13 @@
 package com.wasimaster.wmcalendar.ui
 
+import androidx.activity.BackEventCompat
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.navigation.NamedNavArgument
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -156,18 +161,34 @@ private fun Graph() {
       androidx.compose.runtime.CompositionLocalProvider(com.wasimaster.wmcalendar.ui.settings.LocalSettingsOpen provides { route: String -> nav.navigate(route) }) {
         NavHost(
             nav, startDestination = start,
-            enterTransition = { slideInHorizontally(tween(ms)) { it / 8 } + fadeIn(tween(ms)) },
-            exitTransition = { fadeOut(tween(ms / 2)) + scaleOut(tween(ms), targetScale = 0.97f) },
-            popEnterTransition = { fadeIn(tween(ms)) + scaleIn(tween(ms), initialScale = 0.97f) },
-            popExitTransition = { slideOutHorizontally(tween(ms)) { it / 8 } + fadeOut(tween(ms / 2)) },
+            // Push and pop mirror each other, so going back looks like the
+            // opening played backwards: the new screen slides in from the right
+            // while the one underneath eases left and dims.
+            enterTransition = { slideInHorizontally(tween(ms)) { it / 4 } + fadeIn(tween(ms)) },
+            exitTransition = { slideOutHorizontally(tween(ms)) { -it / 12 } + fadeOut(tween(ms), targetAlpha = 0.6f) },
+            popEnterTransition = { slideInHorizontally(tween(ms)) { -it / 12 } + fadeIn(tween(ms), initialAlpha = 0.6f) },
+            popExitTransition = { slideOutHorizontally(tween(ms)) { it / 4 } + fadeOut(tween(ms)) },
+            // Used only while the back gesture is in progress. The defaults shrink
+            // the leaving screen and ignore the pop transitions above; these play
+            // the opening slide in reverse instead. Linear, so it follows the finger.
+            predictivePopEnterTransition = { edge ->
+                val dir = if (edge == BackEventCompat.EDGE_RIGHT) 1 else -1
+                slideInHorizontally(tween(ms, easing = LinearEasing)) { dir * it / 12 } +
+                    fadeIn(tween(ms, easing = LinearEasing), initialAlpha = 0.6f)
+            },
+            predictivePopExitTransition = { edge ->
+                val dir = if (edge == BackEventCompat.EDGE_RIGHT) -1 else 1
+                slideOutHorizontally(tween(ms, easing = LinearEasing)) { dir * it / 3 } +
+                    fadeOut(tween(ms / 2, delayMillis = ms / 2, easing = LinearEasing))
+            },
         ) {
-            composable("calendar") {
+            page("calendar") {
                 CalendarScreen(
                     open = { route -> nav.navigate(route) },
                     onEdit = { target -> nav.navigate(target.route()) },
                 )
             }
-            composable(
+            page(
                 "editor?master={master}&occ={occ}&start={start}&end={end}&allDay={allDay}&prefill={prefill}",
                 arguments = listOf(
                     navArgument("master") { type = NavType.LongType; defaultValue = 0L },
@@ -187,61 +208,74 @@ private fun Graph() {
                 }
                 EditorScreen(target, onDone = { nav.popBackStack() })
             }
-            composable("welcome") {
+            page("welcome") {
                 WelcomeScreen(onDone = { nav.navigate("calendar") { popUpTo("welcome") { inclusive = true } } })
             }
-            composable("tasks") { com.wasimaster.wmcalendar.ui.tasks.TasksScreen(onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
-            composable("planner?task={task}", arguments = listOf(navArgument("task") { type = NavType.LongType; defaultValue = 0L })) { e ->
+            page("tasks") { com.wasimaster.wmcalendar.ui.tasks.TasksScreen(onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
+            page("planner?task={task}", arguments = listOf(navArgument("task") { type = NavType.LongType; defaultValue = 0L })) { e ->
                 com.wasimaster.wmcalendar.ui.tasks.PlannerScreen(e.arguments?.getLong("task")?.takeIf { it != 0L }, onBack = { nav.popBackStack() })
             }
-            composable("quickadd?text={text}", arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
+            page("quickadd?text={text}", arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
                 com.wasimaster.wmcalendar.ui.editor.QuickAddScreen(e.arguments?.getString("text").orEmpty(), onBack = { nav.popBackStack() }, onMore = { nav.popBackStack() })
             }
-            composable("insights") {
+            page("insights") {
                 com.wasimaster.wmcalendar.ui.insights.InsightsScreen(onBack = { nav.popBackStack() }, onOpen = { i ->
                     host.openRequest = i
                     com.wasimaster.wmcalendar.ui.calendar.TodaySignal.bump(i.startDay)
                     nav.popBackStack("calendar", inclusive = false)
                 })
             }
-            composable("free") { com.wasimaster.wmcalendar.ui.insights.FreeScreen(onBack = { nav.popBackStack() }) }
-            composable("zones") {
+            page("free") { com.wasimaster.wmcalendar.ui.insights.FreeScreen(onBack = { nav.popBackStack() }) }
+            page("zones") {
                 com.wasimaster.wmcalendar.ui.insights.ZonesScreen(onBack = { nav.popBackStack() }, onNew = { t ->
                     nav.navigate(EditorTarget.New(t, t.plusMinutes(host.prefs[S.defaultLength].toLong()), false).route())
                 })
             }
-            composable("places") {
+            page("places") {
                 com.wasimaster.wmcalendar.ui.insights.PlacesScreen(onBack = { nav.popBackStack() }, onOpen = { i ->
                     if (!nav.popBackStack("calendar", inclusive = false)) nav.navigate("calendar")
                     host.openRequest = i
                 })
             }
-            composable("apps") { com.wasimaster.wmcalendar.bridge.AppsScreen(onBack = { nav.popBackStack() }) }
-            composable("keys") { com.wasimaster.wmcalendar.ui.calendar.KeysScreen(onBack = { nav.popBackStack() }) }
-            composable("invites") { com.wasimaster.wmcalendar.ui.invites.InvitationsScreen(onBack = { nav.popBackStack() }) }
-            composable("ai") { com.wasimaster.wmcalendar.ui.editor.AiScreen(onBack = { nav.popBackStack() }) }
-            composable("habits") { com.wasimaster.wmcalendar.ui.habits.HabitsScreen(onBack = { nav.popBackStack() }) }
-            composable("countdowns") { com.wasimaster.wmcalendar.ui.countdowns.CountdownsScreen(onBack = { nav.popBackStack() }) }
-            composable("google") { com.wasimaster.wmcalendar.ui.files.OnlineScreen(com.wasimaster.wmcalendar.sync.Online.GOOGLE, onBack = { nav.popBackStack() }) }
-            composable("microsoft") { com.wasimaster.wmcalendar.ui.files.OnlineScreen(com.wasimaster.wmcalendar.sync.Online.MICROSOFT, onBack = { nav.popBackStack() }) }
-            composable("caldav") { com.wasimaster.wmcalendar.ui.files.CalDavScreen(onBack = { nav.popBackStack() }) }
-            composable("health") { HealthScreen(onBack = { nav.popBackStack() }) }
-            composable("theme") { com.wasimaster.wmcalendar.ui.theme.ThemeStudio(onBack = { nav.popBackStack() }) }
-            composable("search") {
+            page("apps") { com.wasimaster.wmcalendar.bridge.AppsScreen(onBack = { nav.popBackStack() }) }
+            page("keys") { com.wasimaster.wmcalendar.ui.calendar.KeysScreen(onBack = { nav.popBackStack() }) }
+            page("invites") { com.wasimaster.wmcalendar.ui.invites.InvitationsScreen(onBack = { nav.popBackStack() }) }
+            page("ai") { com.wasimaster.wmcalendar.ui.editor.AiScreen(onBack = { nav.popBackStack() }) }
+            page("habits") { com.wasimaster.wmcalendar.ui.habits.HabitsScreen(onBack = { nav.popBackStack() }) }
+            page("countdowns") { com.wasimaster.wmcalendar.ui.countdowns.CountdownsScreen(onBack = { nav.popBackStack() }) }
+            page("google") { com.wasimaster.wmcalendar.ui.files.OnlineScreen(com.wasimaster.wmcalendar.sync.Online.GOOGLE, onBack = { nav.popBackStack() }) }
+            page("microsoft") { com.wasimaster.wmcalendar.ui.files.OnlineScreen(com.wasimaster.wmcalendar.sync.Online.MICROSOFT, onBack = { nav.popBackStack() }) }
+            page("caldav") { com.wasimaster.wmcalendar.ui.files.CalDavScreen(onBack = { nav.popBackStack() }) }
+            page("health") { HealthScreen(onBack = { nav.popBackStack() }) }
+            page("theme") { com.wasimaster.wmcalendar.ui.theme.ThemeStudio(onBack = { nav.popBackStack() }) }
+            page("search") {
                 val host = LocalHost.current
                 SearchScreen(onBack = { nav.popBackStack() }, onOpen = { host.openRequest = it; nav.popBackStack() })
             }
-            composable("calendars") { CalendarsScreen(onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
-            composable("import") { ImportScreen(onBack = { nav.popBackStack() }) }
-            composable("subscribe") { SubscribeScreen(onBack = { nav.popBackStack() }) }
-            composable("sync") { SyncHealthScreen(onBack = { nav.popBackStack() }, onSubscribe = { nav.navigate("subscribe") }) }
-            composable("history/{uid}") { e -> HistoryScreen(e.arguments?.getString("uid").orEmpty(), onBack = { nav.popBackStack() }) }
-            composable("settings") { SettingsHome(open = { nav.navigate(it) }, onBack = { nav.popBackStack() }) }
-            composable("settings/search") { SettingsSearchScreen(open = { nav.navigate(it) }, onBack = { nav.popBackStack() }) }
-            for (page in Page.entries) composable(page.route) { SettingsPageScreen(page, onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
+            page("calendars") { CalendarsScreen(onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
+            page("import") { ImportScreen(onBack = { nav.popBackStack() }) }
+            page("subscribe") { SubscribeScreen(onBack = { nav.popBackStack() }) }
+            page("sync") { SyncHealthScreen(onBack = { nav.popBackStack() }, onSubscribe = { nav.navigate("subscribe") }) }
+            page("history/{uid}") { e -> HistoryScreen(e.arguments?.getString("uid").orEmpty(), onBack = { nav.popBackStack() }) }
+            page("settings") { SettingsHome(open = { nav.navigate(it) }, onBack = { nav.popBackStack() }) }
+            page("settings/search") { SettingsSearchScreen(open = { nav.navigate(it) }, onBack = { nav.popBackStack() }) }
+            for (p in Page.entries) page(p.route) { SettingsPageScreen(p, onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
         }
       }
     }
+}
+
+/**
+ * A destination on its own opaque surface. Drawn straight onto the shared root
+ * surface, a sliding screen would move its text but not its backdrop, and the
+ * background would show up only once the animation ended.
+ */
+private fun NavGraphBuilder.page(
+    route: String,
+    arguments: List<NamedNavArgument> = emptyList(),
+    content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit,
+) = composable(route, arguments) { entry ->
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) { content(entry) }
 }
 
 /** A date as a route argument. */
