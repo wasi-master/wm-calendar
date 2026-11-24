@@ -1,9 +1,39 @@
-WM Calendar shows your events by day, week, month, year or as a list, and keeps them on your phone. It works with no account at all, and it can also sync with the phone's own calendars, CalDAV servers such as Nextcloud, iCloud and Fastmail, Google Calendar and Outlook.
+WM Calendar is a free, open-source calendar for Android that keeps your events on your phone. It works with no account at all, and it can also sync with the phone's own calendars, Google Calendar, Outlook and any CalDAV server such as Nextcloud, iCloud or Fastmail. There are no ads and no tracking.
 
-Type an event the way you would say it, such as "Lunch with Sam tomorrow at 1", and it is read on the phone in English, German, Spanish or French. Reminders come from the app itself, with a health check that shows any that arrived late or not at all. Repeating events ask which occurrences a change covers before making it, and every change can be undone.
+EVERY VIEW YOU NEED
 
-It also has tasks, habits and countdowns, invitations you can answer or block, weather and public holidays in the month view, insights into where the time went, widgets and Quick Settings tiles. With a keyboard or mouse there are shortcuts, a command palette and right-click menus. Themes, views and most other things can be changed in Settings.
+Month, week, three days, day, schedule and year, with a small month above the day's events when you want both. Pinch to move between them or to change the hour height. The day dial draws a day's events as arcs on a 24-hour clock. Drag an event to move it, drag its edge to change its length, and long-press an empty hour to make one there.
 
-It says what a sync changed while you were away and can show the calendar as it was before any change. A run of back-to-back events moves together, reminders carry Join, Dial in and Running late buttons, and searches understand "last year" or "in March". Free times can be shared as text in someone else's time zone.
+TYPE IT THE WAY YOU'D SAY IT
 
-Open source under the MIT licence. No ads, no tracking.
+Quick add reads "Lunch with Sam tomorrow at 1 for an hour at Café Luna" or "Standup every weekday at 9:30" in English, German, Spanish or French, on the phone, with nothing sent anywhere. The words it understood light up as you type. With no time given, it offers the next free stretch in your working hours.
+
+REMINDERS THAT RING
+
+WM Calendar rings its own reminders instead of leaving them to the system, and a reminder is never rung twice. Reminder Health finds every phone setting that could silence or delay one and opens the screen that fixes it. A reminder can be a notification, an alarm that rings until answered, or a full-screen alarm.
+
+TASKS, HABITS AND COUNTDOWNS
+
+Tasks with dates, priorities, subtasks and repeats show on their day in every view, as a list or as a board. Plan the day fits tasks into the free time between events. Habits keep a streak, daily, on some days or a few times a week. Countdowns run to trips, deadlines and dates that come round every year. Lists from OpenTasks and Tasks.org can show here too.
+
+INVITATIONS, WITHOUT THE SPAM
+
+Answer yes, maybe or no and the reply goes back the way the invitation came. Invitations from strangers can be held back until you look at them, and a sender can be blocked without telling them anything.
+
+SAFE CHANGES
+
+A change to a repeating event asks which occurrences it covers and says how many first. Every change can be undone, each event keeps its own history, and Look back shows the calendar as it was before any change. After a sync, one line says what moved while you were away.
+
+SYNC WHERE YOU WANT
+
+Calendars from the phone's accounts, Google Calendar and Google Tasks, Outlook.com and Microsoft 365, CalDAV accounts, subscriptions to webcal links, and .ics files. Passwords and sign-in tokens are encrypted on the phone and left out of backups. Backups are plain .ics files in a zip, so they open in any calendar app.
+
+MAKE IT YOURS
+
+A theme studio with ready-made looks, any accent colour, true black, typefaces and corner shapes, saved as .wmtheme files to share. Seven home-screen widgets, two Quick Settings tiles, keyboard shortcuts, a command palette and right-click menus. Weather from Open-Meteo and public holidays for any country, both optional.
+
+PRIVATE BY DEFAULT
+
+No account is needed and nothing is collected. The weather sends only the coordinates of the place you choose, never your location. AI reading of quick add is off unless you turn it on with a model of your choice.
+
+WM Calendar is part of the WM Suite, with WM Keyboard and WM Pass. Open source under the MIT licence: https://github.com/wasi-master/wm-calendar
