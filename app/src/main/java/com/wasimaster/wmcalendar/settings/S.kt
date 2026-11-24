@@ -151,7 +151,7 @@ object S : SettingsRegistry() {
     val chipText = slider("chip_text", 11.5f, 9f..15f, 11, Page.MONTH, R.string.g_chips, R.string.s_chip_text) { "%.1f sp".format(it) }
     val chipLines = stepper("chip_lines", 1, listOf(1, 2, 3), Page.MONTH, R.string.g_chips, R.string.s_chip_lines) { it.toString() }
     val monthTimes = toggle("month_times", false, Page.MONTH, R.string.g_chips, R.string.s_month_times, level = SettingLevel.STANDARD)
-    val dimPast = toggle("dim_past", true, Page.MONTH, R.string.g_chips, R.string.s_dim_past, level = SettingLevel.STANDARD)
+    val dimPast = toggle("dim_past", false, Page.MONTH, R.string.g_chips, R.string.s_dim_past, level = SettingLevel.STANDARD)
     val otherMonth = toggle("other_month_days", true, Page.MONTH, R.string.g_cells, R.string.s_other_month, level = SettingLevel.STANDARD)
     val tintWeekends = toggle("tint_weekends", false, Page.MONTH, R.string.g_cells, R.string.s_tint_weekends, level = SettingLevel.STANDARD)
     val sixWeeks = toggle("six_weeks", true, Page.MONTH, R.string.g_cells, R.string.s_six_weeks, R.string.s_six_weeks_sum, level = SettingLevel.ADVANCED)

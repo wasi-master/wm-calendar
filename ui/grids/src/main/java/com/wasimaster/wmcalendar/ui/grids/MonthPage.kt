@@ -71,7 +71,6 @@ fun WeekdayHeader(firstDay: DayOfWeek, weekend: Set<DayOfWeek>, gutter: Boolean,
                 fontWeight = if (d == highlight) FontWeight.Bold else FontWeight.Medium,
                 color = when {
                     d == highlight -> cal.today
-                    d in weekend -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
             )
@@ -212,8 +211,9 @@ internal class MonthGeometry(val width: Float, val height: Float, val rows: Int,
     val cellW = (width - gutter) / 7f
     val rowH = height / rows
     val numberH = with(density) { 25.dp.toPx() }
-    val laneH = with(density) { (style.chipTextSp * 1.22f * style.chipLines + 5f).sp.toPx() }
-    val laneGap = with(density) { 1.5.dp.toPx() }
+    // As tight as Google Calendar's chips: the text and a hair above and below.
+    val laneH = with(density) { (style.chipTextSp * 1.22f * style.chipLines).sp.toPx() + 3.dp.toPx() }
+    val laneGap = with(density) { 1.dp.toPx() }
     val lanes = ((rowH - numberH - laneGap) / (laneH + laneGap)).toInt().coerceAtLeast(0)
     /** Half the gap between two day tiles. */
     val tileGap = with(density) { 1.5.dp.toPx() }
@@ -287,7 +287,7 @@ private fun DrawScope.drawWeek(
         }
         val color = when {
             isToday -> cal.onToday
-            !inMonth -> cal.otherMonthText
+            !inMonth -> onSurface.copy(alpha = 0.72f)
             else -> onSurface
         }
         val t = measurer.measure(d.dayOfMonth.toString(), numberStyle.copy(color = if (d == selected && !isToday) primary else color, fontWeight = if (isToday || d == selected) FontWeight.Bold else FontWeight.SemiBold))

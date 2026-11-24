@@ -137,6 +137,8 @@ internal fun MiniMonth(
     style: GridStyle,
     measurer: androidx.compose.ui.text.TextMeasurer,
     describe: (LocalDate, List<Instance>) -> String,
+    /** Whether days of the months either side are drawn, greyed. */
+    others: Boolean = true,
     onTap: (LocalDate) -> Unit,
 ) {
     val cal = LocalCalendarColors.current
@@ -170,6 +172,7 @@ internal fun MiniMonth(
                 for (c in 0 until 7) {
                     val d = ws.plusDays(c.toLong())
                     val inMonth = YearMonth.from(d) == month
+                    if (!inMonth && !others) continue
                     val cx = c * cw + cw / 2f
                     val cy = r * rh + rh * 0.42f
                     val isToday = d == today
@@ -269,7 +272,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, onPick: (LocalDate) -> Uni
             val weeks = remember(month, style.firstDay) { monthWeeks(month, style.firstDay, true) }
             val range = DayRange(weeks.first(), weeks.last().plusDays(6))
             val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = emptyList())
-            MiniMonth(month, weeks, list, current, style, measurer, describe) { d -> haptics.click(); onPick(d) }
+            MiniMonth(month, weeks, list, current, style, measurer, describe, others = false) { d -> haptics.click(); onPick(d) }
         }
         // The months around, the shown one filled; the year where it changes.
         val strip = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = 12 - 2)

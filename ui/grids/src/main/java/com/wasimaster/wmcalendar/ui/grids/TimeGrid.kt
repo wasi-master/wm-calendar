@@ -158,14 +158,15 @@ fun TimeGrid(
         val h = constraints.maxHeight.toFloat()
         val gutter = with(density) { (if (secondZone != null) 88.dp else 52.dp).toPx() }
         val headerH = with(density) { 58.dp.toPx() }
-        val laneH = with(density) { 22.dp.toPx() }
+        val laneH = with(density) { 27.dp.toPx() }
         // All-day strip: the lanes the visible days need, at most three before it scrolls into "+N".
         // Derived, so a swipe recomposes only when a day enters or leaves, not every frame.
         val visible by remember(state) { derivedStateOf { state.visible } }
         val spanBars = remember(instances, visible.first, visible.days) {
             WeekSpanLayout.layout(instances, visible.first, visible.days + 1, spansOnly = true)
         }
-        val needed = spanBars.maxOfOrNull { it.lane + 1 } ?: 0
+        // Only the days on screen count: a bar on the day just past the edge must not fold the strip.
+        val needed = spanBars.filter { it.firstCol < visible.days }.maxOfOrNull { it.lane + 1 } ?: 0
         // Two lanes, then a row of "+N" under each day that has more; a tap opens them all.
         val canFold = needed > 2
         val lanes = if (canFold && !allDayOpen) 2 else needed.coerceAtMost(8)
@@ -599,11 +600,11 @@ fun TimeGrid(
                     val a = if (carried) 0.35f else 1f
                     drawRoundRect(p.fill.copy(alpha = p.fill.alpha * a), Offset(x0, y), Size(x1 - x0, laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f))
                     p.border?.let { drawRoundRect(it, Offset(x0, y), Size(x1 - x0, laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f), style = Stroke(1.2.dp.toPx())) }
-                    val t = measurer.measure(chipTitle(b.instance, ""), typo.labelMedium.copy(color = p.text.copy(alpha = a)), constraints = Constraints(maxWidth = (x1 - x0 - 8.dp.toPx()).toInt().coerceAtLeast(1)), overflow = TextOverflow.Clip, softWrap = false, maxLines = 1)
+                    val t = measurer.measure(chipTitle(b.instance, ""), typo.labelLarge.copy(color = p.text.copy(alpha = a), fontWeight = FontWeight.Medium), constraints = Constraints(maxWidth = (x1 - x0 - 8.dp.toPx()).toInt().coerceAtLeast(1)), overflow = TextOverflow.Clip, softWrap = false, maxLines = 1)
                     clipRect(x0, y, x1 - 2.dp.toPx(), y + laneH) { drawText(t, topLeft = Offset(x0 + 5.dp.toPx(), y + (laneH - 3.dp.toPx() - t.size.height) / 2f)) }
                 }
                 // Under each day, how many all-day events the folded strip leaves out.
-                if (canFold && !allDayOpen) for (col in 0 until visible.days + 1) {
+                if (canFold && !allDayOpen) for (col in 0 until visible.days) {
                     val n = spanBars.count { it.lane >= lanes && col in it.firstCol..it.lastCol }
                     if (n == 0) continue
                     val t = measurer.measure("+$n", typo.labelMedium.copy(color = colors.onSurfaceVariant, fontWeight = FontWeight.SemiBold))

@@ -264,11 +264,12 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
             }
             Spacer(Modifier.height(16.dp))
             master?.takeIf { it.isRecurring }?.let { m -> Line(Icons.Outlined.Repeat, describeRules(context, m)) }
-            coll?.let { Line(Icons.Outlined.Schedule, it.title, dot = Color(it.shownColor)) }
             ZoneLine(i, item)
             item?.location?.takeIf { it.isNotBlank() }?.let { Line(Icons.Outlined.LocationOn, it) }
             MeetingButtons(item)
             item?.alarms?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Notifications, a.joinToString("\n") { alarmLabel(context, it.minutesBefore, i.allDay) }) }
+            // Which calendar, after the reminders, where Google Calendar puts it.
+            coll?.let { Line(Icons.Outlined.Schedule, it.title, dot = Color(it.shownColor)) }
             item?.attendees?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Group, a.joinToString("\n") { it.label }) }
             item?.description?.takeIf { it.isNotBlank() }?.let { Line(Icons.Outlined.Notes, it) }
             com.wasimaster.wmcalendar.ui.invites.InviteBlock(i, master)

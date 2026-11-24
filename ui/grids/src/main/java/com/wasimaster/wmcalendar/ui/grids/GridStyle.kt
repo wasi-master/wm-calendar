@@ -47,7 +47,7 @@ data class GridStyle(
     /** First month of the fiscal year, for [WeekNumbers.FISCAL]. */
     val fiscalStartMonth: Int = 1,
     val showOtherMonthDays: Boolean = true,
-    val dimPast: Boolean = true,
+    val dimPast: Boolean = false,
     val overlap: OverlapLayout = OverlapLayout.SIDE_BY_SIDE,
     val maxColumns: Int = 3,
     /** Day and week views: the hours drawn, and the working hours shaded around. */

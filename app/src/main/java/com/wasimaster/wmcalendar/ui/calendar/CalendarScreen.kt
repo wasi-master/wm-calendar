@@ -17,6 +17,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
@@ -180,7 +181,9 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     val style = Looks.grid(context, p)
     val nDays = p[S.nDays]
     val gridState = remember {
-        TimeGridState(selectedDate, kind.days(nDays), p[S.hourHeight], p[S.scrollTo].toFloat()).also {
+        // A week opened at launch starts on the week's first day, as a swipe or Today would leave it.
+        val anchor = if (kind.isGrid && kind.days(nDays) == 7) selectedDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(style.firstDay)) else selectedDate
+        TimeGridState(anchor, kind.days(nDays), p[S.hourHeight], p[S.scrollTo].toFloat()).also {
             it.firstDay = style.firstDay
             it.snap = Looks.daySnap(p)
         }
@@ -337,6 +340,29 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         }
     }
 
+    val longQuick = p[S.fabLong] == "quick"
+    val fabEnd = p[S.fabSide] != "start"
+    val dimmed by androidx.compose.animation.core.animateFloatAsState(if (dial) 0.6f else 0f, motion.fadeIn(), label = "scrim")
+    val dialShown = dial || dimmed > 0f
+    /** The add button: a tap opens its menu, a long press goes straight to the editor or quick add. */
+    val addFab: @Composable (Boolean) -> Unit = { opened ->
+        androidx.compose.material3.Surface(
+            shape = if (opened) CircleShape else androidx.compose.material3.FloatingActionButtonDefaults.shape,
+            color = if (opened) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+            contentColor = if (opened) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+            shadowElevation = 6.dp,
+            modifier = Modifier.size(56.dp).clip(if (opened) CircleShape else androidx.compose.material3.FloatingActionButtonDefaults.shape).combinedClickable(
+                onClickLabel = stringResource(R.string.new_event),
+                onLongClickLabel = stringResource(if (longQuick) R.string.quick_title else R.string.new_event),
+                onClick = { haptics.click(); dial = !dial },
+                onLongClick = { haptics.lift(); dial = false; if (longQuick) open("quickadd") else newEvent() },
+            ),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (opened) Icon(Icons.Outlined.Close, stringResource(R.string.close)) else Icon(Icons.Outlined.Add, stringResource(R.string.new_event))
+            }
+        }
+    }
     Row(
         Modifier.fillMaxSize()
             .focusRequester(keyFocus).focusable()
@@ -424,40 +450,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                 else -> androidx.compose.material3.FabPosition.End
             },
             floatingActionButton = {
-                // Hidden while an event's details are up, so it never sits on their buttons.
-                if (p[S.showFab] && detail == null) {
-                    fun full() = newEvent()
-                    val longQuick = p[S.fabLong] == "quick"
-                    val end = p[S.fabSide] != "start"
-                    Column(horizontalAlignment = if (end) Alignment.End else Alignment.Start, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                        // What the add button can make, as Google Calendar offers it: a tap opens the list.
-                        AnimatedVisibility(dial, enter = fadeIn(motion.fadeIn()) + slideInVertically(motion.glide()) { it / 3 }, exit = fadeOut(motion.fadeOut()) + slideOutVertically(motion.glide()) { it / 3 }) {
-                            Column(horizontalAlignment = if (end) Alignment.End else Alignment.Start, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                                DialItem(Icons.Outlined.AutoAwesome, stringResource(R.string.quick_title)) { dial = false; open("quickadd") }
-                                DialItem(Icons.Outlined.CheckCircle, stringResource(R.string.fab_task)) { dial = false; newTask = if (kind.isGrid) gridState.centerDay else selectedDate }
-                                DialItem(Icons.Outlined.Event, stringResource(R.string.fab_event)) { dial = false; full() }
-                            }
-                        }
-                        // A FAB with a long press: Material's own takes only a tap.
-                        val open_ = dial
-                        androidx.compose.material3.Surface(
-                            shape = if (open_) CircleShape else androidx.compose.material3.FloatingActionButtonDefaults.shape,
-                            color = if (open_) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = if (open_) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
-                            shadowElevation = 6.dp,
-                            modifier = Modifier.size(56.dp).clip(if (open_) CircleShape else androidx.compose.material3.FloatingActionButtonDefaults.shape).combinedClickable(
-                                onClickLabel = stringResource(R.string.new_event),
-                                onLongClickLabel = stringResource(if (longQuick) R.string.quick_title else R.string.new_event),
-                                onClick = { haptics.click(); dial = !dial },
-                                onLongClick = { haptics.lift(); dial = false; if (longQuick) open("quickadd") else full() },
-                            ),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (open_) Icon(Icons.Outlined.Close, stringResource(R.string.close)) else Icon(Icons.Outlined.Add, stringResource(R.string.new_event))
-                            }
-                        }
-                    }
-                }
+                // Hidden while an event's details are up, so it never sits on their buttons; the open menu draws its own over everything.
+                if (p[S.showFab] && detail == null && !dialShown) addFab(false)
             },
         ) { pad ->
             // Year, month, week, three days, day: pinch sideways to move along them.
@@ -557,12 +551,28 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             }
             if (lookBack) LookBackBar(moments, pastIndex, onIndex = { pastIndex = it }, onClose = { lookBack = false })
             }
-            // Behind the add button's menu: a tap anywhere closes it.
-            val scrim by androidx.compose.animation.core.animateFloatAsState(if (dial) 0.45f else 0f, motion.fadeIn(), label = "scrim")
-            if (scrim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { dial = false })
             }
         }
     }
+        // The add button's menu over everything, the bar included, as Google Calendar dims it.
+        if (dialShown && p[S.showFab]) Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dimmed)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { dial = false })
+            Column(
+                Modifier.align(if (fabEnd) Alignment.BottomEnd else Alignment.BottomStart).navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + if (p[S.navStyle] == "bar") 80.dp else 0.dp),
+                horizontalAlignment = if (fabEnd) Alignment.End else Alignment.Start,
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+            ) {
+                AnimatedVisibility(dial, enter = fadeIn(motion.fadeIn()) + slideInVertically(motion.glide()) { it / 3 }, exit = fadeOut(motion.fadeOut()) + slideOutVertically(motion.glide()) { it / 3 }) {
+                    Column(horizontalAlignment = if (fabEnd) Alignment.End else Alignment.Start, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                        DialItem(Icons.Outlined.AutoAwesome, stringResource(R.string.quick_title)) { dial = false; open("quickadd") }
+                        DialItem(Icons.Outlined.CheckCircle, stringResource(R.string.fab_task)) { dial = false; newTask = if (kind.isGrid) gridState.centerDay else selectedDate }
+                        DialItem(Icons.Outlined.Event, stringResource(R.string.fab_event)) { dial = false; newEvent() }
+                    }
+                }
+                addFab(dial)
+            }
+        }
         // Over the bar too, as Google Calendar's event page is.
         EventSheet(
             side = wide && p[S.sidePane],
@@ -707,8 +717,10 @@ private fun DrawerBody(current: ViewKind, offered: List<ViewKind>, onView: (View
             val groups = calendars.filter { it.route == com.wasimaster.wmcalendar.engine.Route.ACTIVE }.groupBy { it.accountId }
             for ((accountId, list) in groups) {
                 val account = accounts.firstOrNull { it.id == accountId }
-                if (account != null && groups.size > 1) {
-                    val name = com.wasimaster.wmcalendar.ui.calendars.accountTitle(account)
+                val name = account?.let { com.wasimaster.wmcalendar.ui.calendars.accountTitle(it) }
+                // No heading that only repeats the one calendar under it.
+                val repeats = list.size == 1 && name != null && list[0].title == name.substringBefore(" · ")
+                if (name != null && groups.size > 1 && !repeats) {
                     Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
                             Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
