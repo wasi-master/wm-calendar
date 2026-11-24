@@ -150,6 +150,8 @@ fun TimeGrid(
     var ctrlHeld by remember { mutableStateOf(false) }
     var shiftHeld by remember { mutableStateOf(false) }
     var hovering by remember { mutableStateOf(false) }
+    /** The all-day strip opened to show every lane, rather than two and a "+N" per day. */
+    var allDayOpen by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier) {
         val w = constraints.maxWidth.toFloat()
@@ -163,8 +165,13 @@ fun TimeGrid(
         val spanBars = remember(instances, visible.first, visible.days) {
             WeekSpanLayout.layout(instances, visible.first, visible.days + 1, spansOnly = true)
         }
-        val lanes = (spanBars.maxOfOrNull { it.lane + 1 } ?: 0).coerceAtMost(3)
-        val allDayH = if (lanes == 0) with(density) { 6.dp.toPx() } else lanes * laneH + with(density) { 8.dp.toPx() }
+        val needed = spanBars.maxOfOrNull { it.lane + 1 } ?: 0
+        // Two lanes, then a row of "+N" under each day that has more; a tap opens them all.
+        val canFold = needed > 2
+        val lanes = if (canFold && !allDayOpen) 2 else needed.coerceAtMost(8)
+        val moreH = if (canFold) with(density) { 20.dp.toPx() } else 0f
+        val allDayH = if (lanes == 0) with(density) { 6.dp.toPx() } else lanes * laneH + moreH + with(density) { 8.dp.toPx() }
+        val moreTop = headerH + 4f * density.density + lanes * laneH
         val bodyTop = headerH + allDayH
         val bodyH = (h - bodyTop).coerceAtLeast(1f)
         val hourPx = with(density) { state.hourHeightDp.dp.toPx() }
@@ -178,6 +185,8 @@ fun TimeGrid(
         }
 
         val geo = GridGeo(w, gutter, headerH, allDayH, bodyTop, hourPx, style.firstHour, state)
+        // What a tap reads when it lands: the gesture loop outlives this composition, so it must not keep these from the first one.
+        val live by rememberUpdatedState(GridLive(geo, spanBars, bodyTop, canFold, moreTop) { d: LocalDate -> placed(d) })
         // What is under a mouse pointer, read fresh each time: for the hand cursor and right clicks.
         val mouseHit by rememberUpdatedState { p: Offset ->
             when {
@@ -275,14 +284,17 @@ fun TimeGrid(
                         "up" -> {
                             // A tap.
                             val p = startPos
+                            val lv = live
+                            val geo = lv.geo
                             when {
                                 p.y < headerH -> geo.dayAt(p.x)?.let { cbHeader(it) }
-                                p.y < bodyTop -> {
-                                    val bar = geo.barAt(p, spanBars, laneH)
+                                p.y < lv.bodyTop -> {
+                                    if (lv.canFold && (p.y >= lv.moreTop || p.x < gutter)) { allDayOpen = !allDayOpen; haptics.click(); return@awaitEachGesture }
+                                    val bar = geo.barAt(p, lv.spanBars, laneH)
                                     if (bar != null) cbTap(bar) else geo.dayAt(p.x)?.let { cbHeader(it) }
                                 }
                                 else -> {
-                                    val hit = geo.dayAt(p.x)?.let { d -> geo.blockAt(p, d, placed(d)) }
+                                    val hit = geo.dayAt(p.x)?.let { d -> geo.blockAt(p, d, lv.placed(d)) }
                                     if (hit != null) {
                                         cbTap(hit.instance)
                                     } else {
@@ -466,29 +478,24 @@ fun TimeGrid(
             val last = ceil(pos + days).toLong()
             val g = geo
             // ---- body ----
+            drawRect(cal.page)
             clipRect(g.gutter, bodyTop, size.width, size.height) {
+                // An hour is a tile with a little of the page around it, as Google Calendar draws it.
+                val gap = 1.5.dp.toPx()
+                val tileCorner = CornerRadius(minOf(6.dp.toPx(), hourPx / 4f))
+                val offHours = androidx.compose.ui.graphics.lerp(cal.tile, cal.page, 0.45f)
                 for (e in first..last) {
                     val d = LocalDate.ofEpochDay(e)
                     val x = g.xOf(d)
                     if (x > size.width || x + g.colW < g.gutter) continue
-                    if (style.tintWeekends && d.dayOfWeek in style.weekend) drawRect(cal.weekendTint, Offset(x, bodyTop), Size(g.colW, size.height))
-                    if (style.shadeOffHours) {
-                        val ys = g.yOf(style.firstHour * 60)
-                        val y1 = g.yOf(style.workStart)
-                        val y2 = g.yOf(style.workEnd)
-                        if (y1 > ys) drawRect(cal.offHoursTint, Offset(x, ys), Size(g.colW, y1 - ys))
-                        drawRect(cal.offHoursTint, Offset(x, y2), Size(g.colW, g.yOf(style.lastHour * 60) - y2))
-                    }
-                    drawLine(cal.gridLine, Offset(x, bodyTop), Offset(x, size.height), 1f)
-                }
-                val subAlpha = ((hourPx / density.density - 48f) / 60f).coerceIn(0f, 1f)
-                for (hr in style.firstHour..style.lastHour) {
-                    val y = g.yOf(hr * 60)
-                    if (y < bodyTop - 1 || y > size.height + 1) continue
-                    drawLine(cal.gridLine, Offset(g.gutter, y), Offset(size.width, y), 1f)
-                    if (subAlpha > 0f && hr < style.lastHour) {
-                        val y2 = g.yOf(hr * 60 + 30)
-                        drawLine(cal.gridLine.copy(alpha = cal.gridLine.alpha * 0.5f * subAlpha), Offset(g.gutter, y2), Offset(size.width, y2), 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
+                    val weekend = style.tintWeekends && d.dayOfWeek in style.weekend
+                    for (hr in style.firstHour until style.lastHour) {
+                        val y0 = g.yOf(hr * 60)
+                        if (y0 > size.height || y0 + hourPx < bodyTop) continue
+                        val off = style.shadeOffHours && (hr * 60 < style.workStart || hr * 60 >= style.workEnd)
+                        var c = if (off) offHours else cal.tile
+                        if (weekend) c = androidx.compose.ui.graphics.lerp(c, colors.onSurface, 0.04f)
+                        drawRoundRect(c, Offset(x + gap, y0 + gap), Size(g.colW - gap * 2, hourPx - gap * 2), tileCorner)
                     }
                 }
                 // The usual week, faint behind everything: the hours that are most often busy.
@@ -523,16 +530,17 @@ fun TimeGrid(
                     if (x > size.width || x + g.colW < g.gutter) continue
                     for (p in placed(d)) {
                         val carried = drag?.instance?.key == p.instance.key && drag?.kind != GridDrag.Kind.CREATE
-                        drawBlock(g, d, p, style, measurer, typo.labelMedium, colors.surface, colors.onSurface, today, now, ghost = carried)
+                        drawBlock(g, d, p, style, measurer, typo.labelMedium, cal.tile, colors.onSurface, today, now, ghost = carried)
                     }
                 }
                 // Now.
                 if (style.showNowLine) {
+                    // A dot and a line across today only, in the ink colour, as Google Calendar draws now.
                     val ny = g.yOf(now.hour * 60 + now.minute)
                     val tx = g.xOf(today)
-                    drawLine(cal.today.copy(alpha = 0.35f), Offset(g.gutter, ny), Offset(size.width, ny), 1.dp.toPx())
-                    drawLine(cal.today, Offset(tx, ny), Offset(tx + g.colW, ny), 2.dp.toPx())
-                    drawCircle(cal.today, 4.5.dp.toPx(), Offset(tx, ny))
+                    val ink = colors.onSurface.copy(alpha = 0.85f)
+                    drawLine(ink, Offset(tx, ny), Offset(tx + g.colW, ny), 1.5.dp.toPx())
+                    drawCircle(ink, 5.dp.toPx(), Offset(tx + 1.dp.toPx(), ny))
                 }
                 // What is being carried.
                 drag?.let { dr ->
@@ -550,7 +558,7 @@ fun TimeGrid(
                 }
             }
             // ---- gutter: hours, and the second zone ----
-            drawRect(colors.surface, Offset(0f, bodyTop), Size(g.gutter, size.height))
+            drawRect(cal.page, Offset(0f, bodyTop), Size(g.gutter, size.height))
             clipRect(0f, bodyTop, g.gutter, size.height) {
                 val label = typo.labelSmall.copy(color = colors.onSurfaceVariant)
                 for (hr in style.firstHour..style.lastHour) {
@@ -566,20 +574,9 @@ fun TimeGrid(
                         drawText(t2, topLeft = Offset(g.gutter - t2.size.width - 6.dp.toPx(), y - t2.size.height / 2f))
                     }
                 }
-                if (style.showNowLine) {
-                    val ny = g.yOf(now.hour * 60 + now.minute)
-                    // No AM/PM here: the hour labels around it say which half of the day it is, and the pill fits the gutter.
-                    val h12 = if (now.hour % 12 == 0) 12 else now.hour % 12
-                    val nowText = if (style.use24h) clock(now.hour * 60 + now.minute, true) else "%d:%02d".format(h12, now.minute)
-                    val t = measurer.measure(nowText, label.copy(color = cal.onToday, fontWeight = FontWeight.Bold))
-                    val pad = 3.dp.toPx()
-                    val right = (if (secondZone != null) g.gutter / 2f else g.gutter) - 2.dp.toPx()
-                    drawRoundRect(cal.today, Offset(right - t.size.width - pad * 2, ny - t.size.height / 2f - 1), Size(t.size.width + pad * 2, t.size.height + 2f), CornerRadius(t.size.height.toFloat()))
-                    drawText(t, topLeft = Offset(right - t.size.width - pad, ny - t.size.height / 2f))
-                }
             }
             // ---- header and all-day strip ----
-            drawRect(colors.surface, Offset(0f, 0f), Size(size.width, bodyTop))
+            drawRect(cal.page, Offset(0f, 0f), Size(size.width, bodyTop))
             secondZone?.let { z ->
                 val t = measurer.measure(z.label, typo.labelSmall.copy(color = colors.onSurfaceVariant))
                 drawText(t, topLeft = Offset(g.gutter - t.size.width - 6.dp.toPx(), headerH - t.size.height - 4.dp.toPx()))
@@ -598,24 +595,34 @@ fun TimeGrid(
                     val x1 = g.xOf(visible.first.plusDays(b.lastCol.toLong() + 1)) - 2.dp.toPx()
                     val y = headerH + 4.dp.toPx() + b.lane * laneH
                     val carried = drag?.instance?.key == b.instance.key
-                    val p = chipPaint(b.instance, if (style.chipStyle == ChipStyle.DOT) ChipStyle.TINTED else style.chipStyle, colors.surface, colors.onSurface, b.instance.endDay < today, style.dimPast)
+                    val p = chipPaint(b.instance, if (style.chipStyle == ChipStyle.DOT) ChipStyle.TINTED else style.chipStyle, cal.page, colors.onSurface, b.instance.endDay < today, style.dimPast)
                     val a = if (carried) 0.35f else 1f
                     drawRoundRect(p.fill.copy(alpha = p.fill.alpha * a), Offset(x0, y), Size(x1 - x0, laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f))
                     p.border?.let { drawRoundRect(it, Offset(x0, y), Size(x1 - x0, laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f), style = Stroke(1.2.dp.toPx())) }
-                    val t = measurer.measure(chipTitle(b.instance, ""), typo.labelMedium.copy(color = p.text.copy(alpha = a)), constraints = Constraints(maxWidth = (x1 - x0 - 8.dp.toPx()).toInt().coerceAtLeast(1)), overflow = TextOverflow.Ellipsis, maxLines = 1)
-                    drawText(t, topLeft = Offset(x0 + 5.dp.toPx(), y + (laneH - 3.dp.toPx() - t.size.height) / 2f))
+                    val t = measurer.measure(chipTitle(b.instance, ""), typo.labelMedium.copy(color = p.text.copy(alpha = a)), constraints = Constraints(maxWidth = (x1 - x0 - 8.dp.toPx()).toInt().coerceAtLeast(1)), overflow = TextOverflow.Clip, softWrap = false, maxLines = 1)
+                    clipRect(x0, y, x1 - 2.dp.toPx(), y + laneH) { drawText(t, topLeft = Offset(x0 + 5.dp.toPx(), y + (laneH - 3.dp.toPx() - t.size.height) / 2f)) }
                 }
-                val hidden = spanBars.count { it.lane >= lanes }
-                if (hidden > 0) {
-                    val t = measurer.measure("+$hidden", typo.labelSmall.copy(color = colors.onSurfaceVariant))
-                    drawText(t, topLeft = Offset(size.width - t.size.width - 6.dp.toPx(), bodyTop - t.size.height - 2.dp.toPx()))
+                // Under each day, how many all-day events the folded strip leaves out.
+                if (canFold && !allDayOpen) for (col in 0 until visible.days + 1) {
+                    val n = spanBars.count { it.lane >= lanes && col in it.firstCol..it.lastCol }
+                    if (n == 0) continue
+                    val t = measurer.measure("+$n", typo.labelMedium.copy(color = colors.onSurfaceVariant, fontWeight = FontWeight.SemiBold))
+                    drawText(t, topLeft = Offset(g.xOf(visible.first.plusDays(col.toLong())) + 6.dp.toPx(), moreTop + (moreH - t.size.height) / 2f))
                 }
                 drag?.takeIf { it.allDay }?.let { dr ->
                     val x = g.xOf(dr.day)
                     drawRoundRect(dr.instance?.let { Color(it.color) } ?: colors.primary, Offset(x + 2.dp.toPx(), headerH + 4.dp.toPx()), Size(g.colW - 4.dp.toPx(), laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f))
                 }
             }
-            drawLine(cal.gridLineStrong, Offset(0f, bodyTop), Offset(size.width, bodyTop), 1f)
+            // The arrow that opens or folds the all-day strip, in the gutter.
+            if (canFold) {
+                val cx = g.gutter / 2f
+                val cy = moreTop + moreH / 2f
+                val w = 6.dp.toPx()
+                val hgt = 3.5.dp.toPx() * if (allDayOpen) -1 else 1
+                val path = androidx.compose.ui.graphics.Path().apply { moveTo(cx - w, cy - hgt / 2f); lineTo(cx, cy + hgt / 2f); lineTo(cx + w, cy - hgt / 2f) }
+                drawPath(path, colors.onSurfaceVariant, style = Stroke(2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            }
         }
     }
 }
@@ -693,7 +700,7 @@ private fun DrawScope.drawBlock(
     if (bottom < g.bodyTop || top > size.height || right <= left) return
     val past = p.instance.endLocal < now
     val paint = chipPaint(p.instance, style.chipStyle, surface, onSurface, past, style.dimPast)
-    val corner = CornerRadius(minOf(style.corner * 0.75f, 6f).dp.toPx())
+    val corner = CornerRadius(minOf(style.corner * 0.6f, 4f).dp.toPx())
     val w = right - left
     val hgt = (bottom - top).coerceAtLeast(2f)
     if (ghost) {
@@ -729,14 +736,15 @@ private fun DrawScope.drawBlock(
     }
     val deco = if (paint.strike) TextDecoration.LineThrough else null
     clipRect(left, top, right, top + hgt) {
-        val t = measurer.measure(title, textStyle.copy(color = paint.text, fontWeight = FontWeight.SemiBold, textDecoration = deco), constraints = Constraints(maxWidth = maxW), overflow = TextOverflow.Ellipsis, maxLines = if (short) 1 else 2)
+        // Clipped at the block's edge, not ended in "...", so a narrow block keeps its letters.
+        val t = measurer.measure(title, textStyle.copy(color = paint.text, fontWeight = FontWeight.SemiBold, textDecoration = deco), constraints = Constraints(maxWidth = maxW), overflow = TextOverflow.Clip, softWrap = !short, maxLines = if (short) 1 else 2)
         drawText(t, topLeft = Offset(textLeft, top + 2.5.dp.toPx()))
         if (!short) {
             val line2 = buildString {
                 append(time)
                 if (p.instance.location.isNotBlank()) append(" · ").append(p.instance.location)
             }
-            val t2 = measurer.measure(line2, textStyle.copy(color = paint.text.copy(alpha = 0.78f), fontSize = (textStyle.fontSize.value - 1f).sp), constraints = Constraints(maxWidth = maxW), overflow = TextOverflow.Ellipsis, maxLines = 1)
+            val t2 = measurer.measure(line2, textStyle.copy(color = paint.text.copy(alpha = 0.78f), fontSize = (textStyle.fontSize.value - 1f).sp), constraints = Constraints(maxWidth = maxW), overflow = TextOverflow.Clip, softWrap = false, maxLines = 1)
             drawText(t2, topLeft = Offset(textLeft, top + 2.5.dp.toPx() + t.size.height))
         }
     }
@@ -779,6 +787,9 @@ private fun DrawScope.drawHeader(
         }
     }
 }
+
+/** The layout a tap needs, read fresh when it lands. */
+internal class GridLive(val geo: GridGeo, val spanBars: List<SpanBar>, val bodyTop: Float, val canFold: Boolean, val moreTop: Float, val placed: (LocalDate) -> List<Placed>)
 
 /** Where an event was before a sync or an invitation moved it: drawn as a dashed outline. */
 data class GhostBlock(val day: LocalDate, val startMin: Int, val endMin: Int, val color: Int)

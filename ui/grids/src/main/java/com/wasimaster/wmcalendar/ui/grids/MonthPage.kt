@@ -123,7 +123,7 @@ fun MonthPage(
     val colors = MaterialTheme.colorScheme
     val cal = LocalCalendarColors.current
     val typo = MaterialTheme.typography
-    val numberStyle = typo.labelMedium
+    val numberStyle = typo.labelMedium.copy(fontSize = 13.sp)
     val chipText = TextStyle(fontSize = style.chipTextSp.sp, fontWeight = FontWeight.Medium, lineHeight = (style.chipTextSp * 1.22f).sp)
     val gutter = style.weekNumbers != WeekNumbers.NONE
     val latest by rememberUpdatedState(Triple(weeks, bars, style))
@@ -186,7 +186,7 @@ fun MonthPage(
         ) {
             val g = MonthGeometry(size.width, size.height, weeks.size, if (gutter) 26.dp.toPx() else 0f, this, style)
             weeks.forEachIndexed { r, ws ->
-                drawWeek(g, r, ws, month, bars[r], byDay, today, selected, style, marks, measurer, numberStyle, chipText, colors.surface, colors.onSurface, colors.primary, cal)
+                drawWeek(g, r, ws, month, bars[r], byDay, today, selected, style, marks, measurer, numberStyle, chipText, cal.tile, colors.onSurface, colors.primary, cal)
             }
         }
         // One node per day for TalkBack and switch access; taps still land on the canvas.
@@ -215,7 +215,11 @@ internal class MonthGeometry(val width: Float, val height: Float, val rows: Int,
     val laneH = with(density) { (style.chipTextSp * 1.22f * style.chipLines + 5f).sp.toPx() }
     val laneGap = with(density) { 1.5.dp.toPx() }
     val lanes = ((rowH - numberH - laneGap) / (laneH + laneGap)).toInt().coerceAtLeast(0)
-    val inset = with(density) { 1.5.dp.toPx() }
+    /** Half the gap between two day tiles. */
+    val tileGap = with(density) { 1.5.dp.toPx() }
+    val tileCorner = with(density) { 8.dp.toPx() }
+    /** Where a chip starts inside its tile. */
+    val inset = tileGap + with(density) { 1.5.dp.toPx() }
 
     fun row(y: Float) = (y / rowH).toInt().takeIf { it in 0 until rows }
     fun col(x: Float) = ((x - gutter) / cellW).toInt().takeIf { x >= gutter && it in 0..6 }
@@ -247,13 +251,17 @@ private fun DrawScope.drawWeek(
     cal: com.wasimaster.wmcalendar.ui.kit.CalendarColors,
 ) {
     val top = r * g.rowH
-    // Grid lines and weekend wash.
-    drawLine(cal.gridLine, Offset(g.gutter, top), Offset(size.width, top), 1f)
+    // A tile per day, with a little of the page between them; no lines.
     for (c in 0 until 7) {
         val d = weekStart.plusDays(c.toLong())
         val x = g.gutter + c * g.cellW
-        if (style.tintWeekends && d.dayOfWeek in style.weekend) drawRect(cal.weekendTint, Offset(x, top), Size(g.cellW, g.rowH))
-        if (c > 0) drawLine(cal.gridLine, Offset(x, top), Offset(x, top + g.rowH), 1f)
+        val inMonth = YearMonth.from(d) == month
+        if (!inMonth && !style.showOtherMonthDays) continue
+        val wash = style.tintWeekends && d.dayOfWeek in style.weekend
+        drawRoundRect(
+            if (wash) androidx.compose.ui.graphics.lerp(surface, onSurface, 0.04f) else surface,
+            Offset(x + g.tileGap, top + g.tileGap), Size(g.cellW - g.tileGap * 2, g.rowH - g.tileGap * 2), CornerRadius(g.tileCorner),
+        )
     }
     // Week number.
     if (g.gutter > 0f) {
@@ -269,17 +277,20 @@ private fun DrawScope.drawWeek(
         if (!inMonth && !style.showOtherMonthDays) continue
         val x = g.gutter + c * g.cellW
         val cx = x + g.cellW / 2f
-        val cy = top + g.numberH / 2f + 0.5.dp.toPx()
-        val radius = 10.5.dp.toPx()
+        val cy = top + g.numberH / 2f + 1.5.dp.toPx()
         val isToday = d == today
-        if (isToday) drawCircle(cal.today, radius, Offset(cx, cy))
-        else if (d == selected) drawCircle(primary.copy(alpha = 0.16f), radius, Offset(cx, cy))
+        // Today is a pill round its number, as Google Calendar marks it.
+        if (isToday || d == selected) {
+            val pw = minOf(g.cellW - g.tileGap * 2 - 4.dp.toPx(), 30.dp.toPx())
+            val ph = 19.dp.toPx()
+            drawRoundRect(if (isToday) cal.today else primary.copy(alpha = 0.16f), Offset(cx - pw / 2f, cy - ph / 2f), Size(pw, ph), CornerRadius(ph / 2f))
+        }
         val color = when {
             isToday -> cal.onToday
             !inMonth -> cal.otherMonthText
             else -> onSurface
         }
-        val t = measurer.measure(d.dayOfMonth.toString(), numberStyle.copy(color = if (d == selected && !isToday) primary else color, fontWeight = if (isToday || d == selected) FontWeight.Bold else FontWeight.Medium))
+        val t = measurer.measure(d.dayOfMonth.toString(), numberStyle.copy(color = if (d == selected && !isToday) primary else color, fontWeight = if (isToday || d == selected) FontWeight.Bold else FontWeight.SemiBold))
         drawText(t, topLeft = Offset(cx - t.size.width / 2f, cy - t.size.height / 2f))
         marks(d)?.let { m ->
             m.alt?.takeIf { it.isNotEmpty() }?.let { alt ->
@@ -340,10 +351,11 @@ private fun DrawScope.drawWeek(
             append(chipTitle(b.instance, "·"))
         }
         val avail = (right - textLeft - 2.dp.toPx()).toInt().coerceAtLeast(1)
+        // Cut at the chip's edge rather than spent on "...": in a narrow cell every letter counts.
         val t = measurer.measure(
             label,
             chipText.copy(color = p.text, textDecoration = if (p.strike) TextDecoration.LineThrough else null),
-            overflow = TextOverflow.Ellipsis, maxLines = style.chipLines, constraints = Constraints(maxWidth = avail),
+            overflow = TextOverflow.Clip, softWrap = style.chipLines > 1, maxLines = style.chipLines, constraints = Constraints(maxWidth = avail),
         )
         clipRect(left, y, right, y + g.laneH) { drawText(t, topLeft = Offset(textLeft, y + (g.laneH - t.size.height) / 2f)) }
     }

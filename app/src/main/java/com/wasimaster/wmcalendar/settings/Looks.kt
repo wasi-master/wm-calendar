@@ -30,8 +30,9 @@ object Looks {
         todayColor = when (p[S.todayColor]) {
             "coral" -> 0xFFEF6F55
             "gold" -> 0xFFD39A1C
-            "accent" -> if (p[S.accent] == "custom") p[S.customAccent].toLong() and 0xFFFFFFFFL else Accent.of(p[S.accent]).light
-            else -> 0xFFE5533D
+            "tomato" -> 0xFFE5533D
+            // The theme's own primary, wallpaper colours included: what Google Calendar marks today with.
+            else -> LookSpec.TODAY_IS_PRIMARY
         },
         corner = p[S.corner],
         customAccent = if (p[S.accent] == "custom") p[S.customAccent].toLong() and 0xFFFFFFFFL else null,

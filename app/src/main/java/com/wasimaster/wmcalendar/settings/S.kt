@@ -123,7 +123,7 @@ object S : SettingsRegistry() {
     val fontFamily = choice("font_family", "system", listOf("system" to R.string.c_system, "sans" to R.string.c_font_sans, "serif" to R.string.c_font_serif, "mono" to R.string.c_font_mono, "cursive" to R.string.c_font_cursive), Page.LOOK, R.string.g_text, R.string.s_font_family, level = SettingLevel.STANDARD)
     /** The theme studio: presets, any colour, theme files. */
     val themeStudio = add(Setting("theme_studio", "", Codecs.word(null), Page.LOOK.route, R.string.g_theme, R.string.studio_title, R.string.studio_row_sum, control = Control.Custom, portability = Portability.DEVICE))
-    val todayColor = choice("today_color", "tomato", listOf("tomato" to R.string.c_tomato, "coral" to R.string.c_coral, "gold" to R.string.c_gold, "accent" to R.string.s_accent), Page.LOOK, R.string.g_theme, R.string.s_today_color, R.string.s_today_color_sum, level = SettingLevel.STANDARD)
+    val todayColor = choice("today_color", "accent", listOf("tomato" to R.string.c_tomato, "coral" to R.string.c_coral, "gold" to R.string.c_gold, "accent" to R.string.s_accent), Page.LOOK, R.string.g_theme, R.string.s_today_color, R.string.s_today_color_sum, level = SettingLevel.STANDARD)
     val fontScale = slider("font_scale", 100f, 80f..160f, 15, Page.LOOK, R.string.g_text, R.string.s_font_scale, R.string.s_font_scale_sum, level = SettingLevel.BASIC) { "${it.toInt()}%" }
     val corner = stepper("corner", 16, listOf(0, 4, 8, 12, 16, 20, 24, 28), Page.LOOK, R.string.g_text, R.string.s_corner) { "$it dp" }
 
@@ -154,8 +154,9 @@ object S : SettingsRegistry() {
     val dimPast = toggle("dim_past", true, Page.MONTH, R.string.g_chips, R.string.s_dim_past, level = SettingLevel.STANDARD)
     val otherMonth = toggle("other_month_days", true, Page.MONTH, R.string.g_cells, R.string.s_other_month, level = SettingLevel.STANDARD)
     val tintWeekends = toggle("tint_weekends", false, Page.MONTH, R.string.g_cells, R.string.s_tint_weekends, level = SettingLevel.STANDARD)
-    val sixWeeks = toggle("six_weeks", false, Page.MONTH, R.string.g_cells, R.string.s_six_weeks, R.string.s_six_weeks_sum, level = SettingLevel.ADVANCED)
+    val sixWeeks = toggle("six_weeks", true, Page.MONTH, R.string.g_cells, R.string.s_six_weeks, R.string.s_six_weeks_sum, level = SettingLevel.ADVANCED)
     val monthSwipe = choice("month_swipe", "horizontal", listOf("horizontal" to R.string.c_horizontal, "vertical" to R.string.c_vertical), Page.MONTH, R.string.g_taps, R.string.s_month_swipe)
+    val monthTap = choice("month_tap", "open_day", listOf("open_day" to R.string.c_open_day, "select" to R.string.c_select_day), Page.MONTH, R.string.g_taps, R.string.s_month_tap, level = SettingLevel.STANDARD)
     val monthDouble = choice("month_double", "open_day", listOf("open_day" to R.string.c_open_day, "new_event" to R.string.c_new_event, "nothing" to R.string.c_nothing), Page.MONTH, R.string.g_taps, R.string.s_month_double, level = SettingLevel.STANDARD)
     val monthLong = choice("month_long", "new_event", listOf("new_event" to R.string.c_new_event, "open_day" to R.string.c_open_day, "nothing" to R.string.c_nothing), Page.MONTH, R.string.g_taps, R.string.s_month_long, level = SettingLevel.STANDARD)
 

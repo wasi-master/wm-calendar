@@ -63,6 +63,10 @@ data class CalendarColors(
     val otherMonthText: Color,
     /** The heat ramp of the year view, quiet to busy. */
     val heat: List<Color>,
+    /** Behind the calendar's cells: the cells are tiles laid on it, as Google Calendar draws them. */
+    val page: Color = Color(0xFFEBEEF2),
+    /** A day cell in the month, an hour cell in the day and week views. */
+    val tile: Color = Color.White,
 )
 
 val LocalCalendarColors = staticCompositionLocalOf {
@@ -76,7 +80,8 @@ data class LookSpec(
     val accent: Accent = Accent.COBALT,
     /** Percent over the phone's own text size. */
     val fontScale: Int = 100,
-    val todayColor: Long = 0xFFE5533D,
+    /** Today's mark; [TODAY_IS_PRIMARY] for the theme's primary colour. */
+    val todayColor: Long = TODAY_IS_PRIMARY,
     /** Corner size of cards and sheets, in dp. */
     val corner: Int = 16,
     val fontFamily: FontFamily? = null,
@@ -93,6 +98,10 @@ data class LookSpec(
             val dark = if (base.luminance() < 0.3f) lerp(base, Color.White, 0.5f) else base
             return light.toArgb().toLong() and 0xFFFFFFFFL to (dark.toArgb().toLong() and 0xFFFFFFFFL)
         }
+
+    companion object {
+        const val TODAY_IS_PRIMARY = 0L
+    }
 }
 
 private fun lightFor(primary: Long): ColorScheme {
@@ -187,18 +196,22 @@ fun CalendarTheme(look: LookSpec, applyToWindow: Boolean = true, content: @Compo
         val base = MaterialTheme.typography
         val typography = remember(base, look.fontFamily) { look.fontFamily?.let { base.withBody(it) } ?: base }
         val shapes = remember(look.corner) { shapesFor(look.corner) }
-        val today = Color(look.todayColor)
-        val colors = remember(scheme, isDark, look.todayColor) {
+        val amoled = look.mode == ThemeMode.AMOLED
+        val colors = remember(scheme, isDark, look.todayColor, amoled) {
             val ink = scheme.onSurface
+            val primaryToday = look.todayColor == LookSpec.TODAY_IS_PRIMARY
+            val today = if (primaryToday) scheme.primary else Color(look.todayColor).let { if (isDark) lerp(it, Color.White, 0.18f) else it }
             CalendarColors(
-                today = if (isDark) lerp(today, Color.White, 0.18f) else today,
-                onToday = contentOn(today),
+                today = today,
+                onToday = if (primaryToday) scheme.onPrimary else contentOn(today),
                 gridLine = ink.copy(alpha = if (isDark) 0.10f else 0.08f),
                 gridLineStrong = ink.copy(alpha = if (isDark) 0.20f else 0.16f),
                 weekendTint = ink.copy(alpha = if (isDark) 0.035f else 0.025f),
                 offHoursTint = ink.copy(alpha = if (isDark) 0.05f else 0.035f),
                 otherMonthText = ink.copy(alpha = 0.38f),
                 heat = (0..4).map { lerp(scheme.surfaceContainerHigh, scheme.primary, it / 4f) },
+                page = if (amoled) Color.Black else scheme.surfaceContainer,
+                tile = if (amoled) scheme.surfaceContainerLow else scheme.surfaceContainerLowest,
             )
         }
         MaterialTheme(colorScheme = scheme, typography = typography, shapes = shapes) {

@@ -1,6 +1,10 @@
 package com.wasimaster.wmcalendar.ui.calendar
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -125,7 +129,7 @@ private fun monthsBetween(a: YearMonth, b: YearMonth) = (b.year - a.year) * 12 +
 
 /** The small month: numbers, today's circle, the selection, and up to three dots a day. */
 @Composable
-private fun MiniMonth(
+internal fun MiniMonth(
     month: YearMonth,
     weeks: List<LocalDate>,
     list: List<Instance>,
@@ -237,5 +241,63 @@ private fun androidx.compose.foundation.layout.ColumnScope.DayList(day: LocalDat
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         items(items, key = { it.key.toString() }) { i -> AgendaRow(i, day, use24, host.prefs[S.agendaLocation], style, onOpen) }
+    }
+}
+
+/**
+ * What a tap on the month's name opens, as in Google Calendar: a small month with a dot per
+ * calendar on each day, and a strip of months to jump along. A tap on a day goes there in the
+ * view that is showing.
+ */
+@Composable
+fun MonthPicker(current: LocalDate, style: GridStyle, onPick: (LocalDate) -> Unit) {
+    val host = LocalHost.current
+    val motion = LocalMotion.current
+    val haptics = rememberHaptics()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val base = remember { YearMonth.from(current) }
+    val pager = rememberPagerState(initialPage = CENTER) { PAGES }
+    fun monthAt(page: Int) = base.plusMonths((page - CENTER).toLong())
+    val describe = rememberDescribe()
+    val measurer = rememberTextMeasurer(cacheSize = 256)
+    val past = LocalPast.current
+    val cal = LocalCalendarColors.current
+    Column(Modifier.fillMaxWidth().background(cal.page)) {
+        WeekdayHeader(style.firstDay, style.weekend, gutter = false, narrow = true, highlight = if (monthAt(pager.currentPage) == YearMonth.from(host.today)) host.today.dayOfWeek else null)
+        HorizontalPager(pager, Modifier.fillMaxWidth().height(36.dp * 6), beyondViewportPageCount = 1) { index ->
+            val month = monthAt(index)
+            val weeks = remember(month, style.firstDay) { monthWeeks(month, style.firstDay, true) }
+            val range = DayRange(weeks.first(), weeks.last().plusDays(6))
+            val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = emptyList())
+            MiniMonth(month, weeks, list, current, style, measurer, describe) { d -> haptics.click(); onPick(d) }
+        }
+        // The months around, the shown one filled; the year where it changes.
+        val strip = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = 12 - 2)
+        val shown = monthAt(pager.currentPage)
+        LaunchedEffect(shown) {
+            val i = monthsBetween(base, shown) + 12
+            if (i in 0..48) strip.animateScrollToItem((i - 2).coerceAtLeast(0))
+        }
+        androidx.compose.foundation.lazy.LazyRow(
+            Modifier.fillMaxWidth().padding(vertical = 8.dp), state = strip,
+            contentPadding = PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(49) { i ->
+                val m = base.plusMonths((i - 12).toLong())
+                val on = m == shown
+                val label = if (m.monthValue == 1 && !on) m.year.toString() else m.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())
+                Box(
+                    Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .background(if (on) MaterialTheme.colorScheme.secondaryContainer else cal.tile)
+                        .clickable {
+                            haptics.click()
+                            scope.launch { pager.animateScrollToPage(CENTER + monthsBetween(base, m), animationSpec = motion.glide()) }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        }
     }
 }

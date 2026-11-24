@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -79,6 +80,7 @@ import com.wasimaster.wmcalendar.ui.editor.timeRange
 import com.wasimaster.wmcalendar.ui.kit.LocalMotion
 import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ContentCopy
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Close
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Delete
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Edit
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Group
@@ -165,7 +167,7 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
     }
 
     Surface(
-        Modifier.fillMaxWidth().widthIn(max = 640.dp)
+        Modifier.fillMaxWidth().widthIn(max = 640.dp).fillMaxHeight().statusBarsPadding().padding(top = 8.dp)
             .offset { IntOffset(0, drag.value.roundToInt()) }
             .draggable(
                 rememberDraggableState { d -> scope.launch { drag.snapTo((drag.value + d).coerceAtLeast(0f)) } },
@@ -178,28 +180,20 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 2.dp,
     ) {
-        Column(Modifier.navigationBarsPadding().heightIn(max = 620.dp).verticalScroll(rememberScrollState())) {
-            Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
-            }
-            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.Top) {
-                Box(Modifier.padding(top = 8.dp).size(14.dp).clip(RoundedCornerShape(4.dp)).background(color))
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(
-                        (i.icon?.let { "$it " } ?: "") + i.title.ifBlank { stringResource(R.string.no_title) },
-                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(timeRange(i, use24), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                    // The day's weather, where the forecast reaches.
-                    val wx = com.wasimaster.wmcalendar.weather.Weather.days.collectAsState().value[i.startDay]
-                    if (host.prefs[S.weather] && wx != null) {
-                        val f = host.prefs[S.weatherUnit] == "F"
-                        Text(
-                            wx.icon + " " + com.wasimaster.wmcalendar.weather.Weather.temp(wx.max, f) + " / " + com.wasimaster.wmcalendar.weather.Weather.temp(wx.min, f) +
-                                (wx.rain?.takeIf { it >= 10 }?.let { " · " + stringResource(R.string.weather_rain, it) } ?: ""),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState())) {
+            // Close on the left; edit, delete and more on the right, as Google Calendar lays out an event.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, stringResource(R.string.close)) }
+                Spacer(Modifier.weight(1f))
+                if (!i.readOnly) {
+                    IconButton(onClick = { if (i.isTask) taskSheet = true else onEdit(i) }) { Icon(Icons.Outlined.Edit, stringResource(R.string.edit)) }
+                    IconButton(onClick = {
+                        when {
+                            i.recurring -> deleting = true
+                            host.prefs[S.confirmDelete] -> confirm = true
+                            else -> delete(EditScope.ALL)
+                        }
+                    }) { Icon(Icons.Outlined.Delete, stringResource(R.string.delete)) }
                 }
                 Box {
                     IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
@@ -248,7 +242,27 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 4.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = 9.dp).size(18.dp).clip(RoundedCornerShape(5.dp)).background(color))
+                Column(Modifier.weight(1f).padding(start = 18.dp)) {
+                    Text(
+                        (i.icon?.let { "$it " } ?: "") + i.title.ifBlank { stringResource(R.string.no_title) },
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                    Text(whenLine(i, host.today, use24), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                    // The day's weather, where the forecast reaches.
+                    val wx = com.wasimaster.wmcalendar.weather.Weather.days.collectAsState().value[i.startDay]
+                    if (host.prefs[S.weather] && wx != null) {
+                        val f = host.prefs[S.weatherUnit] == "F"
+                        Text(
+                            wx.icon + " " + com.wasimaster.wmcalendar.weather.Weather.temp(wx.max, f) + " / " + com.wasimaster.wmcalendar.weather.Weather.temp(wx.min, f) +
+                                (wx.rain?.takeIf { it >= 10 }?.let { " · " + stringResource(R.string.weather_rain, it) } ?: ""),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
             master?.takeIf { it.isRecurring }?.let { m -> Line(Icons.Outlined.Repeat, describeRules(context, m)) }
             coll?.let { Line(Icons.Outlined.Schedule, it.title, dot = Color(it.shownColor)) }
             ZoneLine(i, item)
@@ -266,26 +280,7 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                     Text(stringResource(if (m.isDone) R.string.task_is_done else R.string.task_mark_done), style = MaterialTheme.typography.bodyLarge)
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!i.readOnly) {
-                    FilledTonalButton(onClick = { if (i.isTask) taskSheet = true else onEdit(i) }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.edit))
-                    }
-                    FilledTonalButton(onClick = {
-                        when {
-                            i.recurring -> deleting = true
-                            host.prefs[S.confirmDelete] -> confirm = true
-                            else -> delete(EditScope.ALL)
-                        }
-                    }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Outlined.Delete, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.delete))
-                    }
-                }
-            }
+            Spacer(Modifier.height(24.dp))
         }
     }
     if (taskSheet) com.wasimaster.wmcalendar.ui.tasks.TaskSheet(com.wasimaster.wmcalendar.ui.tasks.TaskTarget.Edit(i.masterId), onDismiss = { taskSheet = false; onDismiss() }, onOpenSubtask = {})
@@ -310,4 +305,18 @@ private fun Line(icon: ImageVector, text: String, dot: Color? = null) {
         else Icon(icon, null, Modifier.size(20.dp).graphicsLayer { alpha = 0.8f }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(text, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyMedium)
     }
+}
+
+/** "Tomorrow · 10:00 AM – 10:00 PM": the day in words when it is near, as Google Calendar says it. */
+@Composable
+private fun whenLine(i: Instance, today: java.time.LocalDate, use24: Boolean): String {
+    val near = when (i.startDay) {
+        today -> stringResource(R.string.today)
+        today.plusDays(1) -> stringResource(R.string.tomorrow)
+        today.minusDays(1) -> stringResource(R.string.yesterday)
+        else -> null
+    }
+    if (near == null || i.endDay != i.startDay) return timeRange(i, use24)
+    if (i.allDay) return near + " · " + stringResource(R.string.all_day)
+    return near + " · " + com.wasimaster.wmcalendar.ui.grids.clock(i.startLocal.hour * 60 + i.startLocal.minute, use24) + " – " + com.wasimaster.wmcalendar.ui.grids.clock(i.endLocal.hour * 60 + i.endLocal.minute, use24)
 }

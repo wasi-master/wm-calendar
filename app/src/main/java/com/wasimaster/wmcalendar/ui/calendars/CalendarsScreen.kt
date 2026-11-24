@@ -297,7 +297,7 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
 
 /** "you@gmail.com · Google", "Phone". */
 @Composable
-private fun accountTitle(a: com.wasimaster.wmcalendar.engine.Account): String = when (a.kind) {
+internal fun accountTitle(a: com.wasimaster.wmcalendar.engine.Account): String = when (a.kind) {
     SourceKind.DEVICE -> {
         val kind = when (a.baseUrl) {
             "com.google" -> "Google"

@@ -206,8 +206,11 @@ fun MonthView(
                 describeDay = describe,
                 onDayTap = { d ->
                     haptics.click()
-                    if (d == selected) onOpenDay(d) else onSelect(d)
-                    if (YearMonth.from(d) != month) scope.launch { pager.animateScrollToPage(index + if (d < month.atDay(1)) -1 else 1, animationSpec = motion.glide()) }
+                    // One tap opens the day, as in Google Calendar, unless the setting asks for select-then-open.
+                    val opens = p[S.monthTap] == "open_day" || d == selected
+                    onSelect(d)
+                    if (opens) onOpenDay(d)
+                    else if (YearMonth.from(d) != month) scope.launch { pager.animateScrollToPage(index + if (d < month.atDay(1)) -1 else 1, animationSpec = motion.glide()) }
                 },
                 onDayDoubleTap = { d ->
                     when (p[S.monthDouble]) {
@@ -461,7 +464,7 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
                             Modifier.padding(top = 2.dp).size(34.dp).clip(CircleShape).background(if (isToday) cal.today else Color.Transparent),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(d.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal, color = if (isToday) cal.onToday else MaterialTheme.colorScheme.onSurface)
+                            Text(d.dayOfMonth.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal, color = if (isToday) cal.onToday else MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     Column(Modifier.weight(1f).padding(start = 4.dp, top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -487,11 +490,11 @@ private class AgendaEntry(val month: YearMonth, val day: LocalDate, val items: L
 /** A dot and a line in the today colour: now, between the schedule's events. */
 @Composable
 private fun NowMarker() {
-    val c = LocalCalendarColors.current.today
+    val c = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
     val label = stringResource(R.string.agenda_now)
     Row(Modifier.fillMaxWidth().height(10.dp).semantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(c))
-        Box(Modifier.weight(1f).height(2.dp).background(c))
+        Box(Modifier.size(10.dp).clip(CircleShape).background(c))
+        Box(Modifier.weight(1f).height(1.5.dp).background(c))
     }
 }
 
@@ -504,33 +507,34 @@ internal fun AgendaRow(i: Instance, day: LocalDate, use24: Boolean, showPlace: B
     val shape = RoundedCornerShape(8.dp)
     val stripe = style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.TINTED || style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.DOT
     Row(
-        Modifier.fillMaxWidth().clip(shape)
+        Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).clip(shape)
             .background(if (style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.DOT) paint.stripe.copy(alpha = 0.10f) else paint.fill)
             .then(paint.border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
             .clickable { onOpen(i) }
             .padding(horizontal = if (stripe) 8.dp else 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (stripe) Box(Modifier.padding(end = 10.dp).width(4.dp).height(34.dp).clip(RoundedCornerShape(2.dp)).background(paint.stripe))
+        if (stripe) Box(Modifier.padding(end = 10.dp).width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(paint.stripe))
         Column(Modifier.weight(1f)) {
             val span = i.days
             val title = (i.icon?.let { "$it " } ?: "") + com.wasimaster.wmcalendar.ui.grids.chipTitle(i, stringResource(R.string.no_title))
             Text(
                 if (span.days > 1) stringResource(R.string.agenda_span_day, title, (day.toEpochDay() - span.first.toEpochDay() + 1).toInt(), span.days) else title,
-                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = paint.text,
                 textDecoration = if (paint.strike) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
             )
+            // An all-day event is its title alone, as Google's schedule shows it.
             val time = when {
-                i.allDay -> stringResource(R.string.all_day)
-                i.startDay < day && i.endDay > day -> stringResource(R.string.all_day)
+                i.allDay -> null
+                i.startDay < day && i.endDay > day -> null
                 else -> {
                     val s = if (i.startDay < day) 0 else i.startLocal.hour * 60 + i.startLocal.minute
                     val e = if (i.endDay > day) 24 * 60 else i.endLocal.hour * 60 + i.endLocal.minute
                     clock(s, use24) + " – " + clock(e, use24)
                 }
             }
-            Text(
+            if (time != null) Text(
                 time + if (showPlace && i.location.isNotBlank()) " · ${i.location}" else "",
                 style = MaterialTheme.typography.bodySmall, color = paint.text.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )

@@ -78,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -98,7 +99,10 @@ import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.CalendarMonth
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.DateRange
-import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ExpandMore
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ArrowDropDown
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.AutoAwesome
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.CheckCircle
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Close
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Menu
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Search
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Today
@@ -166,6 +170,12 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     var shownMonth by remember { mutableStateOf(YearMonth.from(selectedDate)) }
     var detail by remember { mutableStateOf<Instance?>(null) }
     var menu by remember { mutableStateOf(false) }
+    /** The small month under the bar, opened from the month's name as in Google Calendar. */
+    var picker by rememberSaveable { mutableStateOf(false) }
+    /** The new-item menu the add button opens: event, task, quick add. */
+    var dial by remember { mutableStateOf(false) }
+    var newTask by remember { mutableStateOf<LocalDate?>(null) }
+    val cal = com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors.current
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val style = Looks.grid(context, p)
     val nDays = p[S.nDays]
@@ -210,6 +220,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
 
     // Read through derived state: the grid's position changes every frame of a swipe, its month seldom.
     val gridMonth by remember(gridState) { androidx.compose.runtime.derivedStateOf { YearMonth.from(gridState.centerDay) } }
+    val gridDay by remember(gridState) { androidx.compose.runtime.derivedStateOf { gridState.centerDay } }
     val title = when {
         kind == ViewKind.MONTH || kind == ViewKind.SPLIT -> monthTitle(shownMonth, host.today)
         kind.isGrid -> monthTitle(gridMonth, host.today)
@@ -351,20 +362,28 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         },
     ) {
         Scaffold(
+            containerColor = cal.page,
             topBar = {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = cal.page, scrolledContainerColor = cal.page),
                     navigationIcon = {
                         if (!wide) IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, stringResource(R.string.open_drawer)) }
                     },
                     title = {
-                        Row(Modifier.clip(MaterialTheme.shapes.small).clickable { menu = true }.padding(vertical = 4.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.clip(MaterialTheme.shapes.small)
+                                // A tap opens the small month, as in Google Calendar; a long press lists the views.
+                                .combinedClickable(onClick = { haptics.click(); picker = !picker }, onLongClick = { haptics.lift(); menu = true })
+                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             AnimatedContent(
                                 targetState = title,
                                 transitionSpec = { titleSwap(motion.still) },
                                 label = "title",
                             ) { t -> Text(t, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Normal, maxLines = 1) }
-                            Icon(Icons.Outlined.ExpandMore, null, Modifier.padding(start = 2.dp).size(20.dp))
+                            val turn by androidx.compose.animation.core.animateFloatAsState(if (picker) 180f else 0f, motion.glide(), label = "caret")
+                            Icon(Icons.Outlined.ArrowDropDown, null, Modifier.padding(start = 2.dp).size(24.dp).rotate(turn))
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 for (v in p[S.viewsOffered].map(ViewKind::of)) {
                                     DropdownMenuItem(
@@ -380,8 +399,9 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                         }
                     },
                     actions = {
-                        TodayButton(host.today.dayOfMonth) { goToday() }
                         IconButton(onClick = { open("search") }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
+                        TodayButton(host.today.dayOfMonth) { goToday() }
+                        IconButton(onClick = { open("tasks") }) { Icon(Icons.Outlined.CheckCircle, stringResource(R.string.tasks_title)) }
                     },
                 )
             },
@@ -404,22 +424,39 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                 else -> androidx.compose.material3.FabPosition.End
             },
             floatingActionButton = {
-                if (p[S.showFab]) {
+                // Hidden while an event's details are up, so it never sits on their buttons.
+                if (p[S.showFab] && detail == null) {
                     fun full() = newEvent()
                     val longQuick = p[S.fabLong] == "quick"
-                    // A FAB with a long press: Material's own takes only a tap.
-                    androidx.compose.material3.Surface(
-                        shape = androidx.compose.material3.FloatingActionButtonDefaults.shape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.size(56.dp).clip(androidx.compose.material3.FloatingActionButtonDefaults.shape).combinedClickable(
-                            onClickLabel = stringResource(if (longQuick) R.string.new_event else R.string.quick_title),
-                            onLongClickLabel = stringResource(if (longQuick) R.string.quick_title else R.string.new_event),
-                            onClick = { haptics.click(); if (longQuick) full() else open("quickadd") },
-                            onLongClick = { haptics.click(); if (longQuick) open("quickadd") else full() },
-                        ),
-                    ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, stringResource(R.string.new_event)) } }
+                    val end = p[S.fabSide] != "start"
+                    Column(horizontalAlignment = if (end) Alignment.End else Alignment.Start, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                        // What the add button can make, as Google Calendar offers it: a tap opens the list.
+                        AnimatedVisibility(dial, enter = fadeIn(motion.fadeIn()) + slideInVertically(motion.glide()) { it / 3 }, exit = fadeOut(motion.fadeOut()) + slideOutVertically(motion.glide()) { it / 3 }) {
+                            Column(horizontalAlignment = if (end) Alignment.End else Alignment.Start, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                                DialItem(Icons.Outlined.AutoAwesome, stringResource(R.string.quick_title)) { dial = false; open("quickadd") }
+                                DialItem(Icons.Outlined.CheckCircle, stringResource(R.string.fab_task)) { dial = false; newTask = if (kind.isGrid) gridState.centerDay else selectedDate }
+                                DialItem(Icons.Outlined.Event, stringResource(R.string.fab_event)) { dial = false; full() }
+                            }
+                        }
+                        // A FAB with a long press: Material's own takes only a tap.
+                        val open_ = dial
+                        androidx.compose.material3.Surface(
+                            shape = if (open_) CircleShape else androidx.compose.material3.FloatingActionButtonDefaults.shape,
+                            color = if (open_) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = if (open_) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.size(56.dp).clip(if (open_) CircleShape else androidx.compose.material3.FloatingActionButtonDefaults.shape).combinedClickable(
+                                onClickLabel = stringResource(R.string.new_event),
+                                onLongClickLabel = stringResource(if (longQuick) R.string.quick_title else R.string.new_event),
+                                onClick = { haptics.click(); dial = !dial },
+                                onLongClick = { haptics.lift(); dial = false; if (longQuick) open("quickadd") else full() },
+                            ),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (open_) Icon(Icons.Outlined.Close, stringResource(R.string.close)) else Icon(Icons.Outlined.Add, stringResource(R.string.new_event))
+                            }
+                        }
+                    }
                 }
             },
         ) { pad ->
@@ -427,7 +464,11 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             val ladder = listOf(ViewKind.YEAR, ViewKind.MONTH, ViewKind.WEEK, ViewKind.THREE, ViewKind.DAY)
             var mouseAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
             var ctxMenu by remember { mutableStateOf<Pair<Instance?, java.time.LocalDateTime?>?>(null) }
-            Column(Modifier.fillMaxSize().padding(pad)) {
+            Box(Modifier.fillMaxSize().padding(pad)) {
+            Column(Modifier.fillMaxSize()) {
+            AnimatedVisibility(picker, enter = androidx.compose.animation.expandVertically(motion.glide()) + fadeIn(motion.fadeIn()), exit = androidx.compose.animation.shrinkVertically(motion.glide()) + fadeOut(motion.fadeOut())) {
+                MonthPicker(current = if (kind.isGrid) gridDay else selectedDate, style = style, onPick = { d -> TodaySignal.bump(d) })
+            }
             if (!lookBack) AwayStrip(onOpen = { detail = it })
             Box(Modifier.weight(1f).fillMaxWidth().pinchBetweenViews(
                 enabled = p[S.pinchViews] && kind in ladder,
@@ -474,7 +515,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                             onNew = { d -> if (pastGroup == null) onEdit(EditorTarget.New(nextSlot(d, host.now), nextSlot(d, host.now).plusMinutes(p[S.defaultLength].toLong()), false)) },
                         )
                         "DIAL" -> DialView(day = selectedDate, onDay = { selected = it.toString() }, onOpen = { if (pastGroup == null) detail = it })
-                        "AGENDA" -> AgendaView(anchor = selectedDate, onOpen = { if (pastGroup == null) detail = it }, onVisibleMonth = { shownMonth = it })
+                        // Built again on a jump (Today, the small month), so it lands on the new day.
+                        "AGENDA" -> androidx.compose.runtime.key(TodaySignal.serial) { AgendaView(anchor = selectedDate, onOpen = { if (pastGroup == null) detail = it }, onVisibleMonth = { shownMonth = it }) }
                         "YEAR" -> YearView(year = selectedDate.year, onPickMonth = { m ->
                             selected = m.atDay(1).toString()
                             shownMonth = m
@@ -512,27 +554,52 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                         }
                     }
                 }
-                EventSheet(
-                    side = wide && p[S.sidePane],
-                    instance = detail,
-                    onDismiss = { detail = null },
-                    onEdit = { i ->
-                        detail = null
-                        onEdit(EditorTarget.Existing(i.masterId, i.key.occurrence))
-                    },
-                    onHistory = { uid ->
-                        detail = null
-                        open("history/$uid")
-                    },
-                )
             }
             if (lookBack) LookBackBar(moments, pastIndex, onIndex = { pastIndex = it }, onClose = { lookBack = false })
             }
+            // Behind the add button's menu: a tap anywhere closes it.
+            val scrim by androidx.compose.animation.core.animateFloatAsState(if (dial) 0.45f else 0f, motion.fadeIn(), label = "scrim")
+            if (scrim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { dial = false })
+            }
         }
     }
-    }
+        // Over the bar too, as Google Calendar's event page is.
+        EventSheet(
+            side = wide && p[S.sidePane],
+            instance = detail,
+            onDismiss = { detail = null },
+            onEdit = { i ->
+                detail = null
+                onEdit(EditorTarget.Existing(i.masterId, i.key.occurrence))
+            },
+            onHistory = { uid ->
+                detail = null
+                open("history/$uid")
+            },
+        )
+}
     }
     if (palette) CommandPalette(::commands) { palette = false }
+    newTask?.let { day -> com.wasimaster.wmcalendar.ui.tasks.TaskSheet(com.wasimaster.wmcalendar.ui.tasks.TaskTarget.New(day), onDismiss = { newTask = null }, onOpenSubtask = {}) }
+    if (dial) androidx.activity.compose.BackHandler { dial = false }
+}
+
+/** One choice in the add button's menu: a pill with an icon and a word. */
+@Composable
+private fun DialItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    androidx.compose.material3.Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shadowElevation = 3.dp,
+    ) {
+        Row(Modifier.padding(start = 18.dp, end = 22.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(label, style = MaterialTheme.typography.titleMedium)
+        }
+    }
 }
 
 /** Everything that wants to know Today was tapped, without a reference to the screen. */
@@ -635,7 +702,24 @@ private fun DrawerBody(current: ViewKind, offered: List<ViewKind>, onView: (View
                 Text(stringResource(R.string.edit), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clip(CircleShape).clickable { open("calendars") }.padding(8.dp))
             }
             val scope = rememberCoroutineScope()
-            for (c in calendars.filter { it.route == com.wasimaster.wmcalendar.engine.Route.ACTIVE }) {
+            val accounts by host.store.accounts.collectAsState()
+            // Under each account, its calendars, as Google Calendar's menu lists them.
+            val groups = calendars.filter { it.route == com.wasimaster.wmcalendar.engine.Route.ACTIVE }.groupBy { it.accountId }
+            for ((accountId, list) in groups) {
+                val account = accounts.firstOrNull { it.id == accountId }
+                if (account != null && groups.size > 1) {
+                    val name = com.wasimaster.wmcalendar.ui.calendars.accountTitle(account)
+                    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                            Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                        Column(Modifier.padding(start = 14.dp).weight(1f)) {
+                            Text(name.substringBefore(" · "), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            name.substringAfter(" · ", "").takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                    }
+                }
+            for (c in list) {
                 Row(
                     Modifier.fillMaxWidth().clickable { scope.launch { host.store.setVisible(c.id, !c.visible) } }.padding(horizontal = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -646,6 +730,7 @@ private fun DrawerBody(current: ViewKind, offered: List<ViewKind>, onView: (View
                     )
                     Text(c.title, Modifier.weight(1f), maxLines = 1)
                 }
+            }
             }
             CalendarSetsRow()
             HorizontalDivider(Modifier.padding(vertical = 12.dp, horizontal = 28.dp))

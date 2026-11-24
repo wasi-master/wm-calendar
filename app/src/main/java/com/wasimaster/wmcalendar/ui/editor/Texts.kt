@@ -55,6 +55,7 @@ fun alarmLabel(context: Context, minutes: Int, allDay: Boolean): String = when {
         }
     }
     minutes == 0 -> context.getString(R.string.at_start)
+    minutes == 1440 -> context.getString(R.string.one_day_before)
     minutes % 1440 == 0 -> context.getString(R.string.days_before, minutes / 1440)
     minutes % 60 == 0 -> context.getString(R.string.hours_before, minutes / 60)
     else -> context.getString(R.string.minutes_before, minutes)
