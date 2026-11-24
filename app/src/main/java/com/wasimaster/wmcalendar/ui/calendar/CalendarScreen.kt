@@ -101,6 +101,7 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.DateRange
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ExpandMore
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Menu
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Search
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Today
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Settings
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewAgenda
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewColumn
@@ -117,7 +118,9 @@ import java.util.Locale
 /** The views the calendar can show. Day, 3-day, N-day and Week are one grid at different widths. */
 enum class ViewKind(val label: Int) {
     MONTH(R.string.view_month), WEEK(R.string.view_week), THREE(R.string.view_three), DAY(R.string.view_day),
-    NDAYS(R.string.s_ndays), AGENDA(R.string.view_agenda), YEAR(R.string.view_year), DIAL(R.string.view_dial);
+    NDAYS(R.string.s_ndays), AGENDA(R.string.view_agenda), YEAR(R.string.view_year), DIAL(R.string.view_dial),
+    /** A small month above the chosen day's events. */
+    SPLIT(R.string.view_split);
 
     val isGrid get() = this == WEEK || this == THREE || this == DAY || this == NDAYS
 
@@ -138,6 +141,7 @@ enum class ViewKind(val label: Int) {
             AGENDA -> Icons.Outlined.ViewAgenda
             YEAR -> Icons.Outlined.DateRange
             DIAL -> Icons.Outlined.Schedule
+            SPLIT -> Icons.Outlined.Today
         }
 
     companion object {
@@ -207,7 +211,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     // Read through derived state: the grid's position changes every frame of a swipe, its month seldom.
     val gridMonth by remember(gridState) { androidx.compose.runtime.derivedStateOf { YearMonth.from(gridState.centerDay) } }
     val title = when {
-        kind == ViewKind.MONTH -> monthTitle(shownMonth, host.today)
+        kind == ViewKind.MONTH || kind == ViewKind.SPLIT -> monthTitle(shownMonth, host.today)
         kind.isGrid -> monthTitle(gridMonth, host.today)
         else -> monthTitle(YearMonth.from(selectedDate), host.today)
     }
@@ -246,7 +250,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         if (kind.isGrid) {
             scope.launch { gridState.goTo(gridState.centerDay.plusDays((dir * kind.days(nDays)).toLong()), motion.glide()) }
         } else TodaySignal.bump(when (kind) {
-            ViewKind.MONTH -> selectedDate.plusMonths(dir.toLong())
+            ViewKind.MONTH, ViewKind.SPLIT -> selectedDate.plusMonths(dir.toLong())
             ViewKind.YEAR -> selectedDate.plusYears(dir.toLong())
             ViewKind.AGENDA -> selectedDate.plusWeeks(dir.toLong())
             else -> selectedDate.plusDays(dir.toLong())
@@ -275,7 +279,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         val keys = Shortcuts.bindings(p)
         val fixed = ArrayList<Command>()
         for (a in KeyAction.entries) if (a != KeyAction.PALETTE) fixed += Command(context.getString(a.label), keys[a]?.label()) { act(a) }
-        for (v in listOf(ViewKind.NDAYS, ViewKind.DIAL)) fixed += Command(if (v == ViewKind.NDAYS) context.getString(R.string.view_ndays, nDays) else context.getString(v.label)) { switchTo(v) }
+        for (v in listOf(ViewKind.NDAYS, ViewKind.DIAL, ViewKind.SPLIT)) fixed += Command(if (v == ViewKind.NDAYS) context.getString(R.string.view_ndays, nDays) else context.getString(v.label)) { switchTo(v) }
         for ((route, label) in listOf(
             "habits" to R.string.habits_title, "countdowns" to R.string.countdowns_title, "planner" to R.string.planner_title,
             "calendars" to R.string.calendars, "health" to R.string.health_title, "sync" to R.string.sync_title,
@@ -460,6 +464,14 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                             },
                             onNew = { d -> onEdit(EditorTarget.New(nextSlot(d, host.now), nextSlot(d, host.now).plusMinutes(p[S.defaultLength].toLong()), false)) },
                             onOpen = { if (pastGroup == null) detail = it },
+                        )
+                        "SPLIT" -> SplitView(
+                            selected = selectedDate,
+                            style = style,
+                            onMonth = { shownMonth = it },
+                            onSelect = { selected = it.toString() },
+                            onOpen = { if (pastGroup == null) detail = it },
+                            onNew = { d -> if (pastGroup == null) onEdit(EditorTarget.New(nextSlot(d, host.now), nextSlot(d, host.now).plusMinutes(p[S.defaultLength].toLong()), false)) },
                         )
                         "DIAL" -> DialView(day = selectedDate, onDay = { selected = it.toString() }, onOpen = { if (pastGroup == null) detail = it })
                         "AGENDA" -> AgendaView(anchor = selectedDate, onOpen = { if (pastGroup == null) detail = it }, onVisibleMonth = { shownMonth = it })

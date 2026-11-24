@@ -48,6 +48,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -397,17 +399,34 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
         val byDay = sortedMapOf<LocalDate, MutableList<Instance>>()
         list.orEmpty().forEach { i -> for (d in i.days) if (d in range) byDay.getOrPut(d) { ArrayList() } += i }
         if (p[S.agendaEmpty]) range.forEach { byDay.getOrPut(it) { ArrayList() } }
+        // Today always has a row, so there is somewhere to say where now is.
+        if (list != null && host.today in range) byDay.getOrPut(host.today) { ArrayList() }
         byDay.entries.map { it.key to it.value.toList() }
     }
-    val listState = rememberLazyListState()
-    LaunchedEffect(days.isNotEmpty()) {
-        val i = days.indexOfFirst { it.first >= anchor }
-        if (i > 0) listState.scrollToItem(i)
+    // The rows as the list shows them: a heading where a month starts, then its days.
+    val rows = remember(days) {
+        val out = ArrayList<AgendaEntry>()
+        var month: YearMonth? = null
+        for ((d, items) in days) {
+            val m = YearMonth.from(d)
+            if (m != month) { out += AgendaEntry(m, d, null); month = m }
+            out += AgendaEntry(m, d, items)
+        }
+        out
     }
-    LaunchedEffect(listState, days) {
+    val listState = rememberLazyListState()
+    // Once, when the events have loaded: today's row exists before then and would land too early.
+    LaunchedEffect(list != null) {
+        if (list == null) return@LaunchedEffect
+        val i = rows.indexOfFirst { it.items != null && it.day >= anchor }
+        // Land on the month heading when the day is the first of its month in the list.
+        val at = if (i > 0 && rows[i - 1].items == null) i - 1 else i
+        if (at > 0) listState.scrollToItem(at)
+    }
+    LaunchedEffect(listState, rows) {
         snapshotFlow { listState.firstVisibleItemIndex }.collect { idx ->
-            days.getOrNull(idx)?.let { onVisibleMonth(YearMonth.from(it.first)) }
-            if (idx > days.size - 15 && days.isNotEmpty()) range = DayRange(range.first, range.last.plusDays(90))
+            rows.getOrNull(idx)?.let { onVisibleMonth(it.month) }
+            if (idx > rows.size - 15 && rows.isNotEmpty()) range = DayRange(range.first, range.last.plusDays(90))
         }
     }
     if (list != null && days.isEmpty()) {
@@ -418,8 +437,21 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
     }
     val cal = LocalCalendarColors.current
     val style = Looks.grid(context, p)
+    val now = host.now
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
-        for ((d, items) in days) {
+        for (row in rows) {
+            val d = row.day
+            val items = row.items
+            if (items == null) {
+                item(key = "m${row.month}") {
+                    Text(
+                        monthTitle(row.month, host.today),
+                        Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 22.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                continue
+            }
             item(key = "d$d") {
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
                     val isToday = d == host.today
@@ -433,8 +465,14 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
                         }
                     }
                     Column(Modifier.weight(1f).padding(start = 4.dp, top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (items.isEmpty()) Text(stringResource(R.string.no_events), Modifier.padding(top = 14.dp, start = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                        for (i in items) AgendaRow(i, d, use24, p[S.agendaLocation], style, onOpen)
+                        if (items.isEmpty()) Text(stringResource(if (isToday) R.string.agenda_nothing_today else R.string.no_events), Modifier.padding(top = 14.dp, start = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        // Today: a line where now falls among the events, as Google's schedule draws it.
+                        val nowAt = if (!isToday || items.isEmpty()) -1 else items.indexOfFirst { !it.allDay && it.startDay == d && it.startLocal > now }.let { if (it < 0) items.size else it }
+                        items.forEachIndexed { n, i ->
+                            if (n == nowAt) NowMarker()
+                            AgendaRow(i, d, use24, p[S.agendaLocation], style, onOpen)
+                        }
+                        if (nowAt == items.size) NowMarker()
                     }
                 }
             }
@@ -443,8 +481,22 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
     }
 }
 
+/** A month heading ([items] null) or a day and what is on it. */
+private class AgendaEntry(val month: YearMonth, val day: LocalDate, val items: List<Instance>?)
+
+/** A dot and a line in the today colour: now, between the schedule's events. */
 @Composable
-private fun AgendaRow(i: Instance, day: LocalDate, use24: Boolean, showPlace: Boolean, style: GridStyle, onOpen: (Instance) -> Unit) {
+private fun NowMarker() {
+    val c = LocalCalendarColors.current.today
+    val label = stringResource(R.string.agenda_now)
+    Row(Modifier.fillMaxWidth().height(10.dp).semantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(c))
+        Box(Modifier.weight(1f).height(2.dp).background(c))
+    }
+}
+
+@Composable
+internal fun AgendaRow(i: Instance, day: LocalDate, use24: Boolean, showPlace: Boolean, style: GridStyle, onOpen: (Instance) -> Unit) {
     val past = i.endLocal < LocalHost.current.now
     val colors = MaterialTheme.colorScheme
     // The same paint the grids use, so an event looks alike in every view.
@@ -461,8 +513,10 @@ private fun AgendaRow(i: Instance, day: LocalDate, use24: Boolean, showPlace: Bo
     ) {
         if (stripe) Box(Modifier.padding(end = 10.dp).width(4.dp).height(34.dp).clip(RoundedCornerShape(2.dp)).background(paint.stripe))
         Column(Modifier.weight(1f)) {
+            val span = i.days
+            val title = (i.icon?.let { "$it " } ?: "") + com.wasimaster.wmcalendar.ui.grids.chipTitle(i, stringResource(R.string.no_title))
             Text(
-                (i.icon?.let { "$it " } ?: "") + com.wasimaster.wmcalendar.ui.grids.chipTitle(i, stringResource(R.string.no_title)),
+                if (span.days > 1) stringResource(R.string.agenda_span_day, title, (day.toEpochDay() - span.first.toEpochDay() + 1).toInt(), span.days) else title,
                 style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 color = paint.text,
                 textDecoration = if (paint.strike) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,

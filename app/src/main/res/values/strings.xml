@@ -11,6 +11,10 @@
     <string name="view_three">3 days</string>
     <string name="view_day">Day</string>
     <string name="view_agenda">Schedule</string>
+    <string name="view_split">Month and day</string>
+    <string name="agenda_span_day">%1$s (Day %2$d/%3$d)</string>
+    <string name="agenda_nothing_today">Nothing planned today</string>
+    <string name="agenda_now">Now</string>
     <string name="view_year">Year</string>
     <string name="today">Today</string>
     <string name="go_to_today">Go to today</string>

@@ -104,7 +104,7 @@ object S : SettingsRegistry() {
     val secondZone = add(Setting("second_zone", "", Codecs.word(null), Page.GENERAL.route, R.string.g_time, R.string.s_second_zone, R.string.s_second_zone_sum, level = SettingLevel.STANDARD, control = Control.Custom))
     val defaultView = choice(
         "default_view", "MONTH",
-        listOf("MONTH" to R.string.view_month, "WEEK" to R.string.view_week, "THREE" to R.string.view_three, "DAY" to R.string.view_day, "AGENDA" to R.string.view_agenda, "YEAR" to R.string.view_year),
+        listOf("MONTH" to R.string.view_month, "SPLIT" to R.string.view_split, "WEEK" to R.string.view_week, "THREE" to R.string.view_three, "DAY" to R.string.view_day, "AGENDA" to R.string.view_agenda, "YEAR" to R.string.view_year),
         Page.GENERAL, R.string.g_startup, R.string.s_default_view,
     )
     val rememberView = toggle("remember_view", true, Page.GENERAL, R.string.g_startup, R.string.s_remember_view, R.string.s_remember_view_sum)
@@ -174,9 +174,9 @@ object S : SettingsRegistry() {
 
     // ---- Navigation ----
     val viewsOffered = add(Setting(
-        "views_offered", listOf("MONTH", "WEEK", "THREE", "DAY", "NDAYS", "AGENDA"), Codecs.words(listOf("MONTH", "WEEK", "THREE", "DAY", "NDAYS", "AGENDA", "YEAR", "DIAL")),
+        "views_offered", listOf("MONTH", "WEEK", "THREE", "DAY", "NDAYS", "AGENDA", "SPLIT"), Codecs.words(listOf("MONTH", "SPLIT", "WEEK", "THREE", "DAY", "NDAYS", "AGENDA", "YEAR", "DIAL")),
         Page.NAVIGATION.route, R.string.g_views, R.string.s_views_offered, level = SettingLevel.STANDARD,
-        control = Control.Multi(listOf("MONTH" to R.string.view_month, "WEEK" to R.string.view_week, "THREE" to R.string.view_three, "DAY" to R.string.view_day, "NDAYS" to R.string.s_ndays, "AGENDA" to R.string.view_agenda, "YEAR" to R.string.view_year, "DIAL" to R.string.view_dial)),
+        control = Control.Multi(listOf("MONTH" to R.string.view_month, "SPLIT" to R.string.view_split, "WEEK" to R.string.view_week, "THREE" to R.string.view_three, "DAY" to R.string.view_day, "NDAYS" to R.string.s_ndays, "AGENDA" to R.string.view_agenda, "YEAR" to R.string.view_year, "DIAL" to R.string.view_dial)),
     ))
     val showFab = toggle("show_fab", true, Page.NAVIGATION, R.string.g_button, R.string.s_show_fab)
     val fabSide = choice("fab_side", "end", listOf("end" to R.string.c_side_end, "start" to R.string.c_side_start, "center" to R.string.c_side_center), Page.NAVIGATION, R.string.g_button, R.string.s_fab_side, R.string.s_fab_side_sum, level = SettingLevel.STANDARD, visibleWhen = { this[showFab] })

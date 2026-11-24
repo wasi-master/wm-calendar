@@ -1,0 +1,241 @@
+package com.wasimaster.wmcalendar.ui.calendar
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.unit.dp
+import com.wasimaster.wmcalendar.R
+import com.wasimaster.wmcalendar.engine.DayRange
+import com.wasimaster.wmcalendar.engine.Instance
+import com.wasimaster.wmcalendar.settings.Looks
+import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmcalendar.ui.LocalHost
+import com.wasimaster.wmcalendar.ui.grids.GridStyle
+import com.wasimaster.wmcalendar.ui.grids.WeekdayHeader
+import com.wasimaster.wmcalendar.ui.grids.monthWeeks
+import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
+import com.wasimaster.wmcalendar.ui.kit.LocalMotion
+import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
+import java.time.LocalDate
+import java.time.YearMonth
+
+private const val PAGES = 12 * 400
+private const val CENTER = 12 * 200
+private val ROW_HEIGHT = 42.dp
+
+/**
+ * A small month with a dot for each calendar that has something on a day, and the chosen day's
+ * events listed under it: one glance for the month, one tap for the detail.
+ */
+@Composable
+fun SplitView(
+    selected: LocalDate,
+    style: GridStyle,
+    onMonth: (YearMonth) -> Unit,
+    onSelect: (LocalDate) -> Unit,
+    onOpen: (Instance) -> Unit,
+    onNew: (LocalDate) -> Unit,
+) {
+    val host = LocalHost.current
+    val p = host.prefs
+    val motion = LocalMotion.current
+    val haptics = rememberHaptics()
+    val base = remember { YearMonth.from(selected) }
+    val pager = rememberPagerState(initialPage = CENTER + monthsBetween(base, YearMonth.from(selected))) { PAGES }
+    fun monthAt(page: Int) = base.plusMonths((page - CENTER).toLong())
+    val pick by rememberUpdatedState(onSelect)
+    val chosen by rememberUpdatedState(selected)
+
+    // A swipe to another month moves the selection into it: today if it is there, else the 1st.
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect { page ->
+            val m = monthAt(page)
+            onMonth(m)
+            if (YearMonth.from(chosen) != m) {
+                haptics.page()
+                pick(if (YearMonth.from(host.today) == m) host.today else m.atDay(1))
+            }
+        }
+    }
+    // Today, a jump, or a tap on a day of the next month: bring its month into view.
+    LaunchedEffect(selected) {
+        val target = CENTER + monthsBetween(base, YearMonth.from(selected))
+        if (target == pager.currentPage) return@LaunchedEffect
+        if (kotlin.math.abs(target - pager.currentPage) <= 2) pager.animateScrollToPage(target, animationSpec = motion.glide()) else pager.scrollToPage(target)
+    }
+
+    val describe = rememberDescribe()
+    val measurer = rememberTextMeasurer(cacheSize = 256)
+    val past = LocalPast.current
+    Column(Modifier.fillMaxSize()) {
+        WeekdayHeader(
+            style.firstDay, style.weekend, gutter = false,
+            highlight = if (monthAt(pager.currentPage) == YearMonth.from(host.today)) host.today.dayOfWeek else null,
+        )
+        HorizontalPager(pager, Modifier.fillMaxWidth().height(ROW_HEIGHT * 6), beyondViewportPageCount = 1) { index ->
+            val month = monthAt(index)
+            val weeks = remember(month, style.firstDay) { monthWeeks(month, style.firstDay, true) }
+            val range = DayRange(weeks.first(), weeks.last().plusDays(6))
+            val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = emptyList())
+            MiniMonth(month, weeks, list, selected, style, measurer, describe) { d ->
+                haptics.click()
+                if (d == selected) onNew(d) else onSelect(d)
+            }
+        }
+        HorizontalDivider(color = LocalCalendarColors.current.gridLine)
+        DayList(selected, style, onOpen)
+    }
+}
+
+private fun monthsBetween(a: YearMonth, b: YearMonth) = (b.year - a.year) * 12 + b.monthValue - a.monthValue
+
+/** The small month: numbers, today's circle, the selection, and up to three dots a day. */
+@Composable
+private fun MiniMonth(
+    month: YearMonth,
+    weeks: List<LocalDate>,
+    list: List<Instance>,
+    selected: LocalDate,
+    style: GridStyle,
+    measurer: androidx.compose.ui.text.TextMeasurer,
+    describe: (LocalDate, List<Instance>) -> String,
+    onTap: (LocalDate) -> Unit,
+) {
+    val cal = LocalCalendarColors.current
+    val colors = MaterialTheme.colorScheme
+    val today = LocalHost.current.today
+    val number = MaterialTheme.typography.bodyMedium
+    val byDay = remember(list) {
+        val m = HashMap<LocalDate, MutableList<Instance>>()
+        list.forEach { i -> for (d in i.days) m.getOrPut(d) { ArrayList() } += i }
+        m
+    }
+    // Distinct colours, so three events of one calendar read as one dot, not three.
+    val dots = remember(byDay) { byDay.mapValues { (_, v) -> v.map { it.color }.distinct().take(3) } }
+    val tap by rememberUpdatedState(onTap)
+    val latestWeeks by rememberUpdatedState(weeks)
+    Box(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                detectTapGestures { o ->
+                    val ws = latestWeeks
+                    val r = (o.y / (size.height / 6f)).toInt().coerceIn(0, 5)
+                    val c = (o.x / (size.width / 7f)).toInt().coerceIn(0, 6)
+                    tap(ws[r].plusDays(c.toLong()))
+                }
+            },
+        ) {
+            val cw = size.width / 7f
+            val rh = size.height / 6f
+            val radius = minOf(cw, rh) * 0.34f
+            weeks.forEachIndexed { r, ws ->
+                for (c in 0 until 7) {
+                    val d = ws.plusDays(c.toLong())
+                    val inMonth = YearMonth.from(d) == month
+                    val cx = c * cw + cw / 2f
+                    val cy = r * rh + rh * 0.42f
+                    val isToday = d == today
+                    if (isToday) drawCircle(cal.today, radius, Offset(cx, cy))
+                    else if (d == selected) drawCircle(colors.primary.copy(alpha = 0.18f), radius, Offset(cx, cy))
+                    val color = when {
+                        isToday -> cal.onToday
+                        d == selected -> colors.primary
+                        !inMonth -> cal.otherMonthText
+                        else -> colors.onSurface
+                    }
+                    val t = measurer.measure(d.dayOfMonth.toString(), number.copy(color = color, fontWeight = if (isToday || d == selected) FontWeight.Bold else FontWeight.Normal))
+                    drawText(t, topLeft = Offset(cx - t.size.width / 2f, cy - t.size.height / 2f))
+                    val ds = dots[d].orEmpty()
+                    if (ds.isNotEmpty()) {
+                        val dr = 2.2.dp.toPx()
+                        val gap = 5.5.dp.toPx()
+                        val y = r * rh + rh * 0.86f
+                        var x = cx - (ds.size - 1) * gap / 2f
+                        for (col in ds) {
+                            drawCircle(androidx.compose.ui.graphics.Color(col).copy(alpha = if (inMonth) 1f else 0.4f), dr, Offset(x, y))
+                            x += gap
+                        }
+                    }
+                }
+            }
+        }
+        // One node per day for TalkBack; taps land on the canvas.
+        Column(Modifier.fillMaxSize()) {
+            weeks.forEach { ws ->
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    for (c in 0 until 7) {
+                        val d = ws.plusDays(c.toLong())
+                        Box(Modifier.weight(1f).fillMaxSize().clearAndSetSemantics {
+                            contentDescription = describe(d, byDay[d].orEmpty())
+                            onClick { onTap(d); true }
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The chosen day's events, as the schedule draws them. */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.DayList(day: LocalDate, style: GridStyle, onOpen: (Instance) -> Unit) {
+    val host = LocalHost.current
+    val context = LocalContext.current
+    val use24 = Looks.use24h(context, host.prefs)
+    val past = LocalPast.current
+    val list by remember(day, host.zone, past) { instancesOf(host, DayRange(day, day), past) }.collectAsState(initial = null)
+    Text(
+        longDate(day).replaceFirstChar { it.titlecase() },
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+        style = MaterialTheme.typography.titleSmall,
+        color = if (day == host.today) LocalCalendarColors.current.today else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    val items = list ?: return
+    if (items.isEmpty()) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.TopCenter) {
+            Text(stringResource(R.string.no_events), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    LazyColumn(
+        Modifier.weight(1f).fillMaxWidth(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        items(items, key = { it.key.toString() }) { i -> AgendaRow(i, day, use24, host.prefs[S.agendaLocation], style, onOpen) }
+    }
+}
