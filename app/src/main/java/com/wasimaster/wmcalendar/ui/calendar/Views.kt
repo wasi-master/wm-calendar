@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.onEach
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -184,7 +185,7 @@ fun MonthView(
         if (kotlin.math.abs(target - pager.currentPage) <= 2) pager.animateScrollToPage(target, animationSpec = motion.glide()) else pager.scrollToPage(target)
     }
     val describe = rememberDescribe()
-    val measurer = rememberTextMeasurer(cacheSize = 2048)
+    val measurer = com.wasimaster.wmcalendar.ui.grids.rememberLastingMeasurer("month", 2048)
     // The months either side are composed a moment after this one shows, not in the same frame:
     // opening the month (and the morph into it) costs one page, and a swipe still finds its neighbour ready.
     var ahead by remember { mutableStateOf(0) }
@@ -208,7 +209,7 @@ fun MonthView(
             val weeks = monthWeeks(month, style.firstDay, p[S.sixWeeks])
             val range = DayRange(weeks.first(), weeks.last().plusDays(6))
             val past = LocalPast.current
-            val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = emptyList())
+            val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = remember(range, host.zone, past) { peekInstances(host, range, past) ?: emptyList() })
             val marks = rememberMarks(range)
             val menu = LocalCalendarMenu.current
             MonthPage(
@@ -278,10 +279,11 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
     val host = LocalHost.current
     val p = host.prefs
     val scope = rememberCoroutineScope()
-    var list by remember { mutableStateOf(emptyList<Instance>()) }
     var window by remember { mutableStateOf(state.visible) }
     val context = androidx.compose.ui.platform.LocalResources.current
     val past = LocalPast.current
+    // Drawn from the last loads in the first frame, if they cover the days: a switch here flies at once.
+    var list by remember { mutableStateOf(peekInstances(host, state.visible, past) ?: emptyList()) }
     // The loaded window moves in whole weeks, so a swipe within it reloads nothing.
     LaunchedEffect(state) {
         snapshotFlow {
@@ -429,7 +431,7 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
     // A short first load, so the schedule is there quickly (and can answer a morph); then the months around it.
     var range by remember { mutableStateOf(DayRange(anchor.minusDays(3), anchor.plusDays(45))) }
     val past = LocalPast.current
-    val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = null)
+    val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = remember(range, host.zone, past) { peekInstances(host, range, past) })
     val days = remember(list, p[S.agendaEmpty]) {
         val byDay = sortedMapOf<LocalDate, MutableList<Instance>>()
         list.orEmpty().forEach { i -> for (d in i.days) if (d in range) byDay.getOrPut(d) { ArrayList() } += i }
@@ -483,6 +485,7 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
     // The cards on screen and where they sit, for the morph: references only, read when the view changes.
     val placedCards = remember { HashMap<String, Pair<androidx.compose.ui.layout.LayoutCoordinates, com.wasimaster.wmcalendar.ui.grids.MorphItem>>() }
     val registry = com.wasimaster.wmcalendar.ui.grids.LocalMorph.current
+    val cardCorner = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
     val cardProvider = remember(registry) {
         {
             val out = LinkedHashMap<String, com.wasimaster.wmcalendar.ui.grids.MorphItem>()
@@ -494,7 +497,7 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
                 }
                     .filter { registry.onScreen(it.second) }
                     .sortedBy { it.second.top }
-                    .forEach { (k, r, item) -> out.putIfAbsent(k, item.copy(rect = r)) }
+                    .forEach { (k, r, item) -> out.putIfAbsent(k, item.copy(rect = r, corner = cardCorner)) }
             }
             out as Map<String, com.wasimaster.wmcalendar.ui.grids.MorphItem>
         }
@@ -547,7 +550,7 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
                             if (n == nowAt) NowMarker()
                             val cardKey = com.wasimaster.wmcalendar.ui.grids.morphKey(i) + "#" + d
                             AgendaRow(i, d, use24, p[S.agendaLocation], style, onOpen, onPlaced = { coords, item ->
-                                placedCards[cardKey] = coords to item.copy(corner = with(density) { 8.dp.toPx() })
+                                placedCards[cardKey] = coords to item
                             })
                         }
                         if (nowAt == items.size) NowMarker()
@@ -591,44 +594,53 @@ internal fun AgendaRow(
     val shape = RoundedCornerShape(8.dp)
     val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val stripe = style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.TINTED || style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.DOT
-    Row(
-        Modifier.pressDip(press, 0.97f).fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)
-            .then(if (onPlaced != null) Modifier.onGloballyPositioned { c ->
-                onPlaced(c, com.wasimaster.wmcalendar.ui.grids.MorphItem(androidx.compose.ui.geometry.Rect.Zero, if (paint.fill.alpha < 0.1f) paint.stripe.copy(alpha = 0.3f) else paint.fill, paint.text, com.wasimaster.wmcalendar.ui.grids.chipTitle(i, ""), 0f, 14f))
-            } else Modifier)
+    // How the card looks to the morph, made once: placing it, which happens on every scroll, only hands it on.
+    val looks = remember(i, paint) { com.wasimaster.wmcalendar.ui.grids.MorphItem(androidx.compose.ui.geometry.Rect.Zero, if (paint.fill.alpha < 0.1f) paint.stripe.copy(alpha = 0.3f) else paint.fill, paint.text, com.wasimaster.wmcalendar.ui.grids.chipTitle(i, ""), 0f, 14f) }
+    val span = i.days
+    val plain = (i.icon?.let { "$it " } ?: "") + com.wasimaster.wmcalendar.ui.grids.chipTitle(i, stringResource(R.string.no_title))
+    val title = if (span.days > 1) stringResource(R.string.agenda_span_day, plain, (day.toEpochDay() - span.first.toEpochDay() + 1).toInt(), span.days) else plain
+    // An all-day event is its title alone, as Google's schedule shows it.
+    val time = when {
+        i.allDay -> null
+        i.startDay < day && i.endDay > day -> null
+        else -> {
+            val s = if (i.startDay < day) 0 else i.startLocal.hour * 60 + i.startLocal.minute
+            val e = if (i.endDay > day) 24 * 60 else i.endLocal.hour * 60 + i.endLocal.minute
+            clock(s, use24) + " – " + clock(e, use24) + if (showPlace && i.location.isNotBlank()) " · ${i.location}" else ""
+        }
+    }
+    // Drawn, not laid out: two lines of text straight onto the card, so a schedule full of cards
+    // comes up in a frame rather than measuring every line of it as a paragraph.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val fast = com.wasimaster.wmcalendar.ui.grids.FastText.shared
+    val titlePx = with(density) { MaterialTheme.typography.bodyMedium.fontSize.toPx() }
+    val timePx = with(density) { MaterialTheme.typography.bodySmall.fontSize.toPx() }
+    val padV = with(density) { 8.dp.toPx() }
+    val gap = with(density) { 2.dp.toPx() }
+    val titleH = fast.height(titlePx, 500)
+    val timeH = fast.height(timePx, 400)
+    val h = padV * 2 + titleH + if (time != null) gap + timeH else 0f
+    Box(
+        Modifier.pressDip(press, 0.97f).fillMaxWidth().height(with(density) { h.toDp() })
+            .then(if (onPlaced != null) Modifier.onGloballyPositioned { c -> onPlaced(c, looks) } else Modifier)
             .clip(shape)
             .background(if (style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.DOT) paint.stripe.copy(alpha = 0.10f) else paint.fill)
             .then(paint.border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
             .clickable(press, androidx.compose.foundation.LocalIndication.current) { onOpen(i) }
-            .padding(horizontal = if (stripe) 8.dp else 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (stripe) Box(Modifier.padding(end = 10.dp).width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(paint.stripe))
-        Column(Modifier.weight(1f)) {
-            val span = i.days
-            val title = (i.icon?.let { "$it " } ?: "") + com.wasimaster.wmcalendar.ui.grids.chipTitle(i, stringResource(R.string.no_title))
-            Text(
-                if (span.days > 1) stringResource(R.string.agenda_span_day, title, (day.toEpochDay() - span.first.toEpochDay() + 1).toInt(), span.days) else title,
-                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = paint.text,
-                textDecoration = if (paint.strike) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
-            )
-            // An all-day event is its title alone, as Google's schedule shows it.
-            val time = when {
-                i.allDay -> null
-                i.startDay < day && i.endDay > day -> null
-                else -> {
-                    val s = if (i.startDay < day) 0 else i.startLocal.hour * 60 + i.startLocal.minute
-                    val e = if (i.endDay > day) 24 * 60 else i.endLocal.hour * 60 + i.endLocal.minute
-                    clock(s, use24) + " – " + clock(e, use24)
+            .semantics(mergeDescendants = true) { contentDescription = if (time != null) "$title, $time" else title }
+            .drawBehind {
+                var x = (if (stripe) 8.dp else 12.dp).toPx()
+                if (stripe) {
+                    drawRoundRect(paint.stripe, androidx.compose.ui.geometry.Offset(x, padV), androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height - padV * 2), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
+                    x += 14.dp.toPx()
                 }
-            }
-            if (time != null) Text(
-                time + if (showPlace && i.location.isNotBlank()) " · ${i.location}" else "",
-                style = MaterialTheme.typography.bodySmall, color = paint.text.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
+                val right = size.width - 12.dp.toPx()
+                with(fast) {
+                    draw(title, x, padV, right, titlePx, paint.text, 500, strike = paint.strike, ellipsize = true)
+                    if (time != null) draw(time, x, padV + titleH + gap, right, timePx, paint.text.copy(alpha = paint.text.alpha * 0.82f), 400, ellipsize = true)
+                }
+            },
+    )
 }
 
 /** Twelve months at a glance, each day shaded by how much is on. */
@@ -643,7 +655,7 @@ fun YearView(year: Int, onPickMonth: (YearMonth) -> Unit) {
     val max = remember(digests) { (digests.maxOfOrNull { it.count } ?: 1).coerceAtLeast(1) }
     val cal = LocalCalendarColors.current
     // Room for every day number in both colours, so a scroll measures no text.
-    val measurer = rememberTextMeasurer(cacheSize = 96)
+    val measurer = com.wasimaster.wmcalendar.ui.grids.rememberLastingMeasurer("year", 256)
     val onSurface = MaterialTheme.colorScheme.onSurface
     val labelStyle = MaterialTheme.typography.labelSmall
     LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
@@ -703,8 +715,46 @@ val LocalPast = androidx.compose.runtime.compositionLocalOf<Long?> { null }
 
 /** The occurrences of [range]: as they are, or as they were before change [past]. */
 fun instancesOf(host: com.wasimaster.wmcalendar.ui.AppHost, range: DayRange, past: Long?): kotlinx.coroutines.flow.Flow<List<Instance>> =
-    if (past == null) host.store.instances(range, host.zone)
+    if (past == null) host.store.instances(range, host.zone).onEach { Loaded.put(host, range, it) }
     else kotlinx.coroutines.flow.flow { emit(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.instancesBefore(past, range, host.zone) }) }
+
+/**
+ * What [instancesOf] would give for [range] right now, if a recent load covers it: a view that opens
+ * draws its events in its first frame instead of an empty one, so a switch can fly them at once.
+ */
+fun peekInstances(host: com.wasimaster.wmcalendar.ui.AppHost, range: DayRange, past: Long?): List<Instance>? =
+    if (past == null) Loaded.peek(host, range) else null
+
+/** The last few loads, each good while nothing has changed since: a cache for first frames only. */
+object Loaded {
+    private class Entry(val range: DayRange, val zone: java.time.ZoneId, val stamp: Long, val colls: Any, val list: List<Instance>)
+    private val entries = ArrayDeque<Entry>()
+
+    fun put(host: com.wasimaster.wmcalendar.ui.AppHost, range: DayRange, list: List<Instance>) {
+        val e = Entry(range, host.zone, host.store.changes.value, host.store.collections.value, list)
+        synchronized(this) {
+            entries.removeAll { it.range == range && it.zone == e.zone }
+            entries.addFirst(e)
+            while (entries.size > 8) entries.removeLast()
+        }
+    }
+
+    fun peek(host: com.wasimaster.wmcalendar.ui.AppHost, range: DayRange): List<Instance>? {
+        val stamp = host.store.changes.value
+        val colls = host.store.collections.value
+        val e = synchronized(this) {
+            entries.firstOrNull { it.zone == host.zone && it.stamp == stamp && it.colls === colls && !range.first.isBefore(it.range.first) && !range.last.isAfter(it.range.last) }
+        } ?: return null
+        return if (e.range == range) e.list else e.list.filter { it.days.overlaps(range) }
+    }
+
+    /** Loads [range] off the main thread, so the view a switch is likely to open finds it here. */
+    suspend fun warm(host: com.wasimaster.wmcalendar.ui.AppHost, range: DayRange) {
+        if (peek(host, range) != null) return
+        val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.queryInstances(range, host.zone) }
+        put(host, range, list)
+    }
+}
 
 /** Dashed outlines for events that a sync, an import or an invitation moved in the last day. */
 fun ghostsOf(host: com.wasimaster.wmcalendar.ui.AppHost): List<com.wasimaster.wmcalendar.ui.grids.GhostBlock> {

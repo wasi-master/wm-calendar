@@ -39,14 +39,27 @@ class MorphRegistry {
      * What the showing views hold now, keyed by occurrence; empty when none reports anything. Every
      * page of a pager registers, and only the one on screen answers, so paging changes nothing here.
      */
-    fun snapshot(): Map<String, MorphItem> {
+    fun snapshot(): Map<String, MorphItem> = collect(skipRetired = false)
+
+    /** What the view that has just come in holds, leaving out the one still fading away under it. */
+    fun arrivals(): Map<String, MorphItem> = collect(skipRetired = true)
+
+    /** Marks every provider now registered as the view being left: [arrivals] no longer asks it. */
+    fun retire() { retired.clear(); retired += providers }
+
+    private val retired = ArrayList<() -> Map<String, MorphItem>>()
+
+    private fun collect(skipRetired: Boolean): Map<String, MorphItem> {
         val out = LinkedHashMap<String, MorphItem>()
-        for (p in providers.toList()) runCatching { p() }.getOrNull()?.forEach { (k, v) -> out.putIfAbsent(k, v) }
+        for (p in providers.toList()) {
+            if (skipRetired && retired.any { it === p }) continue
+            runCatching { p() }.getOrNull()?.forEach { (k, v) -> out.putIfAbsent(k, v) }
+        }
         return out
     }
 
     fun register(p: () -> Map<String, MorphItem>) { if (providers.none { it === p }) providers += p }
-    fun unregister(p: () -> Map<String, MorphItem>) { providers.removeAll { it === p } }
+    fun unregister(p: () -> Map<String, MorphItem>) { providers.removeAll { it === p }; retired.removeAll { it === p } }
 
     /** [local] inside [coords], moved into the view area; null when either is gone. */
     fun toContainer(coords: LayoutCoordinates?, local: Rect): Rect? {

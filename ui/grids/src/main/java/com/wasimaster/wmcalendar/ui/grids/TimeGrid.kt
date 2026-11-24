@@ -128,7 +128,7 @@ fun TimeGrid(
     val motion = LocalMotion.current
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
-    val measurer = rememberTextMeasurer(cacheSize = 512)
+    val measurer = rememberLastingMeasurer("grid", 1024)
     val colors = MaterialTheme.colorScheme
     val cal = LocalCalendarColors.current
     val typo = MaterialTheme.typography

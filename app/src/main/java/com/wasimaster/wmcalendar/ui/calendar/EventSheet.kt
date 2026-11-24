@@ -58,6 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -110,8 +112,10 @@ fun EventSheet(
     onEdit: (Instance) -> Unit,
     onHistory: (String) -> Unit,
     side: Boolean = false,
-    /** Where the tap that opened it landed, as a fraction of the screen: the page grows out of there. */
+    /** Where the tap that opened it landed, as a fraction of the screen: the page grows out of there when [source] has nothing. */
     origin: () -> androidx.compose.ui.graphics.TransformOrigin = { androidx.compose.ui.graphics.TransformOrigin.Center },
+    /** Where the event is drawn now, in root coordinates: the page grows out of it and shrinks back into it. */
+    source: (Instance) -> SheetSource? = { null },
 ) {
     val motion = LocalMotion.current
     Box(Modifier.fillMaxSize()) {
@@ -134,18 +138,83 @@ fun EventSheet(
             androidx.compose.material3.Surface(Modifier.fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 2.dp) {
                 Box(Modifier.verticalScroll(rememberScrollState())) { shown?.let { SheetBody(it, onDismiss, onEdit, onHistory) } }
             }
-        } else AnimatedVisibility(
-            instance != null,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            // Grows out of the event that was tapped, as Google Calendar's container transform does; leaves with a quick fade.
-            enter = androidx.compose.animation.scaleIn(motion.enter(380), initialScale = 0.1f, transformOrigin = openedFrom[0]) + fadeIn(motion.tween(90)),
-            // Back into the event it came from, so the eye follows it home.
-            exit = androidx.compose.animation.scaleOut(motion.exit(260), targetScale = 0.12f, transformOrigin = openedFrom[0]) + fadeOut(motion.exit(220, 40)),
-        ) {
-            shown?.let { SheetBody(it, onDismiss, onEdit, onHistory, cover = true) }
+        } else ContainerTransform(instance, shown, { shown = null }, source, { openedFrom[0] }) { i ->
+            SheetBody(i, onDismiss, onEdit, onHistory)
         }
     }
     if (instance != null) BackHandler { onDismiss() }
+}
+
+/** Where an event sits on screen, in root coordinates, and how it is drawn there. */
+class SheetSource(val rect: androidx.compose.ui.geometry.Rect, val fill: Color, val corner: Float)
+
+/**
+ * Google Calendar's container transform: the event's own box, in its own colour, grows to fill the
+ * screen while the page fades up inside it; closing, the page shrinks back into the event, which
+ * takes its colour again as it lands. The page is laid out once at full size and only moved and
+ * clipped, so nothing reflows and every frame is a redraw of one layer.
+ */
+@Composable
+private fun ContainerTransform(
+    instance: Instance?,
+    shown: Instance?,
+    onGone: () -> Unit,
+    source: (Instance) -> SheetSource?,
+    origin: () -> androidx.compose.ui.graphics.TransformOrigin,
+    content: @Composable (Instance) -> Unit,
+) {
+    val motion = LocalMotion.current
+    val grow = remember { Animatable(0f) }
+    val from = remember { arrayOfNulls<SheetSource>(1) }
+    val at = remember { arrayOf(androidx.compose.ui.geometry.Offset.Zero) }
+    val gone by androidx.compose.runtime.rememberUpdatedState(onGone)
+    val key = instance?.key
+    LaunchedEffect(key) {
+        if (instance != null) {
+            from[0] = source(instance)
+            grow.snapTo(0f)
+            grow.animateTo(1f, motion.emphasized(380))
+        } else if (shown != null) {
+            // Back to wherever the event is now: it may have scrolled, or been moved by the page.
+            source(shown)?.let { from[0] = it }
+            grow.animateTo(0f, motion.emphasized(320))
+            gone()
+        }
+    }
+    val s = shown ?: return
+    val fill = from[0]?.fill ?: Color(s.color)
+    val pageColor = MaterialTheme.colorScheme.surfaceContainerLow
+    Box(
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { at[0] = it.positionInRoot() }
+            .graphicsLayer {
+                val t = grow.value
+                val full = androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height)
+                val o = origin()
+                val box = from[0]?.rect?.translate(-at[0])
+                    ?: androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset(size.width * o.pivotFractionX, size.height * o.pivotFractionY), 0f)
+                val r = androidx.compose.ui.geometry.lerp(box, full, t)
+                val corner = (from[0]?.corner ?: 12.dp.toPx()) * (1f - t)
+                translationX = r.left
+                translationY = r.top
+                clip = true
+                shape = object : androidx.compose.ui.graphics.Shape {
+                    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density) =
+                        androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(0f, 0f, r.width, r.height, androidx.compose.ui.geometry.CornerRadius(corner)))
+                }
+            }
+            .drawWithContent {
+                val t = grow.value
+                // The box is the event, in its colour, until the page has room to show.
+                val wash = 1f - ((t - 0.3f) / 0.4f).coerceIn(0f, 1f)
+                // The page under it is solid the whole way: never the calendar showing through.
+                if (t < 1f) drawRect(pageColor)
+                if (wash < 1f) drawContent()
+                if (wash > 0f) drawRect(fill.copy(alpha = wash), blendMode = androidx.compose.ui.graphics.BlendMode.SrcOver)
+            },
+    ) {
+        Box(Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = ((grow.value - 0.5f) / 0.4f).coerceIn(0f, 1f) }) { content(s) }
+    }
 }
 
 @Composable
@@ -175,7 +244,7 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
     LaunchedEffect(i.key) { wash.animateTo(0f, motion.enter(300, 70)) }
     // The details arrive one row after another once the page has grown: read in draw by each row.
     val reveal = remember(i.key) { Animatable(if (motion.still) 1f else 0f) }
-    LaunchedEffect(i.key) { reveal.animateTo(1f, motion.tween(620, 140)) }
+    LaunchedEffect(i.key) { reveal.animateTo(1f, motion.tween(420, 150)) }
 
     fun delete(scope_: EditScope) {
         scope.launch {
@@ -187,7 +256,8 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
     }
 
     Surface(
-        Modifier.fillMaxWidth().widthIn(max = 640.dp).fillMaxHeight().statusBarsPadding().padding(top = 8.dp)
+        // The whole screen, as Google Calendar's event page is: it is what the event grew into.
+        Modifier.fillMaxWidth().widthIn(max = 640.dp).fillMaxHeight()
             .drawWithContent {
                 drawContent()
                 // Read here, in draw, so the wash fading costs no recomposition.
@@ -201,12 +271,10 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                     if (drag.value > with(density) { 120.dp.toPx() } || v > 2400f) onDismiss() else drag.animateTo(0f, motion.glide())
                 },
             ),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 2.dp,
     ) {
         // In a layer, so the colour wash fading over it redraws the wash and not every line under it.
-        Column(Modifier.graphicsLayer().navigationBarsPadding().verticalScroll(rememberScrollState())) {
+        Column(Modifier.graphicsLayer().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState())) {
             // Close on the left; edit, delete and more on the right, as Google Calendar lays out an event.
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, stringResource(R.string.close)) }

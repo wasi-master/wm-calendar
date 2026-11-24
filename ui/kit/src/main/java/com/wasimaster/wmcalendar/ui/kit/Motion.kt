@@ -65,6 +65,13 @@ class Motion(val level: MotionLevel, val speed: Float) {
     fun <T> exit(ms: Int, delay: Int = 0): FiniteAnimationSpec<T> =
         if (still) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween((ms / speed).toInt(), (delay / speed).toInt(), EmphasizedAccelerate)
 
+    /**
+     * Material's emphasized curve, for something that changes shape on screen (Google Calendar's event
+     * page growing out of the event): a gentle start, a quick middle, a long soft landing.
+     */
+    fun <T> emphasized(ms: Int, delay: Int = 0): FiniteAnimationSpec<T> =
+        if (still) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween((ms / speed).toInt(), (delay / speed).toInt(), Emphasized)
+
     fun <T> fadeIn(): FiniteAnimationSpec<T> = tween(180, 50)
     fun <T> fadeOut(): FiniteAnimationSpec<T> = tween(140)
 
@@ -76,6 +83,11 @@ class Motion(val level: MotionLevel, val speed: Float) {
     }
 }
 
+private val Emphasized = androidx.compose.animation.core.PathEasing(androidx.compose.ui.graphics.Path().apply {
+    moveTo(0f, 0f)
+    cubicTo(0.05f, 0f, 0.133333f, 0.06f, 0.166666f, 0.4f)
+    cubicTo(0.208333f, 0.82f, 0.25f, 1f, 1f, 1f)
+})
 private val EmphasizedDecelerate = androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 private val EmphasizedAccelerate = androidx.compose.animation.core.CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 

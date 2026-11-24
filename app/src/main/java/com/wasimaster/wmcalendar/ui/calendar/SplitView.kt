@@ -106,7 +106,7 @@ fun SplitView(
     }
 
     val describe = rememberDescribe()
-    val measurer = rememberTextMeasurer(cacheSize = 256)
+    val measurer = com.wasimaster.wmcalendar.ui.grids.rememberLastingMeasurer("split", 512)
     val past = LocalPast.current
     Column(Modifier.fillMaxSize()) {
         WeekdayHeader(
@@ -117,7 +117,7 @@ fun SplitView(
             val month = monthAt(index)
             val weeks = remember(month, style.firstDay) { monthWeeks(month, style.firstDay, true) }
             val range = DayRange(weeks.first(), weeks.last().plusDays(6))
-            val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = emptyList())
+            val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = remember(range, host.zone, past) { peekInstances(host, range, past) ?: emptyList() })
             MiniMonth(month, weeks, list, selected, style, measurer, describe) { d ->
                 haptics.click()
                 if (d == selected) onNew(d) else onSelect(d)
@@ -266,7 +266,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
     val pager = rememberPagerState(initialPage = CENTER) { PAGES }
     fun monthAt(page: Int) = base.plusMonths((page - CENTER).toLong())
     val describe = rememberDescribe()
-    val measurer = rememberTextMeasurer(cacheSize = 256)
+    val measurer = com.wasimaster.wmcalendar.ui.grids.rememberLastingMeasurer("split", 512)
     val past = LocalPast.current
     val cal = LocalCalendarColors.current
     Column(Modifier.fillMaxWidth().background(cal.page)) {
@@ -275,7 +275,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
             val month = monthAt(index)
             val weeks = remember(month, style.firstDay) { monthWeeks(month, style.firstDay, true) }
             val range = DayRange(weeks.first(), weeks.last().plusDays(6))
-            val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = emptyList())
+            val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = remember(range, host.zone, past) { peekInstances(host, range, past) ?: emptyList() })
             MiniMonth(month, weeks, list, current, style, measurer, describe, others = false) { d -> haptics.click(); onPick(d) }
         }
         // The months around, the shown one filled; the year where it changes.

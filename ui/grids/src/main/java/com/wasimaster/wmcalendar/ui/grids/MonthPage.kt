@@ -126,7 +126,7 @@ fun MonthPage(
         instances.forEach { i -> for (d in i.days) m.getOrPut(d) { ArrayList() } += i }
         m
     }
-    val measurer = sharedMeasurer ?: rememberTextMeasurer(cacheSize = 512)
+    val measurer = sharedMeasurer ?: rememberLastingMeasurer("month-page", 512)
     val colors = MaterialTheme.colorScheme
     val cal = LocalCalendarColors.current
     val typo = MaterialTheme.typography

@@ -118,6 +118,8 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewColumn
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewDay
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewWeek
 import kotlinx.coroutines.launch
+import androidx.compose.ui.layout.positionInRoot
+import kotlinx.coroutines.flow.collectLatest
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -226,6 +228,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         // time views the grid morphs on its own, so nothing needs to fly.
         val flies = !motion.still && kind.morphable && next.morphable && !(kind.isGrid && next.isGrid)
         val from = if (flies) morphRegistry.snapshot() else emptyMap()
+        // The view being left stays composed while it fades: the flight must not take it for the new one.
+        morphRegistry.retire()
         morphRun = if (from.isNotEmpty()) MorphRun(++morphSerial, from) else null
         // Hidden from this very frame, so the new view never shows before its events arrive.
         morphVeil.floatValue = if (morphRun != null) 1f else 0f
@@ -233,12 +237,27 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         val was = kind
         view = next.name
         p[S.lastView] = next.name
-        if (next.isGrid) scope.launch {
+        // Started at once, not next frame: the grid's first frame is already on the right days, with their events.
+        if (next.isGrid) scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             if (was.isGrid) gridState.morphTo(next.days(nDays), anchor, motion.glide())
             else {
                 gridState.daysVisible.snapTo(next.days(nDays).toFloat())
                 gridState.snapTo(anchor)
             }
+        }
+    }
+
+    // The days any view might open on, loaded ahead off the main thread and again after each change: a
+    // view that a switch opens draws its events in its first frame, so they fly at once, as Google's do.
+    LaunchedEffect(selectedDate, style.firstDay) {
+        kotlinx.coroutines.flow.combine(host.store.changes, host.store.collections) { a, b -> a to b }.collectLatest {
+            kotlinx.coroutines.delay(300)
+            val weeks = com.wasimaster.wmcalendar.ui.grids.monthWeeks(YearMonth.from(selectedDate), style.firstDay, p[S.sixWeeks])
+            val weekBefore = com.wasimaster.wmcalendar.ui.grids.WeekSpanLayout.weekStart(selectedDate.minusDays(10), style.firstDay)
+            val weekAfter = com.wasimaster.wmcalendar.ui.grids.WeekSpanLayout.weekStart(selectedDate.plusDays(17), style.firstDay).plusDays(6)
+            val first = minOf(weeks.first(), weekBefore, selectedDate.minusDays(3))
+            val last = maxOf(weeks.last().plusDays(6), weekAfter, selectedDate.plusDays(45))
+            Loaded.warm(host, com.wasimaster.wmcalendar.engine.DayRange(first, last))
         }
     }
 
@@ -420,9 +439,9 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     ) {
     if (wide) Drawer(kind, p[S.viewsOffered].map(ViewKind::of), onView = { switchTo(it) }, open = openHere, permanent = true)
     Box(Modifier.weight(1f).pressTracker(screenPress)) {
-    ModalNavigationDrawer(
-        drawerState = drawer,
-        gesturesEnabled = !wide && drawer.isOpen,
+    SwipeDrawer(
+        drawer = drawer,
+        wide = wide,
         drawerContent = {
             Drawer(kind, p[S.viewsOffered].map(ViewKind::of), onView = {
                 scope.launch { drawer.close() }
@@ -539,14 +558,14 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                     transitionSpec = {
                         val flying = morphRun != null
                         if (flying && zoomFromTap) {
-                            // Into a day: the events fly from the cell while the day comes up behind them, out of that cell.
-                            val o = originOf(viewPress)
+                            // Into a day: the day's events fly out of the cell while the day comes up behind them.
                             // The day itself does not scale: the morph measures it as it lands, and a scaling view would move the landing places.
-                            fadeIn(motion.enter(120)) togetherWith
-                                (fadeOut(motion.exit(140)) + scaleOut(motion.enter(MORPH_MS), targetScale = 1.08f, transformOrigin = o))
+                            // Nor does the month: the events still on it are flown from where it drew them.
+                            fadeIn(motion.enter(120)) togetherWith fadeOut(motion.tween(200))
                         } else if (flying) {
-                            // The events carry the change; the views only hand over under them.
-                            fadeIn(motion.enter(120)) togetherWith fadeOut(motion.exit(130))
+                            // The events carry the change; the views only hand over under them, the old one
+                            // dimming away while the events leave it, as Google Calendar's does.
+                            fadeIn(motion.enter(120)) togetherWith fadeOut(motion.tween(220))
                         } else if (zoomFromTap && !motion.still) {
                             // Into a day from the month: the day grows out of the cell that was tapped, the month gives way.
                             val o = originOf(viewPress)
@@ -645,6 +664,13 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         // Over the bar too, as Google Calendar's event page is.
         EventSheet(
             origin = { originOf(screenPress) },
+            // The event's own box, wherever the showing view draws it: the page grows from it and returns to it.
+            source = { i ->
+                val c = morphRegistry.container
+                val item = morphRegistry.snapshot()[com.wasimaster.wmcalendar.ui.grids.morphKey(i)]
+                if (c == null || !c.isAttached || item == null || !morphRegistry.onScreen(item.rect)) null
+                else SheetSource(item.rect.translate(c.positionInRoot()), item.fill, item.corner)
+            },
             side = wide && p[S.sidePane],
             instance = detail,
             onDismiss = { detail = null },
@@ -862,6 +888,15 @@ private fun Modifier.pressTracker(into: FloatArray): Modifier = this
             }
         }
     }
+
+/**
+ * The drawer, reading whether it is open here and nowhere else: opening or closing it then
+ * recomposes this alone, not the whole calendar screen around it, so it never drops a frame.
+ */
+@Composable
+private fun SwipeDrawer(drawer: androidx.compose.material3.DrawerState, wide: Boolean, drawerContent: @Composable () -> Unit, content: @Composable () -> Unit) {
+    ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = !wide && drawer.isOpen, drawerContent = drawerContent, content = content)
+}
 
 /**
  * The add button's menu: a scrim over the whole screen, the choices growing sideways out of the
