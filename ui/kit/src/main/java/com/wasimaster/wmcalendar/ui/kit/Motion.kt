@@ -55,6 +55,14 @@ class Motion(val level: MotionLevel, val speed: Float) {
     fun <T> tween(ms: Int, delay: Int = 0): FiniteAnimationSpec<T> =
         if (still) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween((ms / speed).toInt(), (delay / speed).toInt(), FastOutSlowInEasing)
 
+    /** Material's emphasized deceleration: things arriving, fast then settling, as Google Calendar opens an event. */
+    fun <T> enter(ms: Int, delay: Int = 0): FiniteAnimationSpec<T> =
+        if (still) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween((ms / speed).toInt(), (delay / speed).toInt(), EmphasizedDecelerate)
+
+    /** Material's emphasized acceleration: things leaving, slow then gone. */
+    fun <T> exit(ms: Int, delay: Int = 0): FiniteAnimationSpec<T> =
+        if (still) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween((ms / speed).toInt(), (delay / speed).toInt(), EmphasizedAccelerate)
+
     fun <T> fadeIn(): FiniteAnimationSpec<T> = tween(180, 50)
     fun <T> fadeOut(): FiniteAnimationSpec<T> = tween(140)
 
@@ -65,6 +73,9 @@ class Motion(val level: MotionLevel, val speed: Float) {
         val Default = Motion(MotionLevel.STANDARD, 1f)
     }
 }
+
+private val EmphasizedDecelerate = androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+private val EmphasizedAccelerate = androidx.compose.animation.core.CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 
 val LocalMotion = staticCompositionLocalOf { Motion.Default }
 

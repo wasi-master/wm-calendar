@@ -80,6 +80,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -174,9 +176,18 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     /** The small month under the bar, opened from the month's name as in Google Calendar. */
     var picker by rememberSaveable { mutableStateOf(false) }
     /** The new-item menu the add button opens: event, task, quick add. */
-    var dial by remember { mutableStateOf(false) }
+    // Kept as a state object and read only inside the button and the menu, so opening it recomposes neither the screen nor the view.
+    val dialState = remember { mutableStateOf(false) }
     var newTask by remember { mutableStateOf<LocalDate?>(null) }
     val cal = com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors.current
+    // Where the last finger came down, over the whole screen and over the view: what opens next grows out of there.
+    // Plain arrays, not state: a tap must not recompose anything.
+    val screenPress = remember { FloatArray(4) }
+    val viewPress = remember { FloatArray(4) }
+    fun originOf(a: FloatArray) = if (a[2] <= 0f || a[3] <= 0f) androidx.compose.ui.graphics.TransformOrigin.Center
+        else androidx.compose.ui.graphics.TransformOrigin((a[0] / a[2]).coerceIn(0f, 1f), (a[1] / a[3]).coerceIn(0f, 1f))
+    /** The view the last switch came from: month to day zooms out of the tapped cell. */
+    var zoomFromTap by remember { mutableStateOf(false) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val style = Looks.grid(context, p)
     val nDays = p[S.nDays]
@@ -191,8 +202,9 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     gridState.firstDay = style.firstDay
     gridState.snap = Looks.daySnap(p)
 
-    fun switchTo(next: ViewKind, anchor: LocalDate = selectedDate) {
+    fun switchTo(next: ViewKind, anchor: LocalDate = selectedDate, zoom: Boolean = false) {
         if (next == kind) return
+        zoomFromTap = zoom
         haptics.click()
         val was = kind
         view = next.name
@@ -342,23 +354,24 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
 
     val longQuick = p[S.fabLong] == "quick"
     val fabEnd = p[S.fabSide] != "start"
-    val dimmed by androidx.compose.animation.core.animateFloatAsState(if (dial) 0.6f else 0f, motion.fadeIn(), label = "scrim")
-    val dialShown = dial || dimmed > 0f
+    // Only the open state is read here; the menu's own animation runs in AddMenu, so it never recomposes the screen.
     /** The add button: a tap opens its menu, a long press goes straight to the editor or quick add. */
-    val addFab: @Composable (Boolean) -> Unit = { opened ->
+    val addFab: @Composable (Float) -> Unit = { t ->
+        val opened = t > 0.5f
+        val shape = androidx.compose.foundation.shape.RoundedCornerShape(androidx.compose.ui.unit.lerp(16.dp, 28.dp, t))
         androidx.compose.material3.Surface(
-            shape = if (opened) CircleShape else androidx.compose.material3.FloatingActionButtonDefaults.shape,
-            color = if (opened) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-            contentColor = if (opened) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+            shape = shape,
+            color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, t),
+            contentColor = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.onPrimaryContainer, MaterialTheme.colorScheme.onPrimary, t),
             shadowElevation = 6.dp,
-            modifier = Modifier.size(56.dp).clip(if (opened) CircleShape else androidx.compose.material3.FloatingActionButtonDefaults.shape).combinedClickable(
+            modifier = Modifier.size(56.dp).clip(shape).combinedClickable(
                 onClickLabel = stringResource(R.string.new_event),
                 onLongClickLabel = stringResource(if (longQuick) R.string.quick_title else R.string.new_event),
-                onClick = { haptics.click(); dial = !dial },
-                onLongClick = { haptics.lift(); dial = false; if (longQuick) open("quickadd") else newEvent() },
+                onClick = { haptics.click(); dialState.value = !dialState.value },
+                onLongClick = { haptics.lift(); dialState.value = false; if (longQuick) open("quickadd") else newEvent() },
             ),
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(Modifier.rotate(90f * t), contentAlignment = Alignment.Center) {
                 if (opened) Icon(Icons.Outlined.Close, stringResource(R.string.close)) else Icon(Icons.Outlined.Add, stringResource(R.string.new_event))
             }
         }
@@ -373,7 +386,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             ),
     ) {
     if (wide) Drawer(kind, p[S.viewsOffered].map(ViewKind::of), onView = { switchTo(it) }, open = openHere, permanent = true)
-    Box(Modifier.weight(1f)) {
+    Box(Modifier.weight(1f).pressTracker(screenPress)) {
     ModalNavigationDrawer(
         drawerState = drawer,
         gesturesEnabled = !wide && drawer.isOpen,
@@ -451,7 +464,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             },
             floatingActionButton = {
                 // Hidden while an event's details are up, so it never sits on their buttons; the open menu draws its own over everything.
-                if (p[S.showFab] && detail == null && !dialShown) addFab(false)
+                if (p[S.showFab] && detail == null && !dialState.value) addFab(0f)
             },
         ) { pad ->
             // Year, month, week, three days, day: pinch sideways to move along them.
@@ -461,14 +474,20 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             Box(Modifier.fillMaxSize().padding(pad)) {
             Column(Modifier.fillMaxSize()) {
             AnimatedVisibility(picker, enter = androidx.compose.animation.expandVertically(motion.glide()) + fadeIn(motion.fadeIn()), exit = androidx.compose.animation.shrinkVertically(motion.glide()) + fadeOut(motion.fadeOut())) {
-                MonthPicker(current = if (kind.isGrid) gridDay else selectedDate, style = style, onPick = { d -> TodaySignal.bump(d) })
+                MonthPicker(
+                    current = when { kind.isGrid -> gridDay; kind == ViewKind.MONTH || kind == ViewKind.SPLIT -> shownMonth.atDay(1); else -> selectedDate },
+                    style = style,
+                    // The month views already show the month: only the strip of months, as Google Calendar does there.
+                    stripOnly = kind == ViewKind.MONTH || kind == ViewKind.SPLIT,
+                    onPick = { d -> TodaySignal.bump(d) },
+                )
             }
             if (!lookBack) AwayStrip(onOpen = { detail = it })
             Box(Modifier.weight(1f).fillMaxWidth().pinchBetweenViews(
                 enabled = p[S.pinchViews] && kind in ladder,
                 onIn = { ladder.getOrNull(ladder.indexOf(kind) + 1)?.let { switchTo(it) } },
                 onOut = { ladder.getOrNull(ladder.indexOf(kind) - 1)?.let { switchTo(it) } },
-            ).pointerInput(Unit) {
+            ).pressTracker(viewPress).pointerInput(Unit) {
                 // Where a mouse is, so a right-click menu opens under it.
                 awaitPointerEventScope {
                     while (true) {
@@ -483,7 +502,14 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                         kind.isGrid -> "grid"
                         else -> kind.name
                     },
-                    transitionSpec = { fadeIn(motion.fadeIn()) + scaleIn(motion.glide(), initialScale = 0.98f) togetherWith fadeOut(motion.fadeOut()) },
+                    transitionSpec = {
+                        if (zoomFromTap && !motion.still) {
+                            // Into a day from the month: the day grows out of the cell that was tapped, the month gives way.
+                            val o = originOf(viewPress)
+                            (scaleIn(motion.enter(360), initialScale = 0.25f, transformOrigin = o) + fadeIn(motion.enter(220, 40))) togetherWith
+                                (scaleOut(motion.enter(360), targetScale = 1.6f, transformOrigin = o) + fadeOut(motion.exit(160)))
+                        } else fadeIn(motion.enter(220, 30)) + scaleIn(motion.enter(260), initialScale = 0.97f) togetherWith fadeOut(motion.exit(120))
+                    },
                     label = "view",
                 ) { which ->
                     when (which) {
@@ -494,7 +520,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                             onSelect = { selected = it.toString() },
                             onOpenDay = { d ->
                                 selected = d.toString()
-                                switchTo(ViewKind.DAY, d)
+                                switchTo(ViewKind.DAY, d, zoom = true)
                                 scope.launch { gridState.snapTo(d) }
                             },
                             onNew = { d -> onEdit(EditorTarget.New(nextSlot(d, host.now), nextSlot(d, host.now).plusMinutes(p[S.defaultLength].toLong()), false)) },
@@ -555,26 +581,21 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         }
     }
         // The add button's menu over everything, the bar included, as Google Calendar dims it.
-        if (dialShown && p[S.showFab]) Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dimmed)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { dial = false })
-            Column(
-                Modifier.align(if (fabEnd) Alignment.BottomEnd else Alignment.BottomStart).navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + if (p[S.navStyle] == "bar") 80.dp else 0.dp),
-                horizontalAlignment = if (fabEnd) Alignment.End else Alignment.Start,
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
-            ) {
-                AnimatedVisibility(dial, enter = fadeIn(motion.fadeIn()) + slideInVertically(motion.glide()) { it / 3 }, exit = fadeOut(motion.fadeOut()) + slideOutVertically(motion.glide()) { it / 3 }) {
-                    Column(horizontalAlignment = if (fabEnd) Alignment.End else Alignment.Start, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                        DialItem(Icons.Outlined.AutoAwesome, stringResource(R.string.quick_title)) { dial = false; open("quickadd") }
-                        DialItem(Icons.Outlined.CheckCircle, stringResource(R.string.fab_task)) { dial = false; newTask = if (kind.isGrid) gridState.centerDay else selectedDate }
-                        DialItem(Icons.Outlined.Event, stringResource(R.string.fab_event)) { dial = false; newEvent() }
-                    }
-                }
-                addFab(dial)
-            }
-        }
+        if (p[S.showFab]) AddMenu(
+            openState = dialState,
+            end = fabEnd,
+            lift = if (p[S.navStyle] == "bar") 80.dp else 0.dp,
+            items = listOf(
+                Triple(Icons.Outlined.AutoAwesome, stringResource(R.string.quick_title)) { dialState.value = false; open("quickadd") },
+                Triple(Icons.Outlined.CheckCircle, stringResource(R.string.fab_task)) { dialState.value = false; newTask = if (kind.isGrid) gridState.centerDay else selectedDate },
+                Triple(Icons.Outlined.Event, stringResource(R.string.fab_event)) { dialState.value = false; newEvent() },
+            ),
+            onDismiss = { dialState.value = false },
+            fab = addFab,
+        )
         // Over the bar too, as Google Calendar's event page is.
         EventSheet(
+            origin = { originOf(screenPress) },
             side = wide && p[S.sidePane],
             instance = detail,
             onDismiss = { detail = null },
@@ -591,7 +612,6 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     }
     if (palette) CommandPalette(::commands) { palette = false }
     newTask?.let { day -> com.wasimaster.wmcalendar.ui.tasks.TaskSheet(com.wasimaster.wmcalendar.ui.tasks.TaskTarget.New(day), onDismiss = { newTask = null }, onOpenSubtask = {}) }
-    if (dial) androidx.activity.compose.BackHandler { dial = false }
 }
 
 /** One choice in the add button's menu: a pill with an icon and a word. */
@@ -768,4 +788,65 @@ private fun longFormat(): DateTimeFormatter {
     val locale = Locale.getDefault()
     longFormatCache?.let { (l, f) -> if (l == locale) return f }
     return DateTimeFormatter.ofPattern("EEEE, d MMMM", locale).also { longFormatCache = locale to it }
+}
+
+/** Notes where each finger comes down, and the size it lands on, into [into]: x, y, width, height. Consumes nothing. */
+private fun Modifier.pressTracker(into: FloatArray): Modifier = this
+    .onSizeChanged { into[2] = it.width.toFloat(); into[3] = it.height.toFloat() }
+    .pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Press) e.changes.firstOrNull()?.let { into[0] = it.position.x; into[1] = it.position.y }
+            }
+        }
+    }
+
+/**
+ * The add button's menu: a scrim over the whole screen, the choices growing sideways out of the
+ * button's edge nearest first, and the button turning into a round close button. Its animation is
+ * read here and in draw only, so opening it recomposes nothing else.
+ */
+@Composable
+private fun AddMenu(
+    openState: androidx.compose.runtime.MutableState<Boolean>,
+    end: Boolean,
+    lift: androidx.compose.ui.unit.Dp,
+    items: List<Triple<androidx.compose.ui.graphics.vector.ImageVector, String, () -> Unit>>,
+    onDismiss: () -> Unit,
+    fab: @Composable (Float) -> Unit,
+) {
+    val motion = LocalMotion.current
+    val open = openState.value
+    if (open) androidx.activity.compose.BackHandler { openState.value = false }
+    val scrim = androidx.compose.animation.core.animateFloatAsState(if (open) 0.6f else 0f, if (open) motion.enter(220) else motion.exit(160), label = "scrim")
+    val morph = androidx.compose.animation.core.animateFloatAsState(if (open) 1f else 0f, if (open) motion.enter(220) else motion.exit(150), label = "morph")
+    val shown = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    shown.targetState = open
+    // Gone once closed and settled.
+    if (!open && shown.isIdle && !shown.currentState && morph.value == 0f && scrim.value == 0f) return
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.fillMaxSize()
+                .drawBehind { drawRect(Color.Black.copy(alpha = scrim.value)) }
+                .then(if (open) Modifier.clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = onDismiss) else Modifier),
+        )
+        Column(
+            Modifier.align(if (end) Alignment.BottomEnd else Alignment.BottomStart).navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + lift),
+            horizontalAlignment = if (end) Alignment.End else Alignment.Start,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+        ) {
+            items.forEachIndexed { n, (icon, label, go) ->
+                val order = items.size - 1 - n
+                AnimatedVisibility(
+                    visibleState = shown,
+                    enter = androidx.compose.animation.expandHorizontally(motion.enter(260, 40 * order), expandFrom = if (end) Alignment.End else Alignment.Start) +
+                        fadeIn(motion.enter(160, 40 * order)) + slideInVertically(motion.enter(260, 40 * order)) { it / 2 },
+                    exit = androidx.compose.animation.shrinkHorizontally(motion.exit(150), shrinkTowards = if (end) Alignment.End else Alignment.Start) + fadeOut(motion.exit(110)),
+                ) { DialItem(icon, label, go) }
+            }
+            if (open || morph.value > 0f) fab(morph.value)
+        }
+    }
 }

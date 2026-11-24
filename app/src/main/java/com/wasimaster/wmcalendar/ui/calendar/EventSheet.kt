@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -103,7 +104,15 @@ import kotlin.math.roundToInt
  * than as a window, so it can grow out of the event it came from.
  */
 @Composable
-fun EventSheet(instance: Instance?, onDismiss: () -> Unit, onEdit: (Instance) -> Unit, onHistory: (String) -> Unit, side: Boolean = false) {
+fun EventSheet(
+    instance: Instance?,
+    onDismiss: () -> Unit,
+    onEdit: (Instance) -> Unit,
+    onHistory: (String) -> Unit,
+    side: Boolean = false,
+    /** Where the tap that opened it landed, as a fraction of the screen: the page grows out of there. */
+    origin: () -> androidx.compose.ui.graphics.TransformOrigin = { androidx.compose.ui.graphics.TransformOrigin.Center },
+) {
     val motion = LocalMotion.current
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(instance != null, enter = fadeIn(motion.fadeIn()), exit = fadeOut(motion.fadeOut())) {
@@ -125,17 +134,18 @@ fun EventSheet(instance: Instance?, onDismiss: () -> Unit, onEdit: (Instance) ->
         } else AnimatedVisibility(
             instance != null,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(motion.glide()) { it } + fadeIn(motion.fadeIn()),
-            exit = slideOutVertically(motion.glide()) { it } + fadeOut(motion.fadeOut()),
+            // Grows out of the event that was tapped, as Google Calendar's container transform does; leaves with a quick fade.
+            enter = androidx.compose.animation.scaleIn(motion.enter(380), initialScale = 0.1f, transformOrigin = origin()) + fadeIn(motion.tween(90)),
+            exit = fadeOut(motion.exit(130)) + androidx.compose.animation.scaleOut(motion.exit(130), targetScale = 0.97f),
         ) {
-            shown?.let { SheetBody(it, onDismiss, onEdit, onHistory) }
+            shown?.let { SheetBody(it, onDismiss, onEdit, onHistory, cover = true) }
         }
     }
     if (instance != null) BackHandler { onDismiss() }
 }
 
 @Composable
-private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> Unit, onHistory: (String) -> Unit) {
+private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> Unit, onHistory: (String) -> Unit, cover: Boolean = false) {
     val host = LocalHost.current
     val context = LocalContext.current
     val motion = LocalMotion.current
@@ -156,6 +166,9 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
     val color = Color(i.color)
 
     LaunchedEffect(i.key) { drag.snapTo(0f) }
+    // The event's colour over the page while it grows, fading to show what it holds.
+    val wash = remember(i.key) { Animatable(if (cover && !motion.still) 1f else 0f) }
+    LaunchedEffect(i.key) { wash.animateTo(0f, motion.enter(300, 70)) }
 
     fun delete(scope_: EditScope) {
         scope.launch {
@@ -168,6 +181,11 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
 
     Surface(
         Modifier.fillMaxWidth().widthIn(max = 640.dp).fillMaxHeight().statusBarsPadding().padding(top = 8.dp)
+            .drawWithContent {
+                drawContent()
+                // Read here, in draw, so the wash fading costs no recomposition.
+                if (wash.value > 0f) drawRoundRect(color.copy(alpha = wash.value), cornerRadius = androidx.compose.ui.geometry.CornerRadius(28.dp.toPx()))
+            }
             .offset { IntOffset(0, drag.value.roundToInt()) }
             .draggable(
                 rememberDraggableState { d -> scope.launch { drag.snapTo((drag.value + d).coerceAtLeast(0f)) } },

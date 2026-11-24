@@ -110,6 +110,8 @@ fun MonthPage(
     onSecondary: ((Instance?, LocalDate) -> Unit)? = null,
     /** One measurer shared by every page, so day numbers and repeated titles are laid out once, not per page turn. */
     sharedMeasurer: TextMeasurer? = null,
+    /** A tap on an event opens its day, as in Google Calendar, rather than the event. */
+    chipsOpenDay: Boolean = false,
 ) {
     val weeks = remember(month, style.firstDay, fixedSixWeeks) { monthWeeks(month, style.firstDay, fixedSixWeeks) }
     val bars = remember(instances, weeks) { weeks.map { WeekSpanLayout.layout(instances, it) } }
@@ -127,6 +129,7 @@ fun MonthPage(
     val gutter = style.weekNumbers != WeekNumbers.NONE
     val latest by rememberUpdatedState(Triple(weeks, bars, style))
     val tapInstance by rememberUpdatedState(onInstanceTap)
+    val chipsToDay by rememberUpdatedState(chipsOpenDay)
     val tapDay by rememberUpdatedState(onDayTap)
     val doubleDay by rememberUpdatedState(onDayDoubleTap)
     val longDay by rememberUpdatedState(onDayLongPress)
@@ -177,7 +180,7 @@ fun MonthPage(
                     return date to bar?.instance
                 }
                 detectTapGestures(
-                    onTap = { o -> hit(o)?.let { (d, i) -> if (i != null) tapInstance(i) else tapDay(d) } },
+                    onTap = { o -> hit(o)?.let { (d, i) -> if (i != null && !chipsToDay) tapInstance(i) else tapDay(d) } },
                     onDoubleTap = { o -> hit(o)?.let { doubleDay(it.first) } },
                     onLongPress = { o -> hit(o)?.let { longDay(it.first) } },
                 )

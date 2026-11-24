@@ -182,13 +182,15 @@ fun MonthView(
     val describe = rememberDescribe()
     val measurer = rememberTextMeasurer(cacheSize = 2048)
     Column(Modifier.fillMaxSize()) {
-        val onThisMonth = monthAt(pager.currentPage) == YearMonth.from(host.today)
-        WeekdayHeader(
-            style.firstDay, style.weekend, gutter = style.weekNumbers != com.wasimaster.wmcalendar.ui.grids.WeekNumbers.NONE,
-            highlight = if (onThisMonth) host.today.dayOfWeek else null,
-        )
+        val opensDay = p[S.monthTap] == "open_day"
         val page: @Composable (Int) -> Unit = { index ->
             val month = monthAt(index)
+            Column(Modifier.fillMaxSize()) {
+            // The weekday names ride with the page, as Google Calendar's do when a month is swiped.
+            WeekdayHeader(
+                style.firstDay, style.weekend, gutter = style.weekNumbers != com.wasimaster.wmcalendar.ui.grids.WeekNumbers.NONE,
+                highlight = if (month == YearMonth.from(host.today)) host.today.dayOfWeek else null,
+            )
             val weeks = monthWeeks(month, style.firstDay, p[S.sixWeeks])
             val range = DayRange(weeks.first(), weeks.last().plusDays(6))
             val past = LocalPast.current
@@ -200,7 +202,8 @@ fun MonthView(
                 month = month,
                 instances = list,
                 today = host.today,
-                selected = selected,
+                // A tap opens the day, so there is no selection to mark, as in Google Calendar.
+                selected = if (opensDay) null else selected,
                 style = style,
                 marks = marks,
                 describeDay = describe,
@@ -229,7 +232,9 @@ fun MonthView(
                 modifier = Modifier.fillMaxSize(),
                 fixedSixWeeks = p[S.sixWeeks],
                 sharedMeasurer = measurer,
+                chipsOpenDay = opensDay,
             )
+            }
         }
         if (p[S.monthSwipe] == "vertical") {
             VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page(it) }

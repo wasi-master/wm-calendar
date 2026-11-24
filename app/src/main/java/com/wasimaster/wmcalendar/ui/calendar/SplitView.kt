@@ -253,7 +253,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.DayList(day: LocalDat
  * view that is showing.
  */
 @Composable
-fun MonthPicker(current: LocalDate, style: GridStyle, onPick: (LocalDate) -> Unit) {
+fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false, onPick: (LocalDate) -> Unit) {
     val host = LocalHost.current
     val motion = LocalMotion.current
     val haptics = rememberHaptics()
@@ -266,8 +266,8 @@ fun MonthPicker(current: LocalDate, style: GridStyle, onPick: (LocalDate) -> Uni
     val past = LocalPast.current
     val cal = LocalCalendarColors.current
     Column(Modifier.fillMaxWidth().background(cal.page)) {
-        WeekdayHeader(style.firstDay, style.weekend, gutter = false, narrow = true, highlight = if (monthAt(pager.currentPage) == YearMonth.from(host.today)) host.today.dayOfWeek else null)
-        HorizontalPager(pager, Modifier.fillMaxWidth().height(36.dp * 6), beyondViewportPageCount = 1) { index ->
+        if (!stripOnly) WeekdayHeader(style.firstDay, style.weekend, gutter = false, narrow = true, highlight = if (monthAt(pager.currentPage) == YearMonth.from(host.today)) host.today.dayOfWeek else null)
+        if (!stripOnly) HorizontalPager(pager, Modifier.fillMaxWidth().height(36.dp * 6), beyondViewportPageCount = 1) { index ->
             val month = monthAt(index)
             val weeks = remember(month, style.firstDay) { monthWeeks(month, style.firstDay, true) }
             val range = DayRange(weeks.first(), weeks.last().plusDays(6))
@@ -276,7 +276,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, onPick: (LocalDate) -> Uni
         }
         // The months around, the shown one filled; the year where it changes.
         val strip = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = 12 - 2)
-        val shown = monthAt(pager.currentPage)
+        val shown = if (stripOnly) YearMonth.from(current) else monthAt(pager.currentPage)
         LaunchedEffect(shown) {
             val i = monthsBetween(base, shown) + 12
             if (i in 0..48) strip.animateScrollToItem((i - 2).coerceAtLeast(0))
@@ -294,7 +294,9 @@ fun MonthPicker(current: LocalDate, style: GridStyle, onPick: (LocalDate) -> Uni
                         .background(if (on) MaterialTheme.colorScheme.secondaryContainer else cal.tile)
                         .clickable {
                             haptics.click()
-                            scope.launch { pager.animateScrollToPage(CENTER + monthsBetween(base, m), animationSpec = motion.glide()) }
+                            // With no small month to turn, a month goes straight to the view.
+                            if (stripOnly) onPick(m.atDay(1))
+                            else scope.launch { pager.animateScrollToPage(CENTER + monthsBetween(base, m), animationSpec = motion.glide()) }
                         }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
