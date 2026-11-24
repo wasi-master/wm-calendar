@@ -129,6 +129,8 @@ def draw(name, res, shots, text):
         shape = None
         if bg == "@drawable/widget_preview_round":
             shape = (tint, rounded(b["x"], b["y"], b["w"], b["h"], 8))
+        elif bg == "@drawable/widget_preview_line":
+            shape = (tint, rounded(b["x"], b["y"], b["w"], b["h"], 1.5))
         elif bg == "@drawable/widget_preview_circle":
             shape = (tint, rounded(b["x"], b["y"], b["w"], b["h"], min(b["w"], b["h"]) / 2))
         elif bg and bg.startswith("@color/"):

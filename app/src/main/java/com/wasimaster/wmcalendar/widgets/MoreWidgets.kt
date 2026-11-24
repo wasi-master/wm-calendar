@@ -133,7 +133,7 @@ class TasksWidget : GlanceAppWidget() {
                             Spacer(GlanceModifier.width(10.dp))
                             Column(GlanceModifier.defaultWeight().clickable(openRoute(context, "tasks"))) {
                                 Text(t.title, style = WidgetKit.style(colors.text, ts.sp, FontWeight.Medium), maxLines = 2)
-                                if (overdue) Text(context.getString(R.string.tasks_overdue), style = WidgetKit.style(colors.today, (ts - 2).sp))
+                                if (overdue) Text(context.getString(R.string.tasks_overdue), style = WidgetKit.style(colors.alert, (ts - 2).sp))
                             }
                         }
                     }

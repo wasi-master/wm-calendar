@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     The Month widget as the widget picker shows it on Android 12 and up (android:previewLayout).
-    Mirrors MonthWidget in widgets/Widgets.kt at its smallest size (cells under 32 dp, so 20 dp day
-    circles, 10 sp numbers and a dot under days with events, no chips), which Glance draws with no XML of its own: keep the two in step when
-    either changes. The sample month is November 2026 with weeks from Monday; a dot marks days
-    with events, the red circle today.
+    Mirrors MonthWidget, DayNumber and WeekBars in widgets/Widgets.kt at the widget's default size,
+    where the day numbers are 15 dp tall and each week has one lane of thin event lines (no titles),
+    which Glance draws with no XML of its own: keep the two in step when either changes. The sample
+    month is November 2026 with weeks from Monday; a line runs across the days its event covers.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -116,160 +116,89 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="horizontal">
+        android:orientation="vertical">
 
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:layout_width="match_parent"
+            android:layout_height="15dp"
+            android:orientation="horizontal">
 
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="26"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="27"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="28"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="29"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="30"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="31"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="1"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
+        </LinearLayout>
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:orientation="horizontal"
+            android:weightSum="7">
         </LinearLayout>
     </LinearLayout>
 
@@ -277,163 +206,120 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="horizontal">
+        android:orientation="vertical">
 
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:layout_width="match_parent"
+            android:layout_height="15dp"
+            android:orientation="horizontal">
 
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="2"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="3"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_primary"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="4"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="5"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_primary"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="6"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="7"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="8"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:orientation="horizontal"
+            android:weightSum="7">
 
             <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="2dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_preview_line"
+                android:backgroundTint="@color/widget_preview_event_blue"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="2dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_preview_line"
+                android:backgroundTint="@color/widget_preview_event_green"
                 android:importantForAccessibility="no" />
         </LinearLayout>
     </LinearLayout>
@@ -442,163 +328,114 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="horizontal">
+        android:orientation="vertical">
 
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:layout_width="match_parent"
+            android:layout_height="15dp"
+            android:orientation="horizontal">
 
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="9"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="10"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_primary"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="11"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="12"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_primary"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="13"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="14"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="15"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:orientation="horizontal"
+            android:weightSum="7">
 
             <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="2dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="2"
+                android:background="@drawable/widget_preview_line"
+                android:backgroundTint="@color/widget_preview_event_purple"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="2dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_preview_line"
+                android:backgroundTint="@color/widget_preview_event_red"
                 android:importantForAccessibility="no" />
         </LinearLayout>
     </LinearLayout>
@@ -607,163 +444,136 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="horizontal">
+        android:orientation="vertical">
 
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:layout_width="match_parent"
+            android:layout_height="15dp"
+            android:orientation="horizontal">
 
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="16"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="17"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_primary"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="18"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="19"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_primary"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="20"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="21"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="22"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:orientation="horizontal"
+            android:weightSum="7">
 
             <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="2dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_preview_line"
+                android:backgroundTint="@color/widget_preview_event_blue"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="2dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_preview_line"
+                android:backgroundTint="@color/widget_preview_event_green"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="2dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="2"
+                android:background="@drawable/widget_preview_line"
+                android:backgroundTint="@color/widget_preview_event_red"
                 android:importantForAccessibility="no" />
         </LinearLayout>
     </LinearLayout>
@@ -772,170 +582,133 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="horizontal">
+        android:orientation="vertical">
 
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:layout_width="match_parent"
+            android:layout_height="15dp"
+            android:orientation="horizontal">
 
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="23"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="24"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_primary"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
 
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_today"
-                android:gravity="center"
-                android:text="25"
-                android:textColor="@color/widget_preview_on_today"
-                android:textSize="10sp"
-                android:textStyle="bold"
-                tools:ignore="HardcodedText" />
-
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_primary"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
+                <TextView
+                    android:layout_width="15dp"
+                    android:layout_height="15dp"
+                    android:layout_gravity="center_horizontal"
+                    android:background="@drawable/widget_preview_circle"
+                    android:backgroundTint="@color/widget_preview_today"
+                    android:gravity="center"
+                    android:text="25"
+                    android:textColor="@color/widget_preview_on_today"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+            </FrameLayout>
 
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="26"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_primary"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="27"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:background="@drawable/widget_preview_circle"
-                android:backgroundTint="@color/widget_preview_primary"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="28"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="29"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:orientation="horizontal"
+            android:weightSum="7">
 
             <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
+                android:layout_width="0dp"
+                android:layout_height="2dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_preview_line"
+                android:backgroundTint="@color/widget_preview_event_red"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="2dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_preview_line"
+                android:backgroundTint="@color/widget_preview_event_blue"
+                android:importantForAccessibility="no" />
+
+            <ImageView
+                android:layout_width="0dp"
+                android:layout_height="2dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="2"
+                android:background="@drawable/widget_preview_line"
+                android:backgroundTint="@color/widget_preview_event_purple"
                 android:importantForAccessibility="no" />
         </LinearLayout>
     </LinearLayout>
@@ -944,160 +717,89 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="horizontal">
+        android:orientation="vertical">
 
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
+            android:layout_width="match_parent"
+            android:layout_height="15dp"
+            android:orientation="horizontal">
 
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="30"
                 android:textColor="@color/widget_preview_text"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="1"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="2"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="3"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="4"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="5"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:orientation="vertical">
-
             <TextView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:gravity="center"
                 android:text="6"
                 android:textColor="@color/widget_preview_text_mid"
                 android:textSize="10sp"
                 tools:ignore="HardcodedText" />
+        </LinearLayout>
 
-            <ImageView
-                android:layout_width="4dp"
-                android:layout_height="4dp"
-                android:importantForAccessibility="no" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:orientation="horizontal"
+            android:weightSum="7">
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

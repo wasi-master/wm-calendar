@@ -41,6 +41,8 @@ import com.wasimaster.wmcalendar.Wiring
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.settings.Looks
 import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmcalendar.ui.grids.SpanBar
+import com.wasimaster.wmcalendar.ui.grids.WeekSpanLayout
 import com.wasimaster.wmcalendar.ui.grids.monthWeeks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -195,9 +197,10 @@ class NextWidgetReceiver : GlanceAppWidgetReceiver() {
 }
 
 /**
- * This month as a grid, as Google Calendar's month widget draws it: today ringed, a "+" for a new
- * event, and in each day its events as chips in their colours when the widget is tall enough for
- * them (a dot under the day when it is not). Each day opens there.
+ * This month as a grid, drawn as Google Calendar's month widget draws it: the day numbers at the
+ * top of their cells, today in a filled circle, and under them each week's events as bars that run
+ * across the days they cover. With room, a bar carries its title; in a small widget it is a thin
+ * line of colour. A day with more than fits says "+n". A day's number opens that day, a bar its event.
  */
 class MonthWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(
@@ -210,20 +213,20 @@ class MonthWidget : GlanceAppWidget() {
         val month = YearMonth.from(today)
         val first = Looks.firstDay(p)
         val weeks = monthWeeks(month, first, false)
-        val byDay = withContext(Dispatchers.IO) {
-            val store = Wiring.store(context)
-            store.queryInstances(com.wasimaster.wmcalendar.engine.DayRange(weeks.first(), weeks.last().plusDays(6)), ZoneId.systemDefault())
-                .sortedWith(compareBy<Instance>({ !it.allDay }, { it.start }))
-                .flatMap { i -> i.days.map { it to i } }.groupBy({ it.first }, { it.second })
+        val bars = withContext(Dispatchers.IO) {
+            val list = Wiring.store(context).queryInstances(com.wasimaster.wmcalendar.engine.DayRange(weeks.first(), weeks.last().plusDays(6)), ZoneId.systemDefault())
+            weeks.map { WeekSpanLayout.layout(list, it) }
         }
         val colors = WidgetKit.colors(context)
         provideContent {
             val size = LocalSize.current
             val cell = (size.width - 16.dp) / 7
-            val small = cell < 32.dp
-            // Header, weekday letters and padding take about 62 dp; what is left is shared by the weeks.
+            // Header, weekday letters and padding take about 62 dp; the weeks share the rest.
             val rowHeight = (size.height - 62.dp) / weeks.size
-            val chips = if (small) 0 else ((rowHeight - 22.dp) / 13.dp).toInt().coerceIn(0, 3)
+            val titled = cell >= 30.dp && rowHeight >= 36.dp
+            val number = if (titled) 22.dp else 15.dp
+            val lane = if (titled) 13.dp else 3.dp
+            val lanes = ((rowHeight - number) / lane).toInt().coerceIn(0, if (titled) 6 else 3)
             Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp).padding(8.dp)) {
                 Row(GlanceModifier.fillMaxWidth().padding(start = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -243,36 +246,15 @@ class MonthWidget : GlanceAppWidget() {
                         Text(d.getDisplayName(JTextStyle.NARROW, Locale.getDefault()), GlanceModifier.width(cell), style = WidgetKit.style(colors.textMid, 10.sp).copy(textAlign = TextAlign.Center))
                     }
                 }
-                for (w in weeks) {
-                    Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
-                        for (k in 0 until 7) {
-                            val d = w.plusDays(k.toLong())
-                            val inMonth = YearMonth.from(d) == month
-                            val isToday = d == today
-                            val events = if (inMonth) byDay[d].orEmpty() else emptyList()
-                            Column(
-                                GlanceModifier.width(cell).fillMaxHeight().clickable(WidgetKit.openDay(context, d)),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalAlignment = if (chips > 0) Alignment.Top else Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    GlanceModifier.size(if (small) 20.dp else 22.dp).then(if (isToday) GlanceModifier.background(colors.today).cornerRadius(11.dp) else GlanceModifier),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        d.dayOfMonth.toString(),
-                                        style = WidgetKit.style(if (isToday) colors.onToday else if (inMonth) colors.text else colors.textMid, if (small) 10.sp else 11.sp, if (isToday) FontWeight.Bold else FontWeight.Normal).copy(textAlign = TextAlign.Center),
-                                    )
-                                }
-                                if (chips == 0) {
-                                    Box(GlanceModifier.size(4.dp).cornerRadius(2.dp).background(if (events.isNotEmpty()) colors.primary else androidx.glance.unit.ColorProvider(androidx.compose.ui.graphics.Color.Transparent))) {}
-                                } else {
-                                    val shown = if (events.size > chips) chips - 1 else events.size
-                                    for (i in events.take(shown)) DayChip(i)
-                                    if (events.size > shown) Text("+${events.size - shown}", style = WidgetKit.style(colors.textMid, 8.sp), maxLines = 1)
-                                }
+                weeks.forEachIndexed { n, w ->
+                    Column(GlanceModifier.fillMaxWidth().defaultWeight()) {
+                        Row(GlanceModifier.fillMaxWidth()) {
+                            for (k in 0 until 7) {
+                                val d = w.plusDays(k.toLong())
+                                DayNumber(context, d, today, month, colors, cell, number)
                             }
                         }
+                        WeekBars(context, bars[n], colors, cell, lane, lanes, titled)
                     }
                 }
             }
@@ -280,14 +262,67 @@ class MonthWidget : GlanceAppWidget() {
     }
 }
 
-/** An event inside a month cell: its title on its colour, one line. */
 @Composable
-private fun DayChip(i: Instance) {
-    Box(GlanceModifier.fillMaxWidth().padding(start = 1.dp, end = 1.dp, top = 1.dp)) {
-        Text(
-            i.title.ifBlank { " " }, GlanceModifier.fillMaxWidth().background(WidgetKit.eventColor(i)).cornerRadius(3.dp).padding(horizontal = 2.dp),
-            style = WidgetKit.style(WidgetKit.onEvent(i), 8.sp, FontWeight.Medium), maxLines = 1,
-        )
+private fun DayNumber(context: Context, d: LocalDate, today: LocalDate, month: YearMonth, colors: WidgetColors, cell: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp) {
+    val isToday = d == today
+    Box(GlanceModifier.width(cell).height(height).clickable(WidgetKit.openDay(context, d)), contentAlignment = Alignment.TopCenter) {
+        Box(
+            GlanceModifier.size(if (height > 18.dp) height - 2.dp else height).then(if (isToday) GlanceModifier.background(colors.today).cornerRadius(height / 2) else GlanceModifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                d.dayOfMonth.toString(),
+                style = WidgetKit.style(
+                    if (isToday) colors.onToday else if (YearMonth.from(d) == month) colors.text else colors.textMid,
+                    if (height > 18.dp) 11.sp else 10.sp, if (isToday) FontWeight.Bold else FontWeight.Normal,
+                ).copy(textAlign = TextAlign.Center),
+            )
+        }
+    }
+}
+
+/**
+ * A week's events as bars in lanes. With titles, when they do not all fit, the last lane counts
+ * what is left per day; thin lines just stop at the last lane, as there is no room to write a count.
+ */
+@Composable
+private fun WeekBars(context: Context, bars: List<SpanBar>, colors: WidgetColors, cell: androidx.compose.ui.unit.Dp, lane: androidx.compose.ui.unit.Dp, lanes: Int, titled: Boolean) {
+    if (lanes == 0) return
+    val needed = (bars.maxOfOrNull { it.lane } ?: -1) + 1
+    val counted = titled && needed > lanes
+    val shown = if (counted) lanes - 1 else minOf(needed, lanes)
+    for (l in 0 until shown) {
+        Row(GlanceModifier.fillMaxWidth().height(lane)) {
+            var col = 0
+            for (b in bars.filter { it.lane == l }.sortedBy { it.firstCol }) {
+                if (b.firstCol > col) Spacer(GlanceModifier.width(cell * (b.firstCol - col)))
+                val span = b.lastCol - b.firstCol + 1
+                Box(
+                    GlanceModifier.width(cell * span).fillMaxHeight().padding(horizontal = 1.dp, vertical = if (titled) 1.dp else 0.5.dp)
+                        .clickable(WidgetKit.openEvent(context, b.instance)),
+                ) {
+                    Box(
+                        GlanceModifier.fillMaxSize().background(WidgetKit.eventColor(b.instance)).cornerRadius(if (titled) 4.dp else 1.5.dp)
+                            .padding(horizontal = if (titled) 3.dp else 0.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (titled) Text(b.instance.title.ifBlank { context.getString(R.string.no_title) }, style = WidgetKit.style(WidgetKit.onEvent(b.instance), 8.sp, FontWeight.Medium), maxLines = 1)
+                    }
+                }
+                col = b.lastCol + 1
+            }
+        }
+    }
+    if (counted) {
+        Row(GlanceModifier.fillMaxWidth().height(lane)) {
+            for (k in 0 until 7) {
+                val more = bars.count { it.lane >= shown && k in it.firstCol..it.lastCol }
+                Text(
+                    if (more > 0) "+$more" else "", GlanceModifier.width(cell),
+                    style = WidgetKit.style(colors.textMid, 8.sp, FontWeight.Medium).copy(textAlign = TextAlign.Center), maxLines = 1,
+                )
+            }
+        }
     }
 }
 

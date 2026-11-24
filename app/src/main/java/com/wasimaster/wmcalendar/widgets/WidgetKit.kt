@@ -43,6 +43,8 @@ class WidgetColors(
     val onPrimary: ColorProvider,
     val today: ColorProvider,
     val onToday: ColorProvider,
+    /** Overdue and other warnings: always the warm red, whatever marks today. */
+    val alert: ColorProvider,
     val textSize: Float,
 )
 
@@ -59,7 +61,14 @@ object WidgetKit {
             else -> 1f
         }
         fun pick(a: Float = 1f, role: (ColorScheme) -> Color) = DayNight(role(day).copy(alpha = a), role(night).copy(alpha = a))
-        val today = Color(0xFFE5533D)
+        val red = Color(0xFFE5533D)
+        // Today in the colour the app marks it with: the theme's primary by default, as Google Calendar does.
+        val warm = when (p[S.todayColor]) {
+            "coral" -> Color(0xFFEF6F55)
+            "gold" -> Color(0xFFD39A1C)
+            "tomato" -> red
+            else -> null
+        }
         return WidgetColors(
             background = pick(alpha) { it.surface },
             surface = pick(if (alpha == 0f) 0.55f else 1f) { it.surfaceContainer },
@@ -67,8 +76,9 @@ object WidgetKit {
             textMid = pick { it.onSurfaceVariant },
             primary = pick { it.primary },
             onPrimary = pick { it.onPrimary },
-            today = DayNight(today, lerp(today, Color.White, 0.18f)),
-            onToday = DayNight(Color.White, Color.White),
+            today = if (warm != null) DayNight(warm, lerp(warm, Color.White, 0.18f)) else pick { it.primary },
+            onToday = if (warm != null) DayNight(Color.White, Color.White) else pick { it.onPrimary },
+            alert = DayNight(red, lerp(red, Color.White, 0.18f)),
             textSize = p[S.widgetText],
         )
     }

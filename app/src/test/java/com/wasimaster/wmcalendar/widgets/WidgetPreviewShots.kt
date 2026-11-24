@@ -96,6 +96,8 @@ class WidgetPreviewShots {
         store.create(event("Team standup", "Room 4B", blue, soon, 15))
         store.create(event("Lunch with Maya", "Café Lina", green, soon.plusHours(3), 60))
         store.create(event("Dentist check-up", "Elm Street Clinic", red, today.plusDays(1).atTime(10, 0), 45))
+        // Two whole days, so the month widget shows a bar across both.
+        store.create(Item(collectionId = cal, uid = "", title = "Design conference", color = purple, start = TimeSpec.AllDay(today.plusDays(1)), end = TimeSpec.AllDay(today.plusDays(3))))
 
         store.create(Tasks.new(cal, "Renew passport", today.minusDays(2), today = today).copy(color = red))
         store.create(Tasks.new(cal, "Pay the electricity bill", today, today = today).copy(color = green))

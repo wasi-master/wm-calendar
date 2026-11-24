@@ -8,5 +8,8 @@
     <color name="widget_preview_text_mid">#FFC2C7CF</color>
     <color name="widget_preview_primary">#FF83A5E0</color>
     <color name="widget_preview_on_primary">#FF381E72</color>
-    <color name="widget_preview_today">#FFEA7260</color>
+    <!-- Today takes the primary colour, the app's default for it; overdue stays red. -->
+    <color name="widget_preview_today">@color/widget_preview_primary</color>
+    <color name="widget_preview_on_today">@color/widget_preview_on_primary</color>
+    <color name="widget_preview_alert">#FFEA7260</color>
 </resources>

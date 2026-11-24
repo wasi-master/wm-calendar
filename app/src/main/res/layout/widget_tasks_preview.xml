@@ -87,7 +87,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/tasks_overdue"
-                    android:textColor="@color/widget_preview_today"
+                    android:textColor="@color/widget_preview_alert"
                     android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
