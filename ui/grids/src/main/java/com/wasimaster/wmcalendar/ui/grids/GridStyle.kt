@@ -35,14 +35,14 @@ data class DayMarks(val alt: String? = null, val moonPhase: Int? = null, val wea
 /** Everything the grids read from settings, in one value so a change redraws once. */
 @Immutable
 data class GridStyle(
-    val chipStyle: ChipStyle = ChipStyle.TINTED,
+    val chipStyle: ChipStyle = ChipStyle.FILLED,
     val chipTextSp: Float = 11.5f,
     /** Lines an event's title may take in a month cell. */
     val chipLines: Int = 1,
     val showTimesInMonth: Boolean = false,
     val firstDay: DayOfWeek = DayOfWeek.MONDAY,
     val weekend: Set<DayOfWeek> = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY),
-    val tintWeekends: Boolean = true,
+    val tintWeekends: Boolean = false,
     val weekNumbers: WeekNumbers = WeekNumbers.NONE,
     /** First month of the fiscal year, for [WeekNumbers.FISCAL]. */
     val fiscalStartMonth: Int = 1,
@@ -55,7 +55,7 @@ data class GridStyle(
     val lastHour: Int = 24,
     val workStart: Int = 9 * 60,
     val workEnd: Int = 17 * 60,
-    val shadeOffHours: Boolean = true,
+    val shadeOffHours: Boolean = false,
     val snapMinutes: Int = 15,
     val use24h: Boolean = false,
     val showNowLine: Boolean = true,
@@ -92,8 +92,9 @@ fun chipPaint(i: Instance, style: ChipStyle, surface: Color, onSurface: Color, p
     val effective = if (declined || tentative) ChipStyle.OUTLINED.takeIf { style == ChipStyle.FILLED } ?: style else style
     return when (effective) {
         ChipStyle.FILLED -> {
-            val f = faded(base)
-            ChipPaint(f, if (f.luminance() > 0.45f) Color(0xFF15181C) else Color.White, f, null, declined || i.done, false)
+            // On a dark surface a full-strength colour glares: settle it a little toward the surface.
+            val f = faded(if (surface.luminance() < 0.5f) lerp(base, surface, 0.16f) else base)
+            ChipPaint(f, if (f.luminance() > 0.5f) Color(0xFF15181C) else Color.White, f, null, declined || i.done, false)
         }
         ChipStyle.TINTED -> {
             val f = faded(lerp(surface, base, if (surface.luminance() > 0.5f) 0.2f else 0.32f))

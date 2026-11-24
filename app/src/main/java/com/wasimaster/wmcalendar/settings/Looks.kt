@@ -70,7 +70,7 @@ object Looks {
     }
 
     fun grid(context: Context, p: PrefStore) = GridStyle(
-        chipStyle = runCatching { ChipStyle.valueOf(p[S.chipStyle]) }.getOrDefault(ChipStyle.TINTED),
+        chipStyle = runCatching { ChipStyle.valueOf(p[S.chipStyle]) }.getOrDefault(ChipStyle.FILLED),
         chipTextSp = p[S.chipText],
         chipLines = p[S.chipLines],
         showTimesInMonth = p[S.monthTimes],

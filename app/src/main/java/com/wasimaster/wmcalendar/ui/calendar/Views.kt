@@ -3,6 +3,7 @@ package com.wasimaster.wmcalendar.ui.calendar
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -177,8 +178,13 @@ fun MonthView(
         if (kotlin.math.abs(target - pager.currentPage) <= 2) pager.animateScrollToPage(target, animationSpec = motion.glide()) else pager.scrollToPage(target)
     }
     val describe = rememberDescribe()
+    val measurer = rememberTextMeasurer(cacheSize = 2048)
     Column(Modifier.fillMaxSize()) {
-        WeekdayHeader(style.firstDay, style.weekend, gutter = style.weekNumbers != com.wasimaster.wmcalendar.ui.grids.WeekNumbers.NONE)
+        val onThisMonth = monthAt(pager.currentPage) == YearMonth.from(host.today)
+        WeekdayHeader(
+            style.firstDay, style.weekend, gutter = style.weekNumbers != com.wasimaster.wmcalendar.ui.grids.WeekNumbers.NONE,
+            highlight = if (onThisMonth) host.today.dayOfWeek else null,
+        )
         val page: @Composable (Int) -> Unit = { index ->
             val month = monthAt(index)
             val weeks = monthWeeks(month, style.firstDay, p[S.sixWeeks])
@@ -217,6 +223,7 @@ fun MonthView(
                 onInstanceTap = { haptics.click(); onOpen(it) },
                 modifier = Modifier.fillMaxSize(),
                 fixedSixWeeks = p[S.sixWeeks],
+                sharedMeasurer = measurer,
             )
         }
         if (p[S.monthSwipe] == "vertical") {
@@ -410,23 +417,24 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
         return
     }
     val cal = LocalCalendarColors.current
+    val style = Looks.grid(context, p)
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
         for ((d, items) in days) {
             item(key = "d$d") {
-                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
                     val isToday = d == host.today
                     Column(Modifier.width(52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelMedium, color = if (isToday) cal.today else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelSmall, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium, color = if (isToday) cal.today else MaterialTheme.colorScheme.onSurfaceVariant)
                         Box(
-                            Modifier.size(36.dp).clip(CircleShape).background(if (isToday) cal.today else Color.Transparent),
+                            Modifier.padding(top = 2.dp).size(34.dp).clip(CircleShape).background(if (isToday) cal.today else Color.Transparent),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(d.dayOfMonth.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = if (isToday) cal.onToday else MaterialTheme.colorScheme.onSurface)
+                            Text(d.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal, color = if (isToday) cal.onToday else MaterialTheme.colorScheme.onSurface)
                         }
                     }
-                    Column(Modifier.weight(1f).padding(start = 8.dp, top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (items.isEmpty()) Text(stringResource(R.string.no_events), Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                        for (i in items) AgendaRow(i, d, use24, p[S.agendaLocation], onOpen)
+                    Column(Modifier.weight(1f).padding(start = 4.dp, top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (items.isEmpty()) Text(stringResource(R.string.no_events), Modifier.padding(top = 14.dp, start = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        for (i in items) AgendaRow(i, d, use24, p[S.agendaLocation], style, onOpen)
                     }
                 }
             }
@@ -436,19 +444,28 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
 }
 
 @Composable
-private fun AgendaRow(i: Instance, day: LocalDate, use24: Boolean, showPlace: Boolean, onOpen: (Instance) -> Unit) {
-    val color = Color(i.color)
+private fun AgendaRow(i: Instance, day: LocalDate, use24: Boolean, showPlace: Boolean, style: GridStyle, onOpen: (Instance) -> Unit) {
     val past = i.endLocal < LocalHost.current.now
+    val colors = MaterialTheme.colorScheme
+    // The same paint the grids use, so an event looks alike in every view.
+    val paint = com.wasimaster.wmcalendar.ui.grids.chipPaint(i, style.chipStyle, colors.surface, colors.onSurface, past, style.dimPast)
+    val shape = RoundedCornerShape(8.dp)
+    val stripe = style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.TINTED || style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.DOT
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = if (past) 0.07f else 0.14f)).clickable { onOpen(i) }.padding(10.dp),
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.DOT) paint.stripe.copy(alpha = 0.10f) else paint.fill)
+            .then(paint.border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
+            .clickable { onOpen(i) }
+            .padding(horizontal = if (stripe) 8.dp else 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(4.dp).height(34.dp).clip(RoundedCornerShape(2.dp)).background(color))
-        Column(Modifier.padding(start = 10.dp).weight(1f)) {
+        if (stripe) Box(Modifier.padding(end = 10.dp).width(4.dp).height(34.dp).clip(RoundedCornerShape(2.dp)).background(paint.stripe))
+        Column(Modifier.weight(1f)) {
             Text(
-                (i.icon?.let { "$it " } ?: "") + i.title.ifBlank { stringResource(R.string.no_title) },
-                style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (past) 0.6f else 1f),
+                (i.icon?.let { "$it " } ?: "") + com.wasimaster.wmcalendar.ui.grids.chipTitle(i, stringResource(R.string.no_title)),
+                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = paint.text,
+                textDecoration = if (paint.strike) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
             )
             val time = when {
                 i.allDay -> stringResource(R.string.all_day)
@@ -461,7 +478,7 @@ private fun AgendaRow(i: Instance, day: LocalDate, use24: Boolean, showPlace: Bo
             }
             Text(
                 time + if (showPlace && i.location.isNotBlank()) " · ${i.location}" else "",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, color = paint.text.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
     }

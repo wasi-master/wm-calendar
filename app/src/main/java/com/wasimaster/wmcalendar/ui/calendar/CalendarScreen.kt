@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
@@ -92,7 +93,6 @@ import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.ui.LocalHost
 import com.wasimaster.wmcalendar.ui.editor.EditorTarget
 import com.wasimaster.wmcalendar.ui.grids.TimeGridState
-import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
 import com.wasimaster.wmcalendar.ui.kit.LocalMotion
 import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
@@ -204,9 +204,11 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         }
     }
 
+    // Read through derived state: the grid's position changes every frame of a swipe, its month seldom.
+    val gridMonth by remember(gridState) { androidx.compose.runtime.derivedStateOf { YearMonth.from(gridState.centerDay) } }
     val title = when {
         kind == ViewKind.MONTH -> monthTitle(shownMonth, host.today)
-        kind.isGrid -> monthTitle(YearMonth.from(gridState.centerDay), host.today)
+        kind.isGrid -> monthTitle(gridMonth, host.today)
         else -> monthTitle(YearMonth.from(selectedDate), host.today)
     }
 
@@ -357,7 +359,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                                 targetState = title,
                                 transitionSpec = { titleSwap(motion.still) },
                                 label = "title",
-                            ) { t -> Text(t, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                            ) { t -> Text(t, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Normal, maxLines = 1) }
                             Icon(Icons.Outlined.ExpandMore, null, Modifier.padding(start = 2.dp).size(20.dp))
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 for (v in p[S.viewsOffered].map(ViewKind::of)) {
@@ -550,19 +552,20 @@ fun monthTitle(m: YearMonth, today: LocalDate): String {
 fun nextSlot(day: LocalDate, now: LocalDateTime): LocalDateTime =
     if (day == now.toLocalDate()) now.withSecond(0).withNano(0).plusMinutes((15 - now.minute % 15).toLong()) else day.atTime(9, 0)
 
-/** The calendar glyph with today's date in it, as Google and Apple draw it. */
+/** The calendar glyph with today's date in it, as Google and Apple draw it: an outlined page with a heavier top edge. */
 @Composable
 private fun TodayButton(day: Int, onClick: () -> Unit) {
-    val cal = LocalCalendarColors.current
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
     val label = stringResource(R.string.go_to_today)
     IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
-        Box(contentAlignment = Alignment.Center) {
-            Box(
-                Modifier.size(24.dp).clip(MaterialTheme.shapes.extraSmall).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(day.toString(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = cal.today)
-            }
+        Box(
+            Modifier.size(22.dp)
+                .border(1.5.dp, ink, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                .padding(top = 2.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.align(Alignment.TopCenter).offset(y = (-2).dp).fillMaxWidth().height(3.5.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(ink))
+            Text(day.toString(), fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = ink)
         }
     }
 }
@@ -647,4 +650,13 @@ private fun DrawerBody(current: ViewKind, offered: List<ViewKind>, onView: (View
 }
 
 /** A date written the long way in the phone's language: "Tuesday, 24 November". */
-fun longDate(d: LocalDate): String = d.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault()))
+fun longDate(d: LocalDate): String = d.format(longFormat())
+
+private var longFormatCache: Pair<Locale, DateTimeFormatter>? = null
+
+/** The formatter for [longDate], built once per language rather than once per day. */
+private fun longFormat(): DateTimeFormatter {
+    val locale = Locale.getDefault()
+    longFormatCache?.let { (l, f) -> if (l == locale) return f }
+    return DateTimeFormatter.ofPattern("EEEE, d MMMM", locale).also { longFormatCache = locale to it }
+}

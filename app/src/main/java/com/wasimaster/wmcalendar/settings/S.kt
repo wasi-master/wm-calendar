@@ -134,7 +134,7 @@ object S : SettingsRegistry() {
     val scrollTo = stepper("scroll_to_hour", 8, (0..20).toList(), Page.DAY, R.string.g_hours, R.string.s_scroll_to) { hourLabel(it) }
     val workStart = stepper("work_start", 540, (0..1440 step 30).toList(), Page.DAY, R.string.g_hours, R.string.s_work_start, level = SettingLevel.STANDARD) { minuteLabel(it) }
     val workEnd = stepper("work_end", 1020, (0..1440 step 30).toList(), Page.DAY, R.string.g_hours, R.string.s_work_end, level = SettingLevel.STANDARD) { minuteLabel(it) }
-    val shadeOff = toggle("shade_off_hours", true, Page.DAY, R.string.g_hours, R.string.s_shade_off, level = SettingLevel.STANDARD)
+    val shadeOff = toggle("shade_off_hours", false, Page.DAY, R.string.g_hours, R.string.s_shade_off, level = SettingLevel.STANDARD)
     val nowLine = toggle("now_line", true, Page.DAY, R.string.g_hours, R.string.s_now_line, level = SettingLevel.ADVANCED)
     val overlap = choice("overlap", "SIDE_BY_SIDE", listOf("SIDE_BY_SIDE" to R.string.c_side, "CASCADE" to R.string.c_cascade, "COLLAPSE" to R.string.c_collapse), Page.DAY, R.string.g_layout, R.string.s_overlap)
     val maxColumns = stepper("max_columns", 3, (2..6).toList(), Page.DAY, R.string.g_layout, R.string.s_max_columns, visibleWhen = { this[overlap] == "COLLAPSE" }) { it.toString() }
@@ -147,13 +147,13 @@ object S : SettingsRegistry() {
     val dragLock = toggle("drag_lock", false, Page.DAY, R.string.g_drag, R.string.s_drag_lock, R.string.s_drag_lock_sum, level = SettingLevel.STANDARD)
 
     // ---- Month ----
-    val chipStyle = choice("chip_style", "TINTED", listOf("TINTED" to R.string.c_tinted, "FILLED" to R.string.c_filled, "OUTLINED" to R.string.c_outlined, "DOT" to R.string.c_dot), Page.MONTH, R.string.g_chips, R.string.s_chip_style)
+    val chipStyle = choice("chip_style", "FILLED", listOf("TINTED" to R.string.c_tinted, "FILLED" to R.string.c_filled, "OUTLINED" to R.string.c_outlined, "DOT" to R.string.c_dot), Page.MONTH, R.string.g_chips, R.string.s_chip_style)
     val chipText = slider("chip_text", 11.5f, 9f..15f, 11, Page.MONTH, R.string.g_chips, R.string.s_chip_text) { "%.1f sp".format(it) }
     val chipLines = stepper("chip_lines", 1, listOf(1, 2, 3), Page.MONTH, R.string.g_chips, R.string.s_chip_lines) { it.toString() }
     val monthTimes = toggle("month_times", false, Page.MONTH, R.string.g_chips, R.string.s_month_times, level = SettingLevel.STANDARD)
     val dimPast = toggle("dim_past", true, Page.MONTH, R.string.g_chips, R.string.s_dim_past, level = SettingLevel.STANDARD)
     val otherMonth = toggle("other_month_days", true, Page.MONTH, R.string.g_cells, R.string.s_other_month, level = SettingLevel.STANDARD)
-    val tintWeekends = toggle("tint_weekends", true, Page.MONTH, R.string.g_cells, R.string.s_tint_weekends, level = SettingLevel.STANDARD)
+    val tintWeekends = toggle("tint_weekends", false, Page.MONTH, R.string.g_cells, R.string.s_tint_weekends, level = SettingLevel.STANDARD)
     val sixWeeks = toggle("six_weeks", false, Page.MONTH, R.string.g_cells, R.string.s_six_weeks, R.string.s_six_weeks_sum, level = SettingLevel.ADVANCED)
     val monthSwipe = choice("month_swipe", "horizontal", listOf("horizontal" to R.string.c_horizontal, "vertical" to R.string.c_vertical), Page.MONTH, R.string.g_taps, R.string.s_month_swipe)
     val monthDouble = choice("month_double", "open_day", listOf("open_day" to R.string.c_open_day, "new_event" to R.string.c_new_event, "nothing" to R.string.c_nothing), Page.MONTH, R.string.g_taps, R.string.s_month_double, level = SettingLevel.STANDARD)

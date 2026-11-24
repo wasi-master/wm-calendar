@@ -56,9 +56,10 @@ import java.util.Locale
 
 /** The weekday names over a month grid, starting on [firstDay]. */
 @Composable
-fun WeekdayHeader(firstDay: DayOfWeek, weekend: Set<DayOfWeek>, gutter: Boolean, modifier: Modifier = Modifier, narrow: Boolean = false) {
+fun WeekdayHeader(firstDay: DayOfWeek, weekend: Set<DayOfWeek>, gutter: Boolean, modifier: Modifier = Modifier, narrow: Boolean = false, highlight: DayOfWeek? = null) {
     val locale = Locale.getDefault()
-    Row(modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    val cal = LocalCalendarColors.current
+    Row(modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp)) {
         if (gutter) Box(Modifier.padding(start = 26.dp))
         for (i in 0 until 7) {
             val d = firstDay.plus(i.toLong())
@@ -67,7 +68,12 @@ fun WeekdayHeader(firstDay: DayOfWeek, weekend: Set<DayOfWeek>, gutter: Boolean,
                 Modifier.weight(1f),
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (d in weekend) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (d == highlight) FontWeight.Bold else FontWeight.Medium,
+                color = when {
+                    d == highlight -> cal.today
+                    d in weekend -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         }
     }
@@ -103,6 +109,8 @@ fun MonthPage(
     fixedSixWeeks: Boolean = false,
     /** A right click on a day: the event under the pointer, if any. */
     onSecondary: ((Instance?, LocalDate) -> Unit)? = null,
+    /** One measurer shared by every page, so day numbers and repeated titles are laid out once, not per page turn. */
+    sharedMeasurer: TextMeasurer? = null,
 ) {
     val weeks = remember(month, style.firstDay, fixedSixWeeks) { monthWeeks(month, style.firstDay, fixedSixWeeks) }
     val bars = remember(instances, weeks) { weeks.map { WeekSpanLayout.layout(instances, it) } }
@@ -111,11 +119,11 @@ fun MonthPage(
         instances.forEach { i -> for (d in i.days) m.getOrPut(d) { ArrayList() } += i }
         m
     }
-    val measurer = rememberTextMeasurer(cacheSize = 512)
+    val measurer = sharedMeasurer ?: rememberTextMeasurer(cacheSize = 512)
     val colors = MaterialTheme.colorScheme
     val cal = LocalCalendarColors.current
     val typo = MaterialTheme.typography
-    val numberStyle = typo.labelLarge
+    val numberStyle = typo.labelMedium
     val chipText = TextStyle(fontSize = style.chipTextSp.sp, fontWeight = FontWeight.Medium, lineHeight = (style.chipTextSp * 1.22f).sp)
     val gutter = style.weekNumbers != WeekNumbers.NONE
     val latest by rememberUpdatedState(Triple(weeks, bars, style))
@@ -187,9 +195,9 @@ fun MonthPage(
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     for (c in 0 until 7) {
                         val d = ws.plusDays(c.toLong())
-                        val label = describeDay(d, byDay[d].orEmpty())
+                        // Built when TalkBack asks, not on every page turn.
                         Box(Modifier.weight(1f).fillMaxSize().clearAndSetSemantics {
-                            contentDescription = label
+                            contentDescription = describeDay(d, byDay[d].orEmpty())
                             onClick { onDayTap(d); true }
                         })
                     }
@@ -203,11 +211,11 @@ fun MonthPage(
 internal class MonthGeometry(val width: Float, val height: Float, val rows: Int, val gutter: Float, density: androidx.compose.ui.unit.Density, style: GridStyle) {
     val cellW = (width - gutter) / 7f
     val rowH = height / rows
-    val numberH = with(density) { 26.dp.toPx() }
+    val numberH = with(density) { 25.dp.toPx() }
     val laneH = with(density) { (style.chipTextSp * 1.22f * style.chipLines + 5f).sp.toPx() }
-    val laneGap = with(density) { 2.dp.toPx() }
+    val laneGap = with(density) { 1.5.dp.toPx() }
     val lanes = ((rowH - numberH - laneGap) / (laneH + laneGap)).toInt().coerceAtLeast(0)
-    val inset = with(density) { 2.dp.toPx() }
+    val inset = with(density) { 1.5.dp.toPx() }
 
     fun row(y: Float) = (y / rowH).toInt().takeIf { it in 0 until rows }
     fun col(x: Float) = ((x - gutter) / cellW).toInt().takeIf { x >= gutter && it in 0..6 }
@@ -261,17 +269,17 @@ private fun DrawScope.drawWeek(
         if (!inMonth && !style.showOtherMonthDays) continue
         val x = g.gutter + c * g.cellW
         val cx = x + g.cellW / 2f
-        val cy = top + g.numberH / 2f + 1.dp.toPx()
-        val radius = 11.5.dp.toPx()
+        val cy = top + g.numberH / 2f + 0.5.dp.toPx()
+        val radius = 10.5.dp.toPx()
         val isToday = d == today
         if (isToday) drawCircle(cal.today, radius, Offset(cx, cy))
-        else if (d == selected) drawCircle(primary, radius, Offset(cx, cy), style = Stroke(1.5.dp.toPx()))
+        else if (d == selected) drawCircle(primary.copy(alpha = 0.16f), radius, Offset(cx, cy))
         val color = when {
             isToday -> cal.onToday
             !inMonth -> cal.otherMonthText
             else -> onSurface
         }
-        val t = measurer.measure(d.dayOfMonth.toString(), numberStyle.copy(color = color, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium))
+        val t = measurer.measure(d.dayOfMonth.toString(), numberStyle.copy(color = if (d == selected && !isToday) primary else color, fontWeight = if (isToday || d == selected) FontWeight.Bold else FontWeight.Medium))
         drawText(t, topLeft = Offset(cx - t.size.width / 2f, cy - t.size.height / 2f))
         marks(d)?.let { m ->
             m.alt?.takeIf { it.isNotEmpty() }?.let { alt ->
@@ -304,7 +312,7 @@ private fun DrawScope.drawWeek(
         val right = g.gutter + (b.lastCol + 1) * g.cellW - if (b.endsAfter) 0f else g.inset
         val y = g.laneTop(r, b.lane)
         val w = right - left
-        val corner = CornerRadius(style.corner.dp.toPx() * 0.7f)
+        val corner = CornerRadius(minOf(style.corner * 0.6f, 4f).dp.toPx())
         val isSpan = b.instance.allDay || b.instance.spansDays
         val chipStyle = if (isSpan && style.chipStyle == ChipStyle.DOT) ChipStyle.TINTED else style.chipStyle
         val p = if (chipStyle != style.chipStyle) chipPaint(b.instance, chipStyle, surface, onSurface, past, style.dimPast) else paint

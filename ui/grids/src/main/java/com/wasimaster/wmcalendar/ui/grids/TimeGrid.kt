@@ -11,7 +11,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -156,7 +158,8 @@ fun TimeGrid(
         val headerH = with(density) { 58.dp.toPx() }
         val laneH = with(density) { 22.dp.toPx() }
         // All-day strip: the lanes the visible days need, at most three before it scrolls into "+N".
-        val visible = state.visible
+        // Derived, so a swipe recomposes only when a day enters or leaves, not every frame.
+        val visible by remember(state) { derivedStateOf { state.visible } }
         val spanBars = remember(instances, visible.first, visible.days) {
             WeekSpanLayout.layout(instances, visible.first, visible.days + 1, spansOnly = true)
         }
@@ -168,8 +171,11 @@ fun TimeGrid(
         val hours = (style.lastHour - style.firstHour).coerceAtLeast(1)
         val contentH = hours * hourPx
         state.maxScrollY = (contentH - bodyH).coerceAtLeast(0f)
-        if (state.scrollY < 0f) state.scrollY = ((state.scrollToHour - style.firstHour) * hourPx).coerceIn(0f, state.maxScrollY)
-        state.scrollY = state.scrollY.coerceIn(0f, state.maxScrollY)
+        // Unobserved: scrolling is read in draw, and must not recompose this every frame.
+        Snapshot.withoutReadObservation {
+            if (state.scrollY < 0f) state.scrollY = ((state.scrollToHour - style.firstHour) * hourPx).coerceIn(0f, state.maxScrollY)
+            else if (state.scrollY > state.maxScrollY) state.scrollY = state.maxScrollY
+        }
 
         val geo = GridGeo(w, gutter, headerH, allDayH, bodyTop, hourPx, style.firstHour, state)
         // What is under a mouse pointer, read fresh each time: for the hand cursor and right clicks.
@@ -473,7 +479,6 @@ fun TimeGrid(
                         if (y1 > ys) drawRect(cal.offHoursTint, Offset(x, ys), Size(g.colW, y1 - ys))
                         drawRect(cal.offHoursTint, Offset(x, y2), Size(g.colW, g.yOf(style.lastHour * 60) - y2))
                     }
-                    if (d == today) drawRect(cal.today.copy(alpha = 0.035f), Offset(x, bodyTop), Size(g.colW, size.height))
                     drawLine(cal.gridLine, Offset(x, bodyTop), Offset(x, size.height), 1f)
                 }
                 val subAlpha = ((hourPx / density.density - 48f) / 60f).coerceIn(0f, 1f)
@@ -563,7 +568,10 @@ fun TimeGrid(
                 }
                 if (style.showNowLine) {
                     val ny = g.yOf(now.hour * 60 + now.minute)
-                    val t = measurer.measure(clock(now.hour * 60 + now.minute, style.use24h), label.copy(color = cal.onToday, fontWeight = FontWeight.Bold))
+                    // No AM/PM here: the hour labels around it say which half of the day it is, and the pill fits the gutter.
+                    val h12 = if (now.hour % 12 == 0) 12 else now.hour % 12
+                    val nowText = if (style.use24h) clock(now.hour * 60 + now.minute, true) else "%d:%02d".format(h12, now.minute)
+                    val t = measurer.measure(nowText, label.copy(color = cal.onToday, fontWeight = FontWeight.Bold))
                     val pad = 3.dp.toPx()
                     val right = (if (secondZone != null) g.gutter / 2f else g.gutter) - 2.dp.toPx()
                     drawRoundRect(cal.today, Offset(right - t.size.width - pad * 2, ny - t.size.height / 2f - 1), Size(t.size.width + pad * 2, t.size.height + 2f), CornerRadius(t.size.height.toFloat()))
@@ -685,7 +693,7 @@ private fun DrawScope.drawBlock(
     if (bottom < g.bodyTop || top > size.height || right <= left) return
     val past = p.instance.endLocal < now
     val paint = chipPaint(p.instance, style.chipStyle, surface, onSurface, past, style.dimPast)
-    val corner = CornerRadius(style.corner.dp.toPx())
+    val corner = CornerRadius(minOf(style.corner * 0.75f, 6f).dp.toPx())
     val w = right - left
     val hgt = (bottom - top).coerceAtLeast(2f)
     if (ghost) {
