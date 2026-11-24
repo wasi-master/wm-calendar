@@ -5,6 +5,11 @@
     which Glance draws with no XML of its own: keep the two in step when either changes. Sizes
     assume the default 13 sp text.
 -->
+<!--
+    Rows have fixed heights: Glance's list lets a row that does not fit run past the bottom and be
+    cut off there, while a LinearLayout would squeeze it. The heights are those the rows take at
+    the default text size.
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -57,7 +62,7 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="44dp"
         android:background="@drawable/widget_preview_round"
         android:backgroundTint="@color/widget_preview_event_blue"
         android:orientation="vertical"
@@ -68,6 +73,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
+            android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_preview_standup"
             android:textColor="@color/widget_preview_on_event"
@@ -81,6 +87,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/widget_preview_standup_time"
                 android:textColor="@color/widget_preview_on_event_mid"
@@ -89,6 +96,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/widget_preview_standup_place"
                 android:textColor="@color/widget_preview_on_event_mid"
@@ -98,7 +106,7 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="44dp"
         android:layout_marginTop="4dp"
         android:background="@drawable/widget_preview_round"
         android:backgroundTint="@color/widget_preview_event_green"
@@ -110,6 +118,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
+            android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_preview_lunch"
             android:textColor="@color/widget_preview_on_event"
@@ -123,6 +132,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/widget_preview_lunch_time"
                 android:textColor="@color/widget_preview_on_event_mid"
@@ -131,6 +141,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/widget_preview_lunch_place"
                 android:textColor="@color/widget_preview_on_event_mid"

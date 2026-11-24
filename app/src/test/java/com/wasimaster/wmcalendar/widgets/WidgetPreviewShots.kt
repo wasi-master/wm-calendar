@@ -7,10 +7,12 @@ import android.appwidget.AppWidgetProvider
 import android.graphics.Color
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RemoteViews
+import android.widget.TextView
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -33,6 +35,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -141,6 +144,7 @@ class WidgetPreviewShots {
             // Applied through RemoteViews, so a view class the launcher would refuse fails here too.
             val preview = RemoteViews(app.packageName, s.layout).apply(activity, FrameLayout(activity))
             capture(activity, preview, w, h, "widget-${s.name}-preview-layout")
+            File("build/outputs/roborazzi/widget-${s.name}-preview-layout.json").writeText(geometry(preview))
 
             val image = ImageView(activity).apply { setImageDrawable(ContextCompat.getDrawable(activity, s.image)) }
             capture(activity, image, w, h, "widget-${s.name}-preview-image")
@@ -154,6 +158,43 @@ class WidgetPreviewShots {
         manager.updateAppWidget(bigId, big)
         idle()
         capture(activity, shadow.getViewFor(bigId), (320 * density).toInt(), (460 * density).toInt(), "widget-month-large-placed")
+    }
+
+    /**
+     * The laid-out preview, view by view in the XML's order: bounds in dp and, for text, each
+     * line as drawn (ellipsis included) with its start and baseline. tools/widget_preview_images.py
+     * turns this into the preview images, so they match the preview layout.
+     */
+    private fun geometry(root: View): String {
+        val d = root.resources.displayMetrics.density
+        val out = StringBuilder("[")
+        val at = IntArray(2)
+        val origin = IntArray(2).also { root.getLocationInWindow(it) }
+        fun num(px: Float) = "%.2f".format(Locale.ROOT, px / d)
+        fun walk(v: View) {
+            v.getLocationInWindow(at)
+            val x = (at[0] - origin[0]).toFloat()
+            val y = (at[1] - origin[1]).toFloat()
+            if (out.length > 1) out.append(",")
+            out.append("{\"x\":${num(x)},\"y\":${num(y)},\"w\":${num(v.width.toFloat())},\"h\":${num(v.height.toFloat())}")
+            if (v is TextView && v.layout != null) {
+                val l = v.layout
+                out.append(",\"size\":${num(v.textSize)},\"lines\":[")
+                for (n in 0 until l.lineCount) {
+                    var text = v.text.subSequence(l.getLineStart(n), l.getLineEnd(n)).toString().trimEnd('\n')
+                    if (l.getEllipsisCount(n) > 0) text = text.substring(0, l.getEllipsisStart(n)) + "…"
+                    if (n > 0) out.append(",")
+                    val left = x + v.totalPaddingLeft + l.getLineLeft(n)
+                    val base = y + v.totalPaddingTop + l.getLineBaseline(n)
+                    out.append("{\"text\":\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\",\"x\":${num(left)},\"base\":${num(base)}}")
+                }
+                out.append("]")
+            }
+            out.append("}")
+            if (v is ViewGroup) for (k in 0 until v.childCount) walk(v.getChildAt(k))
+        }
+        walk(root)
+        return out.append("]").toString()
     }
 
     private fun capture(activity: Activity, view: View, w: Int, h: Int, name: String) {

@@ -39,6 +39,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/widget_preview_countdown_left"
                 android:textColor="@color/widget_preview_text_mid"
