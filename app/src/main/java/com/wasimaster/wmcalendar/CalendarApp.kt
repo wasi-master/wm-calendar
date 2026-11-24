@@ -40,10 +40,12 @@ class CalendarApp : Application() {
                 snoozeMinutes = listOf(prefs[S.snoozeFirst], prefs[S.snoozeSecond]).distinct(),
                 detailsWhenLocked = prefs[S.lockDetails],
                 alarmClockForAll = prefs[S.alarmClockAll],
+                extras = { c, a -> com.wasimaster.wmcalendar.smart.Plans.notes(c, a) },
             )
         }
         scope.launch(Dispatchers.IO) {
             val store = Wiring.store(this@CalendarApp)
+            store.ledger.extra = { list, from, to, zone -> com.wasimaster.wmcalendar.smart.Plans.extra(this@CalendarApp, list, from, to, zone) }
             store.ensureStarterCalendar(getString(R.string.starter_account), getString(R.string.starter_calendar), 0xFF1E5BC6.toInt())
             runCatching { Reminders.rearm(this@CalendarApp, "start") }
             Reminders.scheduleAudit(this@CalendarApp)
@@ -62,8 +64,20 @@ class CalendarApp : Application() {
             // Every change to events re-plans reminders and goes out to the phone's calendars,
             // once the burst of a drag or an import settles.
             var pushedUpTo = store.lastJournalId()
+            // Leaving and waking reminders follow their settings as soon as they change.
+            launch {
+                androidx.compose.runtime.snapshotFlow {
+                    listOf(prefs[S.leaveBy], prefs[S.wake], prefs[S.wakeLead], prefs[S.wakeLatest], prefs[S.wakeDays], prefs[S.travelMode], prefs[S.travelBuffer],
+                        prefs[S.homePlace], prefs[S.placeLookup], prefs[S.venueWeather])
+                }.drop(1).debounce(800).collect {
+                    runCatching { Reminders.rearm(this@CalendarApp, "settings") }
+                    com.wasimaster.wmcalendar.smart.Ahead.soon(this@CalendarApp)
+                }
+            }
+            com.wasimaster.wmcalendar.smart.Ahead.soon(this@CalendarApp)
             store.changes.drop(1).debounce(1200).collect {
                 runCatching { Reminders.rearm(this@CalendarApp, "change") }
+                com.wasimaster.wmcalendar.smart.Ahead.soon(this@CalendarApp)
                 runCatching { Phone.run(this@CalendarApp) }
                 com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(this@CalendarApp)
                 // Edits made here go up to CalDAV at once; a sync's own writes do not start another.
@@ -82,6 +96,9 @@ object Wiring {
 
     /** An event a notification asked to open: the item and its occurrence's wall time. */
     val pendingOpen = MutableStateFlow<Pair<Long, LocalDateTime?>?>(null)
+
+    /** A picture shared to the app, for quick add to have read. */
+    val pendingPicture = MutableStateFlow<android.net.Uri?>(null)
 
     /** A calendar file or backup another app asked to open. */
     val pendingImport = MutableStateFlow<android.net.Uri?>(null)

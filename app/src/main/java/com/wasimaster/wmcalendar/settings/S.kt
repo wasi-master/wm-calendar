@@ -308,6 +308,63 @@ object S : SettingsRegistry() {
     val patterns = toggle("patterns", false, Page.ACCESSIBILITY, R.string.g_seeing, R.string.s_patterns, R.string.s_patterns_sum)
     val describeFull = toggle("describe_full", false, Page.ACCESSIBILITY, R.string.g_seeing, R.string.s_describe_full, R.string.s_describe_full_sum, level = SettingLevel.STANDARD)
 
+    // ---- Help that reads the calendar ----
+    // Day and week: dragging a run of events, the usual week, where moved events were.
+    val rippleAsk = toggle("ripple_ask", true, Page.DAY, R.string.g_drag, R.string.s_ripple_ask, R.string.s_ripple_ask_sum, level = SettingLevel.STANDARD)
+    val rippleAuto = toggle("ripple_auto", false, Page.DAY, R.string.g_drag, R.string.s_ripple_auto, R.string.s_ripple_auto_sum, level = SettingLevel.ADVANCED)
+    val rippleGap = stepper("ripple_gap", 5, listOf(0, 5, 10, 15, 30), Page.DAY, R.string.g_drag, R.string.s_ripple_gap, R.string.s_ripple_gap_sum, level = SettingLevel.ADVANCED,
+        visibleWhen = { this[rippleAsk] || this[rippleAuto] }) { "$it min" }
+    val usualWeek = toggle("usual_week", false, Page.DAY, R.string.g_layout, R.string.s_usual_week, R.string.s_usual_week_sum, level = SettingLevel.STANDARD)
+    val usualWeeks = stepper("usual_weeks", 8, listOf(4, 8, 12, 26), Page.DAY, R.string.g_layout, R.string.s_usual_weeks, level = SettingLevel.ADVANCED, visibleWhen = { this[usualWeek] }) { "$it" }
+    val ghosts = toggle("ghosts", true, Page.DAY, R.string.g_layout, R.string.s_ghosts, R.string.s_ghosts_sum, level = SettingLevel.STANDARD)
+
+    // While you were away.
+    val awayStrip = toggle("away_strip", true, Page.GENERAL, R.string.g_away, R.string.s_away, R.string.s_away_sum)
+    val awaySeen = add(Setting("away_seen", "", Codecs.word(null), Page.GENERAL.route, R.string.g_away, R.string.s_away, control = Control.Custom, portability = Portability.DEVICE))
+    val searchDates = toggle("search_dates", true, Page.GENERAL, R.string.g_away, R.string.s_search_dates, R.string.s_search_dates_sum, level = SettingLevel.STANDARD)
+
+    // Repeating events.
+    val driftHints = toggle("drift_hints", true, Page.EDITING, R.string.g_series, R.string.s_drift, R.string.s_drift_sum, level = SettingLevel.STANDARD)
+    val skipHints = toggle("skip_hints", true, Page.EDITING, R.string.g_series, R.string.s_skip, R.string.s_skip_sum, level = SettingLevel.STANDARD)
+    val skipRun = stepper("skip_run", 6, listOf(3, 4, 6, 8, 10), Page.EDITING, R.string.g_series, R.string.s_skip_run, level = SettingLevel.ADVANCED, visibleWhen = { this[skipHints] }) { "$it" }
+
+    // Invitations from other zones.
+    val inviteZones = toggle("invite_zones", true, Page.EDITING, R.string.g_invites, R.string.s_invite_zones, R.string.s_invite_zones_sum, level = SettingLevel.STANDARD)
+    val nightFrom = stepper("night_from", 22 * 60, (18 * 60..24 * 60 step 30).toList(), Page.EDITING, R.string.g_invites, R.string.s_night_from, level = SettingLevel.ADVANCED, visibleWhen = { this[inviteZones] }) { minuteLabel(it % 1440) }
+    val nightTo = stepper("night_to", 7 * 60, (4 * 60..10 * 60 step 30).toList(), Page.EDITING, R.string.g_invites, R.string.s_night_to, level = SettingLevel.ADVANCED, visibleWhen = { this[inviteZones] }) { minuteLabel(it) }
+
+    // Free times to send.
+    val freeScreen = add(Setting("free_screen", "", Codecs.word(null), Page.EDITING.route, R.string.g_free, R.string.free_title, R.string.free_row_sum, control = Control.Custom, portability = Portability.DEVICE))
+    val freeDays = stepper("free_days", 5, listOf(1, 2, 3, 5, 7, 10, 14), Page.EDITING, R.string.g_free, R.string.s_free_days) { "$it" }
+    val freeLength = stepper("free_length", 30, listOf(15, 30, 45, 60, 90, 120), Page.EDITING, R.string.g_free, R.string.s_free_length) { "$it min" }
+    val freeZone = add(Setting("free_zone", "", Codecs.word(null), Page.EDITING.route, R.string.g_free, R.string.s_free_zone, control = Control.Custom, portability = Portability.DEVICE))
+
+    // Pictures read by WM Keyboard.
+    val pictureRead = toggle("picture_read", true, Page.EDITING, R.string.g_quick, R.string.s_picture, R.string.s_picture_sum, level = SettingLevel.STANDARD)
+
+    // Reminders that know more.
+    val joinButtons = toggle("join_buttons", true, Page.NOTIFICATIONS, R.string.g_reminder_more, R.string.s_join, R.string.s_join_sum)
+    val lateButton = toggle("late_button", true, Page.NOTIFICATIONS, R.string.g_reminder_more, R.string.s_late, R.string.s_late_sum)
+    val lateMinutes = stepper("late_minutes", 10, listOf(5, 10, 15, 20, 30, 45), Page.NOTIFICATIONS, R.string.g_reminder_more, R.string.s_late_minutes, visibleWhen = { this[lateButton] }) { "$it min" }
+    val venueWeather = toggle("venue_weather", false, Page.NOTIFICATIONS, R.string.g_reminder_more, R.string.s_venue_weather, R.string.s_venue_weather_sum,
+        visibleWhen = { !com.wasimaster.wmcalendar.BuildConfig.OFFLINE })
+
+    // Leaving on time.
+    val leaveBy = toggle("leave_by", false, Page.NOTIFICATIONS, R.string.g_leave, R.string.s_leave, R.string.s_leave_sum)
+    val travelMode = choice("travel_mode", "CAR", listOf("WALK" to R.string.c_walk, "BIKE" to R.string.c_bike, "TRANSIT" to R.string.c_transit, "CAR" to R.string.c_car),
+        Page.NOTIFICATIONS, R.string.g_leave, R.string.s_travel_mode, visibleWhen = { this[leaveBy] })
+    val travelBuffer = stepper("travel_buffer", 10, listOf(0, 5, 10, 15, 20, 30), Page.NOTIFICATIONS, R.string.g_leave, R.string.s_travel_buffer, visibleWhen = { this[leaveBy] }) { "$it min" }
+    val homePlace = add(Setting("home_place", "", Codecs.word(null), Page.NOTIFICATIONS.route, R.string.g_leave, R.string.s_home_place, R.string.s_home_place_sum,
+        control = Control.Custom, portability = Portability.DEVICE, visibleWhen = { this[leaveBy] }))
+    val placeLookup = toggle("place_lookup", false, Page.NOTIFICATIONS, R.string.g_leave, R.string.s_place_lookup, R.string.s_place_lookup_sum,
+        visibleWhen = { (this[leaveBy] || this[venueWeather]) && !com.wasimaster.wmcalendar.BuildConfig.OFFLINE })
+
+    // Waking up for the first event.
+    val wake = toggle("wake", false, Page.NOTIFICATIONS, R.string.g_wake, R.string.s_wake, R.string.s_wake_sum)
+    val wakeLead = stepper("wake_lead", 90, listOf(30, 45, 60, 75, 90, 105, 120, 150, 180), Page.NOTIFICATIONS, R.string.g_wake, R.string.s_wake_lead, visibleWhen = { this[wake] }) { "$it min" }
+    val wakeLatest = stepper("wake_latest", 600, (300..720 step 30).toList(), Page.NOTIFICATIONS, R.string.g_wake, R.string.s_wake_latest, R.string.s_wake_latest_sum, visibleWhen = { this[wake] }) { minuteLabel(it) }
+    val wakeDays = choice("wake_days", "all", listOf("all" to R.string.c_every_day, "work" to R.string.c_workdays), Page.NOTIFICATIONS, R.string.g_wake, R.string.s_wake_days, visibleWhen = { this[wake] })
+
     // ---- About ----
     val depth = choice("settings_depth", "STANDARD", listOf("SIMPLE" to R.string.depth_simple, "STANDARD" to R.string.depth_standard, "EVERYTHING" to R.string.depth_everything), Page.ABOUT, R.string.g_settings, R.string.s_depth)
 }

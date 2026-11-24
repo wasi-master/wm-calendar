@@ -32,16 +32,16 @@ import kotlinx.coroutines.launch
 
 /** The weather's place, found by name: the phone's location is never asked for. */
 @Composable
-fun PlaceRow() {
+fun PlaceRow(setting: com.wasimaster.wmcalendar.prefs.Setting<String> = S.weatherPlace, titleRes: Int = R.string.s_weather_place) {
     val host = LocalHost.current
     val p = host.prefs
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
-    val place = Place.decode(p[S.weatherPlace])
+    val place = Place.decode(p[setting])
     WmRow(
-        title = stringResource(R.string.s_weather_place),
+        title = stringResource(titleRes),
         subtitle = place?.let { it.name + if (it.detail.isNotEmpty()) ", " + it.detail else "" } ?: stringResource(R.string.weather_place_none),
-        highlightKey = R.string.s_weather_place,
+        highlightKey = titleRes,
         onClick = { open = true },
     )
     if (!open) return
@@ -55,7 +55,7 @@ fun PlaceRow() {
     }
     AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text(stringResource(R.string.s_weather_place)) },
+        title = { Text(stringResource(titleRes)) },
         text = {
             Column {
                 OutlinedTextField(
@@ -66,9 +66,9 @@ fun PlaceRow() {
                 LazyColumn(Modifier.heightIn(max = 320.dp).padding(top = 8.dp)) {
                     items(results) { r ->
                         Column(Modifier.fillMaxWidth().clickable {
-                            p[S.weatherPlace] = r.encode()
+                            p[setting] = r.encode()
                             open = false
-                            scope.launch { Weather.refreshIfStale(host.context, force = true) }
+                            if (setting == S.weatherPlace) scope.launch { Weather.refreshIfStale(host.context, force = true) }
                         }.padding(vertical = 10.dp)) {
                             Text(r.name, style = MaterialTheme.typography.bodyLarge)
                             Text(r.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

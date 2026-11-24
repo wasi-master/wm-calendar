@@ -88,7 +88,8 @@ fun DialView(day: LocalDate, onDay: (LocalDate) -> Unit, onOpen: (Instance) -> U
     val motion = LocalMotion.current
     val cal = LocalCalendarColors.current
     val range = remember(day) { DayRange.of(day) }
-    val list by remember(range, host.zone) { host.store.instances(range, host.zone) }.collectAsState(initial = emptyList())
+    val past = LocalPast.current
+    val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = emptyList())
     val arcs = remember(list, day) { arcsOf(list, day) }
     val allDay = list.filter { it.allDay }
     val use24 = Looks.use24h(context, host.prefs)

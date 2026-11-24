@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.wasimaster.wmcalendar.R
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.settings.Looks
+import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.ui.LocalHost
 import com.wasimaster.wmcalendar.ui.editor.timeRange
 import com.wasimaster.wmkeyboard.core.icons.symbols.automirrored.outlined.ArrowBack
@@ -63,7 +64,23 @@ fun SearchScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit) {
         delay(150)
         settled = q
     }
-    val results by remember(settled, host.zone) { host.store.search(settled, host.zone) }.collectAsState(initial = emptyList())
+    // "dentist last year": the days come out of the words, the rest is searched for in them.
+    val read = remember(settled, host.today, host.prefs[S.searchDates]) {
+        if (!host.prefs[S.searchDates]) com.wasimaster.wmcalendar.engine.SearchQuery.Read(settled, null)
+        else com.wasimaster.wmcalendar.engine.SearchQuery.read(settled, host.today, Looks.firstDay(host.prefs)).let { r ->
+            if (r.range != null) r else {
+                // An exact date in the person's language: "3 March", "12/04/2026".
+                val p = runCatching { com.wasimaster.wmsuite.whenparse.When.parseAny(settled, host.now, java.util.Locale.getDefault().language) }.getOrNull()
+                val d = p?.date?.takeIf { p.time == null && p.spans.isNotEmpty() }
+                if (d == null) r else com.wasimaster.wmcalendar.engine.SearchQuery.Read(p.title, com.wasimaster.wmcalendar.engine.DayRange.of(d))
+            }
+        }
+    }
+    val changed = host.store.changes.collectAsState().value
+    val results by androidx.compose.runtime.produceState(emptyList<Instance>(), read, host.zone, changed) {
+        value = if (read.range == null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.runSearch(read.words, host.zone) }
+        else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.runSearch(read, host.zone) }
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -75,6 +92,12 @@ fun SearchScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit) {
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 shape = RoundedCornerShape(28.dp),
             )
+        }
+        val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+        read.range?.let { r ->
+            val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", locale)
+            val words = if (r.first == r.last) r.first.format(fmt) else r.first.format(fmt) + " – " + r.last.format(fmt)
+            androidx.compose.material3.AssistChip(onClick = {}, label = { Text(stringResource(R.string.search_in, words)) }, modifier = Modifier.padding(horizontal = 20.dp))
         }
         if (settled.isNotBlank() && results.isEmpty()) {
             Text(stringResource(R.string.search_none, settled), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

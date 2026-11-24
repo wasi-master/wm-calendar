@@ -98,7 +98,21 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- A screenshot or photo of a poster or ticket: WM Keyboard reads it, quick add takes the text. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
+        <!-- "Running late" from a reminder; no window of its own. -->
+        <activity
+            android:name=".smart.LateActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- For WM suite apps (WM Keyboard): answered only to apps signed with the same key. -->
         <provider android:name=".bridge.KeyboardProvider" android:authorities="com.wasimaster.wmcalendar.keyboard" android:exported="true" />
         <!-- For any other app, once the person allows it under Settings, Other apps. -->

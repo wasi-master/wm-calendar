@@ -82,6 +82,7 @@ import com.wasimaster.wmcalendar.ui.LocalHost
 import com.wasimaster.wmkeyboard.core.icons.symbols.automirrored.outlined.ArrowBack
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.BookmarkAdd
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Mic
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.DocumentScanner
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Psychology
 import com.wasimaster.wmsuite.calendar.RRuleCodec
 import com.wasimaster.wmsuite.whenparse.Options
@@ -220,6 +221,39 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
             onError = { listening = null; host.say(context.getString(R.string.quick_mic_failed)) })
     }
 
+    // A picture to read: shared from another app, or picked here. WM Keyboard reads it on the phone.
+    var readingPicture by remember { mutableStateOf(false) }
+    val res = androidx.compose.ui.platform.LocalResources.current
+    fun readPicture(uri: android.net.Uri) {
+        readingPicture = true
+        scope.launch {
+            val a = com.wasimaster.wmcalendar.bridge.KeyboardPictures.read(context, uri)
+            readingPicture = false
+            if (a.state == com.wasimaster.wmcalendar.bridge.KeyboardPictures.State.OK) {
+                // Pictures hold many lines; the parser reads one line of words best.
+                val text = a.text.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").take(500)
+                field = TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
+                useAi = false; ai = null
+            } else host.say(res.getString(when (a.state) {
+                com.wasimaster.wmcalendar.bridge.KeyboardPictures.State.MISSING -> R.string.picture_missing
+                com.wasimaster.wmcalendar.bridge.KeyboardPictures.State.UNTRUSTED -> R.string.picture_untrusted
+                com.wasimaster.wmcalendar.bridge.KeyboardPictures.State.OLD -> R.string.picture_old
+                com.wasimaster.wmcalendar.bridge.KeyboardPictures.State.OFF -> R.string.picture_off
+                com.wasimaster.wmcalendar.bridge.KeyboardPictures.State.NOTHING -> R.string.picture_nothing
+                else -> R.string.picture_failed
+            }))
+        }
+    }
+    val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let(::readPicture) }
+    LaunchedEffect(Unit) {
+        com.wasimaster.wmcalendar.Wiring.pendingPicture.collect { uri ->
+            if (uri != null) {
+                com.wasimaster.wmcalendar.Wiring.pendingPicture.value = null
+                if (p[S.pictureRead]) readPicture(uri)
+            }
+        }
+    }
+
     fun item(): Item? {
         val r = reading
         val start = r.start ?: return null
@@ -251,6 +285,10 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
             title = { Text(stringResource(R.string.quick_title)) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back)) } },
             actions = {
+                if (p[S.pictureRead]) IconButton(enabled = !readingPicture, onClick = { pickPicture.launch("image/*") }) {
+                    if (readingPicture) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Outlined.DocumentScanner, stringResource(R.string.picture_read), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (Voice.available(context)) IconButton(onClick = { listen() }) {
                     Icon(Icons.Outlined.Mic, stringResource(R.string.quick_speak), tint = if (listening != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }

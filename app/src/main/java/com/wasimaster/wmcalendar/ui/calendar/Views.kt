@@ -183,7 +183,8 @@ fun MonthView(
             val month = monthAt(index)
             val weeks = monthWeeks(month, style.firstDay, p[S.sixWeeks])
             val range = DayRange(weeks.first(), weeks.last().plusDays(6))
-            val list by remember(range, host.zone) { host.store.instances(range, host.zone) }.collectAsState(initial = emptyList())
+            val past = LocalPast.current
+            val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = emptyList())
             val marks = rememberMarks(range)
             val menu = LocalCalendarMenu.current
             MonthPage(
@@ -236,6 +237,8 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
     val scope = rememberCoroutineScope()
     var list by remember { mutableStateOf(emptyList<Instance>()) }
     var window by remember { mutableStateOf(state.visible) }
+    val context = androidx.compose.ui.platform.LocalResources.current
+    val past = LocalPast.current
     // The loaded window moves in whole weeks, so a swipe within it reloads nothing.
     LaunchedEffect(state) {
         snapshotFlow {
@@ -245,13 +248,20 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
             DayRange(a, b)
         }.distinctUntilChanged().collect { window = it }
     }
-    LaunchedEffect(window, host.zone) { host.store.instances(window, host.zone).collect { list = it } }
+    LaunchedEffect(window, host.zone, past) { instancesOf(host, window, past).collect { list = it } }
     var pending by remember { mutableStateOf<PendingChange?>(null) }
     val marks = rememberMarks(window)
 
+    var rippleOffer by remember { mutableStateOf<Pair<List<Instance>, Duration>?>(null) }
     fun apply(change: PendingChange, scope_: EditScope) {
+        val after = rippleOffer
+        rippleOffer = null
         scope.launch {
-            host.offerUndo(host.store.edit(change.instance.masterId, change.instance.key.occurrence, change.edited, scope_))
+            val token = host.store.edit(change.instance.masterId, change.instance.key.occurrence, change.edited, scope_)
+            if (after == null || after.second.isZero) host.offerUndo(token)
+            else host.offer(context.getString(R.string.ripple_offer, after.first.size), context.getString(R.string.ripple_move)) {
+                host.store.shiftAll(after.first.map { it.masterId to it.key.occurrence }, after.second, context.getString(R.string.ripple_label, after.first.size))
+            }
         }
     }
 
@@ -267,7 +277,41 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
         }
     }
 
+    // Where events stood before something else moved them, for a day afterwards.
+    val changed = host.store.changes.collectAsState().value
+    val ghosts by androidx.compose.runtime.produceState(emptyList<com.wasimaster.wmcalendar.ui.grids.GhostBlock>(), changed, host.zone, p[S.ghosts], past) {
+        value = if (!p[S.ghosts] || past != null) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ghostsOf(host) }
+    }
+    // The usual week, learned from the weeks before this one.
+    val usual by androidx.compose.runtime.produceState<List<FloatArray>?>(null, p[S.usualWeek], p[S.usualWeeks], host.today) {
+        value = if (!p[S.usualWeek]) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { usualWeek(host, p[S.usualWeeks]) }
+    }
+
+    /** The events right after [i] on its day, before it moved: the ones a ripple carries. */
+    fun runAfter(i: Instance): List<Instance> {
+        if (i.allDay) return emptyList()
+        val mine = host.store.senderPolicy.mine
+        return com.wasimaster.wmcalendar.engine.Ripple.chain(list.filter { it.startDay == i.startDay }, i, Duration.ofMinutes(p[S.rippleGap].toLong())) {
+            com.wasimaster.wmcalendar.engine.Ripple.ownAndWritable(it, mine)
+        }
+    }
+
+    /** Moves [i] and the run after it by the same amount, as one change. */
+    fun ripple(i: Instance, day: LocalDate, startMin: Int, chain: List<Instance>) {
+        val by = Duration.between(i.startLocal, day.atStartOfDay().plusMinutes(startMin.toLong()))
+        scope.launch {
+            host.store.shiftAll((listOf(i) + chain).map { it.masterId to it.key.occurrence }, by, context.getString(R.string.ripple_label, chain.size + 1))?.let(host::offerUndo)
+        }
+    }
+
     TimeGrid(
+        ghosts = ghosts,
+        usual = usual,
+        onShiftMove = { i, day, startMin, toAllDay ->
+            val chain = runAfter(i)
+            if (toAllDay || i.allDay || chain.isEmpty() || past != null) return@TimeGrid
+            ripple(i, day, startMin, chain)
+        },
         onSecondary = LocalCalendarMenu.current,
         state = state,
         instances = list,
@@ -278,11 +322,18 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
         onEventTap = onOpen,
         onSlotTap = { },
         onCreate = { day, s, e, allDay ->
-            onEdit(EditorTarget.New(day.atStartOfDay().plusMinutes(s.toLong()), day.atStartOfDay().plusMinutes(e.toLong()), allDay))
+            if (past == null) onEdit(EditorTarget.New(day.atStartOfDay().plusMinutes(s.toLong()), day.atStartOfDay().plusMinutes(e.toLong()), allDay))
         },
         onCopy = { i, day, startMin, toAllDay -> copyTo(host, i, day, startMin, toAllDay) },
         onMove = { i, day, startMin, toAllDay ->
             if (p[S.dragCopies]) { copyTo(host, i, day, startMin, toAllDay); return@TimeGrid }
+            val chain = if (toAllDay || i.allDay) emptyList() else runAfter(i)
+            if (chain.isNotEmpty() && p[S.rippleAuto]) { ripple(i, day, startMin, chain); return@TimeGrid }
+            if (chain.isNotEmpty() && p[S.rippleAsk]) {
+                // Offered once the move is made: the run follows by the same amount.
+                val by = Duration.between(i.startLocal, day.atStartOfDay().plusMinutes(startMin.toLong()))
+                rippleOffer = chain to by
+            }
             propose(i) { item ->
                 if (toAllDay) {
                     item.copy(start = TimeSpec.AllDay(day), end = TimeSpec.AllDay(day.plusDays(maxOf(1, if (item.isAllDay) Duration.between(item.start.local, item.end.local).toDays() else 1))))
@@ -301,7 +352,7 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
             }
         },
         onDayHeaderTap = onHeader,
-        dragLocked = p[S.dragLock],
+        dragLocked = p[S.dragLock] || past != null,
         defaultLength = p[S.defaultLength],
         tapEmptyCreates = p[S.tapEmpty] == "new_event",
         modifier = Modifier.fillMaxSize(),
@@ -316,7 +367,7 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
                 pending = null
                 apply(change, s)
             },
-            onCancel = { pending = null },
+            onCancel = { pending = null; rippleOffer = null },
         )
     }
 }
@@ -333,7 +384,8 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
     val context = LocalContext.current
     val use24 = Looks.use24h(context, p)
     var range by remember { mutableStateOf(DayRange(anchor.minusDays(14), anchor.plusDays(120))) }
-    val list by remember(range, host.zone) { host.store.instances(range, host.zone) }.collectAsState(initial = null)
+    val past = LocalPast.current
+    val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = null)
     val days = remember(list, p[S.agendaEmpty]) {
         val byDay = sortedMapOf<LocalDate, MutableList<Instance>>()
         list.orEmpty().forEach { i -> for (d in i.days) if (d in range) byDay.getOrPut(d) { ArrayList() } += i }
@@ -476,4 +528,38 @@ fun copyTo(host: com.wasimaster.wmcalendar.ui.AppHost, i: Instance, day: LocalDa
         id = 0, uid = "", masterId = null, recurrenceId = null, rules = emptyList(), rdates = emptyList(), exdates = emptyList(),
         attendees = emptyList(), organizer = null, start = start, end = end, extra = item.extra.filterKeys { k -> bound.none { k.startsWith(it) } },
     ), "you").second
+}
+
+/**
+ * Which change the calendar is being looked at from before, while looking back; null for now.
+ * Every view reads its events through [instancesOf], so all of them show the past alike.
+ */
+val LocalPast = androidx.compose.runtime.compositionLocalOf<Long?> { null }
+
+/** The occurrences of [range]: as they are, or as they were before change [past]. */
+fun instancesOf(host: com.wasimaster.wmcalendar.ui.AppHost, range: DayRange, past: Long?): kotlinx.coroutines.flow.Flow<List<Instance>> =
+    if (past == null) host.store.instances(range, host.zone)
+    else kotlinx.coroutines.flow.flow { emit(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.instancesBefore(past, range, host.zone) }) }
+
+/** Dashed outlines for events that a sync, an import or an invitation moved in the last day. */
+fun ghostsOf(host: com.wasimaster.wmcalendar.ui.AppHost): List<com.wasimaster.wmcalendar.ui.grids.GhostBlock> {
+    val since = java.time.Instant.now().minus(Duration.ofDays(1))
+    val colls = host.store.collections.value.associateBy { it.id }
+    return com.wasimaster.wmcalendar.engine.Changes.summarize(host.store.changesSince(since)).mapNotNull { c ->
+        val (s, e) = c.was ?: return@mapNotNull null
+        if (s.isAllDay) return@mapNotNull null
+        val a = s.localIn(host.zone)
+        val b = e.localIn(host.zone)
+        val color = c.after?.color ?: colls[c.after?.collectionId]?.shownColor ?: return@mapNotNull null
+        val end = if (b.toLocalDate() == a.toLocalDate()) b.hour * 60 + b.minute else 24 * 60
+        com.wasimaster.wmcalendar.ui.grids.GhostBlock(a.toLocalDate(), a.hour * 60 + a.minute, end, color)
+    }
+}
+
+/** How busy each hour of the week usually is, from the [weeks] before this one: 0 to 1. */
+fun usualWeek(host: com.wasimaster.wmcalendar.ui.AppHost, weeks: Int): List<FloatArray> {
+    val end = host.today.minusDays(1)
+    val range = DayRange(end.minusWeeks(weeks.toLong()).plusDays(1), end)
+    val r = com.wasimaster.wmcalendar.engine.Insights.report(host.store.queryInstances(range, host.zone), range)
+    return r.heat.map { row -> FloatArray(24) { h -> (row[h] / (weeks * 60f)).coerceIn(0f, 1f) } }
 }

@@ -55,6 +55,8 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.LocationOn
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Public
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.QueryStats
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Mail
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Event
+import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.History
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Schedule
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.HourglassEmpty
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.LocalFireDepartment
@@ -210,6 +212,14 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
 
     // A wide window keeps the side menu open beside the calendar and opens events in a pane.
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 840
+    // Looking back through the journal: which change the calendar is shown from before.
+    var lookBack by rememberSaveable { mutableStateOf(false) }
+    var pastIndex by rememberSaveable { mutableStateOf(0) }
+    val moments by androidx.compose.runtime.produceState(emptyList<com.wasimaster.wmcalendar.data.CalendarStore.Moment>(), lookBack) {
+        value = if (!lookBack) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.moments() }
+    }
+    val pastGroup = if (lookBack) moments.getOrNull(pastIndex)?.group else null
+    val openHere: (String) -> Unit = { r -> if (r == "lookback") { pastIndex = 0; lookBack = true } else open(r) }
     val calendarsNow by host.store.collections.collectAsState()
     val keyFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     var palette by remember { mutableStateOf(false) }
@@ -269,7 +279,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             "calendars" to R.string.calendars, "health" to R.string.health_title, "sync" to R.string.sync_title,
             "theme" to R.string.studio_title, "keys" to R.string.keys_title,
             "insights" to R.string.insights_title, "zones" to R.string.zones_title, "places" to R.string.places_title,
-        )) fixed += Command(context.getString(label)) { open(route) }
+            "free" to R.string.free_title, "lookback" to R.string.past_title,
+        )) fixed += Command(context.getString(label)) { openHere(route) }
         for (pg in com.wasimaster.wmcalendar.settings.Page.entries) fixed += Command(context.getString(R.string.settings) + ": " + context.getString(pg.title)) { open(pg.route) }
         for (c in calendarsNow.filter { it.route == com.wasimaster.wmcalendar.engine.Route.ACTIVE }) {
             fixed += Command(context.getString(if (c.visible) R.string.palette_hide else R.string.palette_show, c.title)) { scope.launch { host.store.setVisible(c.id, !c.visible) } }
@@ -318,7 +329,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                 target = dropTarget,
             ),
     ) {
-    if (wide) Drawer(kind, p[S.viewsOffered].map(ViewKind::of), onView = { switchTo(it) }, open = open, permanent = true)
+    if (wide) Drawer(kind, p[S.viewsOffered].map(ViewKind::of), onView = { switchTo(it) }, open = openHere, permanent = true)
     Box(Modifier.weight(1f)) {
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -329,7 +340,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                 switchTo(it)
             }, open = {
                 scope.launch { drawer.close() }
-                open(it)
+                openHere(it)
             })
         },
     ) {
@@ -410,7 +421,9 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             val ladder = listOf(ViewKind.YEAR, ViewKind.MONTH, ViewKind.WEEK, ViewKind.THREE, ViewKind.DAY)
             var mouseAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
             var ctxMenu by remember { mutableStateOf<Pair<Instance?, java.time.LocalDateTime?>?>(null) }
-            Box(Modifier.fillMaxSize().padding(pad).pinchBetweenViews(
+            Column(Modifier.fillMaxSize().padding(pad)) {
+            if (!lookBack) AwayStrip(onOpen = { detail = it })
+            Box(Modifier.weight(1f).fillMaxWidth().pinchBetweenViews(
                 enabled = p[S.pinchViews] && kind in ladder,
                 onIn = { ladder.getOrNull(ladder.indexOf(kind) + 1)?.let { switchTo(it) } },
                 onOut = { ladder.getOrNull(ladder.indexOf(kind) - 1)?.let { switchTo(it) } },
@@ -423,7 +436,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                     }
                 }
             }) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalCalendarMenu provides { i, t -> ctxMenu = i to t }) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalCalendarMenu provides { i, t -> if (pastGroup == null) ctxMenu = i to t }, LocalPast provides pastGroup) {
                 AnimatedContent(
                     targetState = when {
                         kind.isGrid -> "grid"
@@ -444,10 +457,10 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                                 scope.launch { gridState.snapTo(d) }
                             },
                             onNew = { d -> onEdit(EditorTarget.New(nextSlot(d, host.now), nextSlot(d, host.now).plusMinutes(p[S.defaultLength].toLong()), false)) },
-                            onOpen = { detail = it },
+                            onOpen = { if (pastGroup == null) detail = it },
                         )
-                        "DIAL" -> DialView(day = selectedDate, onDay = { selected = it.toString() }, onOpen = { detail = it })
-                        "AGENDA" -> AgendaView(anchor = selectedDate, onOpen = { detail = it }, onVisibleMonth = { shownMonth = it })
+                        "DIAL" -> DialView(day = selectedDate, onDay = { selected = it.toString() }, onOpen = { if (pastGroup == null) detail = it })
+                        "AGENDA" -> AgendaView(anchor = selectedDate, onOpen = { if (pastGroup == null) detail = it }, onVisibleMonth = { shownMonth = it })
                         "YEAR" -> YearView(year = selectedDate.year, onPickMonth = { m ->
                             selected = m.atDay(1).toString()
                             shownMonth = m
@@ -456,8 +469,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                         else -> TimeView(
                             state = gridState,
                             style = style,
-                            onOpen = { detail = it },
-                            onEdit = onEdit,
+                            onOpen = { if (pastGroup == null) detail = it },
+                            onEdit = { if (pastGroup == null) onEdit(it) },
                             onHeader = { d ->
                                 if (kind != ViewKind.DAY) {
                                     selected = d.toString()
@@ -498,6 +511,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                         open("history/$uid")
                     },
                 )
+            }
+            if (lookBack) LookBackBar(moments, pastIndex, onIndex = { pastIndex = it }, onClose = { lookBack = false })
             }
         }
     }
@@ -593,6 +608,8 @@ private fun DrawerBody(current: ViewKind, offered: List<ViewKind>, onView: (View
                 Triple("insights", R.string.insights_title, Icons.Outlined.QueryStats),
                 Triple("zones", R.string.zones_title, Icons.Outlined.Public),
                 Triple("places", R.string.places_title, Icons.Outlined.LocationOn),
+                Triple("free", R.string.free_title, Icons.Outlined.Event),
+                Triple("lookback", R.string.past_title, Icons.Outlined.History),
             )) NavigationDrawerItem(
                 label = { Text(stringResource(label)) }, icon = { Icon(icon, null) }, selected = false,
                 onClick = { open(route) }, modifier = Modifier.padding(horizontal = 12.dp),

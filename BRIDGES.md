@@ -38,7 +38,7 @@ The same calls except `delete`, `undo` and `task_toggle`. The first call from an
 
 ## What WM Calendar asks WM Keyboard: `content://com.wasimaster.wmkeyboard.calendar`
 
-Not in WM Keyboard yet. Until it is, WM Calendar's AI screen reports the keyboard as too old for sharing.
+Not in WM Keyboard yet. Until it is, WM Calendar's AI screen reports the keyboard as too old for sharing, and quick add says it cannot read pictures yet.
 
 WM Calendar calls method `ai_config` with no arguments. The keyboard checks that the caller is signed like itself, then answers:
 
@@ -46,6 +46,20 @@ WM Calendar calls method `ai_config` with no arguments. The keyboard checks that
 - `state=ok` with `values`: a JSON object holding the keyboard's `provider_credentials` (the array of `{id, typeId, name, apiKey, url, model, extra}`) and `provider_chains` (the map from tool to `{entries: [{typeId, credentialId, enabled}], mode}`). Either value may be a JSON string or inline JSON. WM Calendar reads the chain under `"ai"`, keeps the enabled entries in order, and uses the first whose `typeId` it knows (`anthropic`, `openai`, `gemini`, `xai`, `deepseek`, `ollama`, `lmstudio`, `openai_compatible`, `translate_server`).
 
 The share setting follows the keyboard's existing pattern for WM Translate: none, once (a copy now), or follow (always the current setup).
+
+### `read_image`
+
+Text out of a picture, read by the keyboard's own text reader on the phone, for quick add.
+
+WM Calendar copies the picture (at most 12 MB) into its cache, serves it from its own FileProvider (`com.wasimaster.wmcalendar.files`), grants the keyboard read access to that one URI, calls, then revokes the grant and deletes the copy.
+
+- Call: method `read_image`, extras `uri` (the `content://` URI as a string).
+- The keyboard checks the caller is signed like itself, reads the picture with its on-device reader, and answers:
+  - `state=ok`, `text`: the text found, lines kept;
+  - `state=off`: the person has not shared the text reader with WM Calendar;
+  - `state=error`, `error=no_text`: nothing found;
+  - `state=error`, `error=failed`: anything else. The picture is never sent off the phone; with only a cloud reader set up, the answer is `failed`.
+- An unknown method answers `state=error`, `error=unknown_call`, which WM Calendar reports as a keyboard too old to read pictures.
 
 ## What WM Keyboard can use from here
 

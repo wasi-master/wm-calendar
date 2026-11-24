@@ -210,6 +210,83 @@ class CalendarStore(
         return (upcoming + past).take(limit)
     }
 
+    /**
+     * [query] with the days it names read out ("dentist last year"): every occurrence in those
+     * days of an event the other words find, soonest first. With no other words, everything then.
+     */
+    fun runSearch(read: com.wasimaster.wmcalendar.engine.SearchQuery.Read, zone: ZoneId, limit: Int = 200): List<Instance> {
+        val range = read.range ?: return runSearch(read.words, zone, limit)
+        val words = read.words.split(Regex("\\s+")).map { it.replace(Regex("[^\\p{L}\\p{N}@._-]"), "") }.filter { it.isNotEmpty() }
+        if (words.isEmpty()) return queryInstances(range, zone, policy = null).filter { !it.isTask }.take(limit)
+        val match = words.joinToString(" ") { "\"$it*\"" }
+        val masters = sql.query("SELECT rowid FROM item_fts WHERE item_fts MATCH ? LIMIT ?", match, 2000) { it.long(0) }
+            .mapNotNull { loadItem(it) }.map { it.masterId ?: it.id }.toSet()
+        val colls = _collections.value.filter { it.route == Route.ACTIVE }.associateBy { it.id }
+        val out = ArrayList<Instance>()
+        for (id in masters) {
+            val master = loadItem(id) ?: continue
+            val coll = colls[master.collectionId] ?: continue
+            out += Expansion.occurrences(master, if (master.isRecurring) overridesOf(id) else emptyList(), range, zone, coll, senderPolicy.mine)
+        }
+        return out.sortedBy { it.start }.take(limit)
+    }
+
+    // ---- looking back ----
+
+    /** One change as the journal holds it, for stepping back through them: its group, when, and what it said. */
+    data class Moment(val group: Long, val at: Instant, val label: String, val actor: String)
+
+    /** The latest [limit] changes to events, newest first. */
+    fun moments(limit: Int = 400): List<Moment> = sql.query(
+        "SELECT grp, MIN(ts), MAX(label), MAX(actor) FROM journal WHERE entity = 'item' GROUP BY grp ORDER BY grp DESC LIMIT ?", limit,
+    ) { Moment(it.long(0), Instant.ofEpochMilli(it.long(1)), it.string(2) ?: "", it.string(3) ?: "") }
+
+    /**
+     * The occurrences in [range] as they stood before change [group] and everything after it:
+     * the calendar on an earlier day, read back from the journal, which holds each item as it
+     * was. Calendars are as they are now; one deleted since is not brought back.
+     */
+    fun instancesBefore(group: Long, range: DayRange, zone: ZoneId): List<Instance> {
+        val rows = sql.query(
+            "SELECT entity_id, op, before, after FROM journal WHERE entity = 'item' AND grp >= ? ORDER BY id", group,
+        ) { listOf(it.long(0).toString(), it.string(1), it.string(2), it.string(3)) }
+        // The first entry for an item after the moment holds what it was then: nothing, if it was added later.
+        val past = LinkedHashMap<Long, Item?>()
+        val touched = HashSet<Long>()
+        for ((id, op, before, after) in rows) {
+            val itemId = id!!.toLong()
+            val was = before?.let(ItemCodec::decode)
+            if (itemId !in past) past[itemId] = if (op == "insert") null else was
+            for (text in listOfNotNull(before, after)) ItemCodec.decode(text).let { touched += it.masterId ?: it.id }
+        }
+        val now = queryInstances(range, zone).filter { it.masterId !in touched }
+        val shown = _collections.value.filter { it.visible && it.route == Route.ACTIVE }.associateBy { it.id }
+        val out = ArrayList<Instance>(now)
+        for (mid in touched) {
+            val master = if (mid in past) past[mid] else loadItem(mid)
+            if (master == null || master.masterId != null) continue
+            val coll = shown[master.collectionId] ?: continue
+            val current = overridesOf(mid).filter { it.id !in past }
+            val former = past.values.filterNotNull().filter { it.masterId == mid }
+            out += Expansion.occurrences(master, current + former, range, zone, coll, senderPolicy.mine).filter(senderPolicy::shows)
+        }
+        out.sortWith(compareBy<Instance>({ it.startDay }, { !it.allDay }, { it.start }, { -it.durationMinutes }, { it.title }))
+        return out
+    }
+
+    /** Changes to events after [since], oldest first, for "while you were away". */
+    fun changesSince(since: Instant, limit: Int = 2000): List<com.wasimaster.wmcalendar.engine.Changes.Row> = sql.query(
+        "SELECT actor, ts, op, before, after FROM journal WHERE entity = 'item' AND ts > ? AND undone_by IS NULL ORDER BY id LIMIT ?", since.toEpochMilli(), limit,
+    ) {
+        com.wasimaster.wmcalendar.engine.Changes.Row(
+            it.string(0) ?: "", Instant.ofEpochMilli(it.long(1)), it.string(2) ?: "",
+            it.string(3)?.let(ItemCodec::decode), it.string(4)?.let(ItemCodec::decode),
+        )
+    }
+
+    /** A series and its changed occurrences, read on the calling thread. */
+    fun seriesNowOf(masterId: Long): Pair<Item, List<Item>>? = loadItem(masterId)?.let { it to overridesOf(masterId) }
+
     // ---- the time index ----
 
     private fun saveHorizon(h: DayRange) {
@@ -450,6 +527,28 @@ class CalendarStore(
             val plan = EditPlanner.planEdit(m, o, occurrence, edited, scope)
             mutate(actor, "Change “${edited.title.ifBlank { "event" }}”") { apply(this, plan.ops) }.second
         }
+    }
+
+    /**
+     * Moves several occurrences by [by] as one change, so one Undo takes it all back: the run
+     * of events a drag carries along, or what "Running late" pushes. Each moves alone: a series
+     * gets a changed occurrence, not a new time for every meeting.
+     */
+    suspend fun shiftAll(occurrences: List<Pair<Long, LocalDateTime>>, by: Duration, label: String, actor: String = "you"): UndoToken? = withContext(io) {
+        if (occurrences.isEmpty() || by.isZero) return@withContext null
+        mutate(actor, label) {
+            for ((masterId, occurrence) in occurrences.distinct()) {
+                val (m, o) = seriesNow(masterId)
+                if (!m.isRecurring) {
+                    update(m.copy(start = m.start.plus(by), end = m.end.plus(by), sequence = m.sequence + 1))
+                    continue
+                }
+                val existing = o.firstOrNull { Expansion.wallInSeries(m, it.recurrenceId!!) == occurrence }
+                val base = existing ?: m.start.withLocal(occurrence).let { s -> m.copy(start = s, end = s.plus(m.duration)) }
+                val edited = base.copy(start = base.start.plus(by), end = base.end.plus(by))
+                apply(this, EditPlanner.planEdit(m, o, occurrence, edited, EditScope.THIS).ops)
+            }
+        }.second
     }
 
     override suspend fun previewDelete(masterId: Long, occurrence: LocalDateTime, scope: EditScope): EditPreview = withContext(io) {

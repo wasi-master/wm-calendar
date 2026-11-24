@@ -74,6 +74,23 @@ It is in early development. This file lists what works today.
 - **Places** lists where events are, most visited first, each opening in the phone's map app, with the next event there one tap away.
 - Hold Ctrl while dropping a dragged event to leave the original and put a copy where it lands, or turn on Dragging copies events (Settings, Day and week views) to always copy.
 
+## Help that reads the calendar
+
+- **While you were away.** When a sync, an import or an invitation added, moved, cancelled or took away events since you last looked, one line at the top of the calendar says so ("While you were away: 3 moved, 1 new"). Tap it for the list, each opening its event; Seen puts it away. For a day after something else moves an event, a dashed outline stays in the day and week views where it used to be. Both can be turned off (Settings, General; Settings, Day and week views).
+- **Look back** (side menu, or Ctrl+K) shows the calendar as it was before any change the history holds. A slider and Earlier and Later step through the changes one at a time, with what each was ("Before “Move Gym”, Tue 14:02"). Nothing can be changed while looking back.
+- **Moving a run of events.** After you drag an event that others followed with no break, a button offers to move them by the same amount, as one change. With a keyboard, hold Shift while dropping to move the run at once. Moving them without asking, and how long a break still counts, are under Settings, Day and week views. Only your own events move; invitations from others stay put.
+- **Running late.** A reminder has a Late button (10 minutes, or what you set). It pushes the event and your own back-to-back events after it later, which can be undone in the app, and when there are guests it starts an email to them for you to send or not.
+- **Join and Dial in.** A Zoom, Meet, Teams, Webex, Whereby, Jitsi or other meeting link in an event becomes a Join button in its details and its reminder. A dial-in number with its meeting code becomes one Dial in that sends the code after the number.
+- **The event's own time zone.** An event set in another time zone shows its time there too ("10:00 in Europe/London"), and says when it falls in your night (Settings, Creating and editing, Invitations, for the hours).
+- **Repeating events.** When most recent meetings of a weekly event were moved to the same other day and time, its details say so and offer to move the series there from the next meeting on. When you declined or never answered the last six of an invitation, they offer to decline the rest. Insights lists every such series.
+- **Your usual week**, off at first: the hours you are usually busy, drawn faintly behind the day and week grid, learned from the eight weeks before (Settings, Day and week views).
+- **Share free times** (side menu) writes your free times over the next days as text, in the other person's time zone with yours beside it, to copy or share. It uses your working hours and leaves out days off. No booking page and no server.
+- **Search reads dates.** "dentist last year", "meetings with Sam in March", "gym this week" and "standup last 3 weeks" search those days only. An exact date in your language ("3 March") works too.
+- **Pictures.** Share a screenshot or a photo of a poster or ticket to WM Calendar, or tap the scanner button in quick add, and WM Keyboard's text reader reads it on the phone; quick add takes the text from there. It needs a WM Keyboard that shares its reader (see BRIDGES.md).
+- **Leaving on time**, off at first: a reminder when it is time to set off, from the distance between where you will be (the last event before, or where you start the day) and where the event is, on foot, by bike, by bus or by car, with time to spare. Your location is never read. Places written as coordinates or map links work as they are; looking up written addresses sends them to Open-Meteo's place search, and is a separate switch (Settings, Notifications).
+- **Weather at the event's place**, off at first: the forecast for the hour an event starts, where it happens, in its reminder.
+- **Wake me before my first event**, off at first: an alarm on the days that have something on, 90 minutes (or what you set) before the first event, never later than 10:00 (or what you set), every day or only working days.
+
 ## Big screens, keyboard and mouse
 
 - In a wide window (a tablet, an unfolded foldable, a desktop window) the side menu stays open beside the calendar, and an event's details open in a pane at the side instead of over the calendar (Settings, Navigation and layout, to turn the pane off).

@@ -104,6 +104,12 @@ class MainActivity : ComponentActivity() {
                 }
                 @Suppress("DEPRECATION")
                 val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM) ?: return
+                // A picture goes to quick add, which has WM Keyboard read it; a file, to the import.
+                if (intent.type?.startsWith("image/") == true) {
+                    Wiring.pendingPicture.value = uri
+                    Wiring.pendingRoute.value = "quickadd"
+                    return
+                }
                 Wiring.pendingImport.value = uri
                 return
             }

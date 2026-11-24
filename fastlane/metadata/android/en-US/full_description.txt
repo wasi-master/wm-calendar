@@ -4,4 +4,6 @@ Type an event the way you would say it, such as "Lunch with Sam tomorrow at 1", 
 
 It also has tasks, habits and countdowns, invitations you can answer or block, weather and public holidays in the month view, insights into where the time went, widgets and Quick Settings tiles. With a keyboard or mouse there are shortcuts, a command palette and right-click menus. Themes, views and most other things can be changed in Settings.
 
+It says what a sync changed while you were away and can show the calendar as it was before any change. A run of back-to-back events moves together, reminders carry Join, Dial in and Running late buttons, and searches understand "last year" or "in March". Free times can be shared as text in someone else's time zone.
+
 Open source under the MIT licence. No ads, no tracking.

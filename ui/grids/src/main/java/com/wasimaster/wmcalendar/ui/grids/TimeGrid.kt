@@ -31,6 +31,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.PointerType
@@ -112,6 +113,12 @@ fun TimeGrid(
     onSecondary: ((Instance?, LocalDateTime?) -> Unit)? = null,
     /** A drop with Ctrl held: a copy goes there and the original stays. */
     onCopy: ((Instance, LocalDate, Int, Boolean) -> Unit)? = null,
+    /** A drop with Shift held: the events right after it move along. */
+    onShiftMove: ((Instance, LocalDate, Int, Boolean) -> Unit)? = null,
+    /** Dashed outlines where events used to be before something else moved them. */
+    ghosts: List<GhostBlock> = emptyList(),
+    /** How often each hour is busy in a usual week, 0 to 1: seven rows from Monday, 24 hours each. */
+    usual: List<FloatArray>? = null,
 ) {
     val density = LocalDensity.current
     val motion = LocalMotion.current
@@ -137,7 +144,9 @@ fun TimeGrid(
     val cbHeader by rememberUpdatedState(onDayHeaderTap)
     val cbSecondary by rememberUpdatedState(onSecondary)
     val cbCopy by rememberUpdatedState(onCopy)
+    val cbShift by rememberUpdatedState(onShiftMove)
     var ctrlHeld by remember { mutableStateOf(false) }
+    var shiftHeld by remember { mutableStateOf(false) }
     var hovering by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier) {
@@ -211,6 +220,7 @@ fun TimeGrid(
                         while (true) {
                             val ev = awaitPointerEvent(PointerEventPass.Initial)
                             ctrlHeld = ev.keyboardModifiers.isCtrlPressed || ev.keyboardModifiers.isMetaPressed
+                            shiftHeld = ev.keyboardModifiers.isShiftPressed
                             val c = ev.changes.firstOrNull() ?: continue
                             if (c.type != PointerType.Mouse) continue
                             when (ev.type) {
@@ -416,7 +426,9 @@ fun TimeGrid(
                             GridDrag.Kind.RESIZE -> finished.instance?.let { cbResize(it, finished.day, finished.endMin) }
                             GridDrag.Kind.MOVE -> finished.instance?.let {
                                 val copy = cbCopy
+                                val shift = cbShift
                                 if (ctrlHeld && copy != null) copy(it, finished.day, finished.startMin, finished.allDay)
+                                else if (shiftHeld && shift != null) shift(it, finished.day, finished.startMin, finished.allDay)
                                 else cbMove(it, finished.day, finished.startMin, finished.allDay)
                             }
                         }
@@ -473,6 +485,31 @@ fun TimeGrid(
                         val y2 = g.yOf(hr * 60 + 30)
                         drawLine(cal.gridLine.copy(alpha = cal.gridLine.alpha * 0.5f * subAlpha), Offset(g.gutter, y2), Offset(size.width, y2), 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
                     }
+                }
+                // The usual week, faint behind everything: the hours that are most often busy.
+                if (usual != null) for (e in first..last) {
+                    val d = LocalDate.ofEpochDay(e)
+                    val x = g.xOf(d)
+                    if (x > size.width || x + g.colW < g.gutter) continue
+                    val row = usual.getOrNull(d.dayOfWeek.value - 1) ?: continue
+                    for (hr in style.firstHour until style.lastHour) {
+                        val v = row.getOrNull(hr) ?: continue
+                        if (v < 0.05f) continue
+                        val y0 = g.yOf(hr * 60)
+                        drawRect(colors.primary.copy(alpha = 0.10f * v.coerceAtMost(1f)), Offset(x, y0), Size(g.colW, g.yOf(hr * 60 + 60) - y0))
+                    }
+                }
+                // Where moved events used to be.
+                for (gh in ghosts) {
+                    val x = g.xOf(gh.day)
+                    if (x > size.width || x + g.colW < g.gutter) continue
+                    val top = g.yOf(gh.startMin)
+                    val bottom = g.yOf(gh.endMin.coerceAtLeast(gh.startMin + 15))
+                    drawRoundRect(
+                        Color(gh.color).copy(alpha = 0.7f), Offset(x + 2.dp.toPx(), top + 1.dp.toPx()), Size(g.colW - 6.dp.toPx(), bottom - top - 2.dp.toPx()),
+                        CornerRadius(style.corner.dp.toPx()),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))),
+                    )
                 }
                 // Events.
                 for (e in first..last) {
@@ -734,3 +771,6 @@ private fun DrawScope.drawHeader(
         }
     }
 }
+
+/** Where an event was before a sync or an invitation moved it: drawn as a dashed outline. */
+data class GhostBlock(val day: LocalDate, val startMin: Int, val endMin: Int, val color: Int)

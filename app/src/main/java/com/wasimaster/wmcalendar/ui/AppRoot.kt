@@ -197,7 +197,14 @@ private fun Graph() {
             composable("quickadd?text={text}", arguments = listOf(navArgument("text") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
                 com.wasimaster.wmcalendar.ui.editor.QuickAddScreen(e.arguments?.getString("text").orEmpty(), onBack = { nav.popBackStack() }, onMore = { nav.popBackStack() })
             }
-            composable("insights") { com.wasimaster.wmcalendar.ui.insights.InsightsScreen(onBack = { nav.popBackStack() }) }
+            composable("insights") {
+                com.wasimaster.wmcalendar.ui.insights.InsightsScreen(onBack = { nav.popBackStack() }, onOpen = { i ->
+                    host.openRequest = i
+                    com.wasimaster.wmcalendar.ui.calendar.TodaySignal.bump(i.startDay)
+                    nav.popBackStack("calendar", inclusive = false)
+                })
+            }
+            composable("free") { com.wasimaster.wmcalendar.ui.insights.FreeScreen(onBack = { nav.popBackStack() }) }
             composable("zones") {
                 com.wasimaster.wmcalendar.ui.insights.ZonesScreen(onBack = { nav.popBackStack() }, onNew = { t ->
                     nav.navigate(EditorTarget.New(t, t.plusMinutes(host.prefs[S.defaultLength].toLong()), false).route())

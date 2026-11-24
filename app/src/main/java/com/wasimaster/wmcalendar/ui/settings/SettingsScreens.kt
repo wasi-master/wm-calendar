@@ -110,7 +110,7 @@ fun SettingsPageScreen(page: Page, onBack: () -> Unit, open: (String) -> Unit) {
         for ((group, list) in groups) {
             SettingsGroup(stringResource(group)) {
                 for (s in list) {
-                    if (s.control is Control.Custom && s.key !in setOf(S.secondZone.key, S.backupFolder.key, S.themeStudio.key, S.weatherPlace.key, S.aiSource.key, S.invitesScreen.key, S.keysScreen.key, S.appsScreen.key)) continue
+                    if (s.control is Control.Custom && s.key !in SHOWN_CUSTOM) continue
                     item(visible = p.visible(s), level = s.level) { AutoRow(s) }
                 }
             }
@@ -177,7 +177,12 @@ fun AutoRow(s: Setting<*>) {
             }
         }
         Control.Custom -> when (s.key) {
-            S.secondZone.key -> ZoneRow(s as Setting<String>, title, summary)
+            S.secondZone.key, S.freeZone.key -> ZoneRow(s as Setting<String>, title, summary)
+            S.homePlace.key -> com.wasimaster.wmcalendar.weather.PlaceRow(S.homePlace, R.string.s_home_place)
+            S.freeScreen.key -> {
+                val openRoute = LocalSettingsOpen.current
+                NavRow(title = title, subtitle = summary, route = "free", highlightKey = s.title) { openRoute?.invoke("free") }
+            }
             S.backupFolder.key -> com.wasimaster.wmcalendar.ui.files.BackupFolderRow()
             S.weatherPlace.key -> com.wasimaster.wmcalendar.weather.PlaceRow()
             S.themeStudio.key -> {
@@ -268,7 +273,7 @@ fun SettingsSearchScreen(open: (String) -> Unit, onBack: () -> Unit) {
     val p = LocalHost.current.prefs
     var q by remember { mutableStateOf("") }
     val index = remember {
-        S.all.filter { it.control !is Control.Custom || it.key in setOf(S.secondZone.key, S.backupFolder.key, S.themeStudio.key, S.weatherPlace.key, S.aiSource.key, S.invitesScreen.key, S.keysScreen.key, S.appsScreen.key) }.map { s ->
+        S.all.filter { it.control !is Control.Custom || it.key in SHOWN_CUSTOM }.map { s ->
             val words = buildList {
                 add(context.getString(s.title))
                 if (s.summary != 0) add(context.getString(s.summary))
@@ -311,4 +316,12 @@ private fun kotlinx.coroutines.CoroutineScope.launchUndo(host: com.wasimaster.wm
         val r = host.snackbar.showSnackbar(label, host.context.getString(R.string.undo), withDismissAction = true, duration = androidx.compose.material3.SnackbarDuration.Long)
         if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) undo()
     }
+}
+
+/** The custom rows a settings page draws; other custom settings are kept by their own screens. */
+private val SHOWN_CUSTOM: Set<String> by lazy {
+    setOf(
+        S.secondZone.key, S.backupFolder.key, S.themeStudio.key, S.weatherPlace.key, S.aiSource.key, S.invitesScreen.key, S.keysScreen.key, S.appsScreen.key,
+        S.homePlace.key, S.freeScreen.key, S.freeZone.key,
+    )
 }

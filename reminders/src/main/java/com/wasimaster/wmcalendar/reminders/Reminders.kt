@@ -40,7 +40,12 @@ data class ReminderConfig(
     val detailsWhenLocked: Boolean = false,
     /** Every reminder through setAlarmClock, the most exact and most visible way. */
     val alarmClockForAll: Boolean = false,
+    /** What the app adds to one reminder: lines under the time, and buttons such as Join. */
+    val extras: (Context, DueAlarm) -> NoteExtras = { _, _ -> NoteExtras() },
 )
+
+/** Lines and buttons the app adds to a reminder. Buttons come before Snooze; a notification shows three. */
+data class NoteExtras(val lines: List<String> = emptyList(), val actions: List<Pair<String, PendingIntent>> = emptyList())
 
 /**
  * The reminder engine's Android half. Plans from the store, records each reminder in the ledger,
@@ -291,8 +296,15 @@ internal object Notifier {
             .setContentIntent(Reminders.openApp(context, a?.itemId ?: 0, a?.occurrence?.toString()))
             .setDeleteIntent(action(context, Reminders.ACTION_DISMISS, key, id, 0))
         a?.color?.let { b.setColor(it) }
-        for ((i, m) in cfg.snoozeMinutes.take(2).withIndex()) b.addAction(0, context.getString(R.string.snooze_n, m), action(context, Reminders.ACTION_SNOOZE, key, id + i + 1, m))
-        b.addAction(0, context.getString(R.string.dismiss), action(context, Reminders.ACTION_DISMISS, key, id + 9, 0))
+        val more = a?.let { runCatching { cfg.extras(context, it) }.getOrNull() } ?: NoteExtras()
+        if (more.lines.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText((listOfNotNull(text) + more.lines).joinToString("\n")))
+        // Three buttons fit. A ringing alarm keeps Dismiss, as it does not go away with a swipe.
+        val ringing = channel == Reminders.CH_ALARMS
+        val own = more.actions.take(if (ringing) 1 else 2)
+        val snoozes = cfg.snoozeMinutes.take(if (ringing) (if (own.isEmpty()) 2 else 1) else minOf(2, 3 - own.size))
+        for ((label, pi) in own) b.addAction(0, label, pi)
+        for ((i, m) in snoozes.withIndex()) b.addAction(0, context.getString(R.string.snooze_n, m), action(context, Reminders.ACTION_SNOOZE, key, id + i + 1, m))
+        if (ringing || own.isEmpty()) b.addAction(0, context.getString(R.string.dismiss), action(context, Reminders.ACTION_DISMISS, key, id + 9, 0))
         if (channel == Reminders.CH_ALARMS) {
             // Rings until someone answers it.
             b.setOngoing(true)

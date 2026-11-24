@@ -18,6 +18,13 @@ import java.time.ZoneId
  */
 class ReminderLedger(private val sql: Sql, private val store: CalendarStore, private val clock: () -> Instant = Instant::now) {
 
+    /**
+     * Reminders the app adds that no event's alarm asks for: when to leave for an event, and
+     * the wake-up before the day's first one. Given the planned occurrences and the window;
+     * their keys must not collide with alarm keys, so each starts with its own word.
+     */
+    @Volatile var extra: ((instances: List<com.wasimaster.wmcalendar.engine.Instance>, from: Instant, to: Instant, zone: ZoneId) -> List<DueAlarm>)? = null
+
     /** What should ring from [from] to [to], planned from the calendars WM Calendar reminds for. */
     fun plan(from: Instant, to: Instant, zone: ZoneId, defaultLevel: AlertLevel): List<DueAlarm> {
         // Alarms can come days before their event, so look at events a little past the window.
@@ -26,7 +33,7 @@ class ReminderLedger(private val sql: Sql, private val store: CalendarStore, pri
         // Hidden calendars still remind: hiding is about the view, not about forgetting.
         val all = store.collections.value.map { it.copy(visible = true) }
         val instances = store.queryInstances(range, zone, all)
-        return ReminderPlanner.due(
+        val planned = ReminderPlanner.due(
             instances,
             items = { store.itemNow(it) },
             uidOf = { store.itemNow(it)?.uid },
@@ -34,6 +41,9 @@ class ReminderLedger(private val sql: Sql, private val store: CalendarStore, pri
             defaultLevel = { defaultLevel },
             from = from, to = to,
         )
+        val more = extra?.let { f -> runCatching { f(instances, from, to, zone) }.getOrDefault(emptyList()) }.orEmpty()
+            .filter { it.fireAt >= from && it.fireAt < to }
+        return if (more.isEmpty()) planned else (planned + more).distinctBy { it.key }.sortedBy { it.fireAt }
     }
 
     /** Writes the plan into the ledger: new reminders become PENDING, ones that left the plan go. */

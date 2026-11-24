@@ -73,6 +73,18 @@ class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefSto
         }
     }
 
+    /** Shows [text] with a button that runs [run]; what it did can then be undone. */
+    fun offer(text: String, action: String, run: suspend () -> UndoToken?) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = withTimeoutOrNull(prefs[S.undoSeconds] * 1000L) {
+                snackbar.showSnackbar(text, action, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+            }
+            if (result == null) snackbar.currentSnackbarData?.dismiss()
+            if (result == SnackbarResult.ActionPerformed) run()?.let { offerUndo(it) }
+        }
+    }
+
     fun say(text: String) {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()

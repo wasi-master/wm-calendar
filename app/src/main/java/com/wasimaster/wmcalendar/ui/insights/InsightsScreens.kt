@@ -90,7 +90,7 @@ private fun hours(minutes: Long): String = if (minutes % 60 == 0L) "${minutes / 
  * calendars only.
  */
 @Composable
-fun InsightsScreen(onBack: () -> Unit) {
+fun InsightsScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit = {}) {
     val host = LocalHost.current
     val p = host.prefs
     val context = LocalContext.current
@@ -190,6 +190,43 @@ fun InsightsScreen(onBack: () -> Unit) {
                     }
                 }
             }
+        }
+        SeriesToLookAt(onOpen)
+    }
+}
+
+/** Series that keep moving to another slot, or that the person keeps skipping. Each opens its details. */
+@Composable
+private fun SeriesToLookAt(onOpen: (Instance) -> Unit) {
+    val host = LocalHost.current
+    val p = host.prefs
+    val context = LocalContext.current
+    if (!p[S.driftHints] && !p[S.skipHints]) return
+    val changes = host.store.changes.collectAsState().value
+    val found by produceState(emptyList<Triple<Instance, com.wasimaster.wmcalendar.engine.SeriesPatterns.Drift?, Int?>>(), changes) {
+        value = withContext(Dispatchers.IO) {
+            val now = host.now
+            val mine = host.store.senderPolicy.mine
+            val soon = host.store.queryInstances(DayRange(host.today, host.today.plusDays(60)), host.zone).filter { it.recurring && !it.readOnly }.distinctBy { it.masterId }
+            soon.mapNotNull { i ->
+                val (m, o) = host.store.seriesNowOf(i.masterId) ?: return@mapNotNull null
+                val d = if (p[S.driftHints]) com.wasimaster.wmcalendar.engine.SeriesPatterns.drift(m, o, now) else null
+                val k = if (p[S.skipHints]) com.wasimaster.wmcalendar.engine.SeriesPatterns.skipped(m, o, mine, now)?.takeIf { it >= p[S.skipRun] } else null
+                if (d == null && k == null) null else Triple(i, d, k)
+            }
+        }
+    }
+    SettingsGroup(stringResource(R.string.series_title)) {
+        if (found.isEmpty()) item("none") { Text(stringResource(R.string.series_none), Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        for ((i, d, k) in found) item("series${i.masterId}") {
+            val use24 = Looks.use24h(context, p)
+            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+            val why = listOfNotNull(
+                d?.let { stringResource(R.string.drift_line, it.day.getDisplayName(TextStyle.FULL, locale), com.wasimaster.wmcalendar.ui.grids.clock(it.time.hour * 60 + it.time.minute, use24), it.moved, it.of) },
+                k?.let { stringResource(R.string.skip_line, it) },
+            ).joinToString("\n")
+            // The next meeting opens in the calendar; its details hold the change to make.
+            WmRow(title = i.title.ifBlank { stringResource(R.string.no_title) }, subtitle = why, onClick = { onOpen(i) })
         }
     }
 }
