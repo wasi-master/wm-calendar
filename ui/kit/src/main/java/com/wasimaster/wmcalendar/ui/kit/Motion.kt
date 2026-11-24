@@ -11,6 +11,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -200,4 +202,30 @@ fun rememberHaptics(): Haptics {
     val context = LocalContext.current
     val spec = LocalHapticSpec.current
     return remember(view, context, spec) { Haptics(view, context, spec) }
+}
+
+/**
+ * A press that gives a little under the finger and springs back on release: the thing pressed
+ * shrinks to [to] while held. Read in the layer only, so it never recomposes what it wraps.
+ */
+@androidx.compose.runtime.Composable
+fun androidx.compose.ui.Modifier.pressDip(source: androidx.compose.foundation.interaction.InteractionSource, to: Float = 0.96f): androidx.compose.ui.Modifier {
+    val motion = LocalMotion.current
+    if (motion.still) return this
+    val scale = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(1f) }
+    androidx.compose.runtime.LaunchedEffect(source) {
+        val scope = this
+        var job: kotlinx.coroutines.Job? = null
+        source.interactions.collect { i ->
+            val target = when (i) {
+                is androidx.compose.foundation.interaction.PressInteraction.Press -> to
+                is androidx.compose.foundation.interaction.PressInteraction.Release, is androidx.compose.foundation.interaction.PressInteraction.Cancel -> 1f
+                else -> return@collect
+            }
+            job?.cancel()
+            // In quickly, back with a small spring.
+            job = scope.launch { scale.animateTo(target, if (target < 1f) motion.snap() else motion.lively()) }
+        }
+    }
+    return this.then(androidx.compose.ui.Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
 }

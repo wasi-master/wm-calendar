@@ -120,6 +120,9 @@ fun EventSheet(
         }
         // Holds the last event while the sheet slides away, so its content does not blank out.
         var shown by remember { mutableStateOf<Instance?>(null) }
+        // Where it opened from, kept for the close: by then the last tap was on its own close button.
+        val openedFrom = remember { arrayOf(androidx.compose.ui.graphics.TransformOrigin.Center) }
+        if (instance != null && shown?.key != instance.key) openedFrom[0] = origin()
         if (instance != null) shown = instance
         if (side) AnimatedVisibility(
             // A wide window: the details stand in a pane at the side, the calendar still in view.
@@ -135,8 +138,9 @@ fun EventSheet(
             instance != null,
             modifier = Modifier.align(Alignment.BottomCenter),
             // Grows out of the event that was tapped, as Google Calendar's container transform does; leaves with a quick fade.
-            enter = androidx.compose.animation.scaleIn(motion.enter(380), initialScale = 0.1f, transformOrigin = origin()) + fadeIn(motion.tween(90)),
-            exit = fadeOut(motion.exit(130)) + androidx.compose.animation.scaleOut(motion.exit(130), targetScale = 0.97f),
+            enter = androidx.compose.animation.scaleIn(motion.enter(380), initialScale = 0.1f, transformOrigin = openedFrom[0]) + fadeIn(motion.tween(90)),
+            // Back into the event it came from, so the eye follows it home.
+            exit = androidx.compose.animation.scaleOut(motion.exit(260), targetScale = 0.12f, transformOrigin = openedFrom[0]) + fadeOut(motion.exit(220, 40)),
         ) {
             shown?.let { SheetBody(it, onDismiss, onEdit, onHistory, cover = true) }
         }
@@ -169,6 +173,9 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
     // The event's colour over the page while it grows, fading to show what it holds.
     val wash = remember(i.key) { Animatable(if (cover && !motion.still) 1f else 0f) }
     LaunchedEffect(i.key) { wash.animateTo(0f, motion.enter(300, 70)) }
+    // The details arrive one row after another once the page has grown: read in draw by each row.
+    val reveal = remember(i.key) { Animatable(if (motion.still) 1f else 0f) }
+    LaunchedEffect(i.key) { reveal.animateTo(1f, motion.tween(620, 140)) }
 
     fun delete(scope_: EditScope) {
         scope.launch {
@@ -198,7 +205,8 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 2.dp,
     ) {
-        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState())) {
+        // In a layer, so the colour wash fading over it redraws the wash and not every line under it.
+        Column(Modifier.graphicsLayer().navigationBarsPadding().verticalScroll(rememberScrollState())) {
             // Close on the left; edit, delete and more on the right, as Google Calendar lays out an event.
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, stringResource(R.string.close)) }
@@ -281,17 +289,19 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                 }
             }
             Spacer(Modifier.height(16.dp))
-            master?.takeIf { it.isRecurring }?.let { m -> Line(Icons.Outlined.Repeat, describeRules(context, m)) }
-            ZoneLine(i, item)
-            item?.location?.takeIf { it.isNotBlank() }?.let { Line(Icons.Outlined.LocationOn, it) }
-            MeetingButtons(item)
-            item?.alarms?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Notifications, a.joinToString("\n") { alarmLabel(context, it.minutesBefore, i.allDay) }) }
+            var row = 0
+            fun next() = Modifier.revealRow(reveal, row++)
+            master?.takeIf { it.isRecurring }?.let { m -> Line(Icons.Outlined.Repeat, describeRules(context, m), modifier = next()) }
+            Box(next()) { ZoneLine(i, item) }
+            item?.location?.takeIf { it.isNotBlank() }?.let { Line(Icons.Outlined.LocationOn, it, modifier = next()) }
+            Box(next()) { MeetingButtons(item) }
+            item?.alarms?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Notifications, a.joinToString("\n") { alarmLabel(context, it.minutesBefore, i.allDay) }, modifier = next()) }
             // Which calendar, after the reminders, where Google Calendar puts it.
-            coll?.let { Line(Icons.Outlined.Schedule, it.title, dot = Color(it.shownColor)) }
-            item?.attendees?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Group, a.joinToString("\n") { it.label }) }
-            item?.description?.takeIf { it.isNotBlank() }?.let { Line(Icons.Outlined.Notes, it) }
-            com.wasimaster.wmcalendar.ui.invites.InviteBlock(i, master)
-            SeriesHints(i, master, onDone = onDismiss)
+            coll?.let { Line(Icons.Outlined.Schedule, it.title, dot = Color(it.shownColor), modifier = next()) }
+            item?.attendees?.takeIf { it.isNotEmpty() }?.let { a -> Line(Icons.Outlined.Group, a.joinToString("\n") { it.label }, modifier = next()) }
+            item?.description?.takeIf { it.isNotBlank() }?.let { Line(Icons.Outlined.Notes, it, modifier = next()) }
+            Box(next()) { com.wasimaster.wmcalendar.ui.invites.InviteBlock(i, master) }
+            Box(next()) { SeriesHints(i, master, onDone = onDismiss) }
             if (i.readOnly) Text(stringResource(R.string.read_only), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             if (i.isTask && !i.readOnly) master?.let { m ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -318,8 +328,8 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
 }
 
 @Composable
-private fun Line(icon: ImageVector, text: String, dot: Color? = null) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
+private fun Line(icon: ImageVector, text: String, dot: Color? = null, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
         if (dot != null) Box(Modifier.padding(top = 4.dp, start = 3.dp, end = 3.dp).size(14.dp).clip(CircleShape).background(dot))
         else Icon(icon, null, Modifier.size(20.dp).graphicsLayer { alpha = 0.8f }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(text, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyMedium)
@@ -338,4 +348,14 @@ private fun whenLine(i: Instance, today: java.time.LocalDate, use24: Boolean): S
     if (near == null || i.endDay != i.startDay) return timeRange(i, use24)
     if (i.allDay) return near + " · " + stringResource(R.string.all_day)
     return near + " · " + com.wasimaster.wmcalendar.ui.grids.clock(i.startLocal.hour * 60 + i.startLocal.minute, use24) + " – " + com.wasimaster.wmcalendar.ui.grids.clock(i.endLocal.hour * 60 + i.endLocal.minute, use24)
+}
+
+/** Row [n] of the details, rising and fading in its turn as [reveal] runs from 0 to 1. Read in draw only. */
+private fun Modifier.revealRow(reveal: Animatable<Float, *>, n: Int): Modifier = graphicsLayer {
+    val v = reveal.value
+    if (v >= 1f) return@graphicsLayer
+    val k = ((v - n * 0.08f) / 0.45f).coerceIn(0f, 1f)
+    val e = androidx.compose.animation.core.FastOutSlowInEasing.transform(k)
+    alpha = e
+    translationY = (1f - e) * 14.dp.toPx()
 }

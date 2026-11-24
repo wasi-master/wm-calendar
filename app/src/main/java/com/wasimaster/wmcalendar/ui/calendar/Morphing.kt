@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -46,7 +47,7 @@ class MorphRun(val id: Int, val from: Map<String, MorphItem>)
 const val MORPH_MS = 520
 
 private val Settle = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
-private const val MAX_ITEMS = 90
+private const val MAX_ITEMS = 70
 
 /**
  * Flies each event from where the old view drew it to where the new view draws it: its box, its
@@ -64,7 +65,6 @@ fun MorphOverlay(
 ) {
     if (run == null) return
     val motion = LocalMotion.current
-    val measurer = rememberTextMeasurer(cacheSize = 256)
     val progress = remember(run.id) { Animatable(0f) }
     val fade = remember(run.id) { Animatable(1f) }
     // The pick-up before the flight: the events rise a little while the new view gets its events ready.
@@ -102,20 +102,10 @@ fun MorphOverlay(
     val dest = to
     // Words laid out once per item at both ends, so a frame only moves and fades them.
     val plan = remember(run.id, dest) { planOf(run.from, dest) }
-    val laid = remember(plan) {
-        plan.map { m ->
-            fun lay(it: MorphItem?): TextLayoutResult? = it?.let { item ->
-                measurer.measure(
-                    item.title,
-                    TextStyle(fontSize = item.textSp.sp, fontWeight = FontWeight.Medium, color = item.text),
-                    overflow = TextOverflow.Clip, softWrap = false, maxLines = 1,
-                    constraints = Constraints(maxWidth = (item.rect.width.toInt() * 3).coerceAtLeast(1)),
-                )
-            }
-            lay(m.a) to lay(m.b)
-        }
-    }
-    Canvas(Modifier.fillMaxSize()) {
+    // Titles drawn straight with a paint: nothing to lay out when the flight starts, however many events fly.
+    val fast = remember { com.wasimaster.wmcalendar.ui.grids.FastText() }
+    // A layer of its own: each frame of the flight redraws only the flight, not the views under it.
+    Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         val t = progress.value
         val alpha = fade.value
         val pad = 5.dp.toPx()
@@ -126,7 +116,6 @@ fun MorphOverlay(
             val local = Settle.transform(((t - m.delay) / (1f - m.delay)).coerceIn(0f, 1f))
             val a = m.a
             val b = m.b
-            val (ta, tb) = laid[n]
             when {
                 a != null && b != null && dest != null -> {
                     // Still a little lifted as it leaves, settling as it lands.
@@ -136,12 +125,10 @@ fun MorphOverlay(
                     val fill = lerp(a.fill, b.fill, local)
                     val corner = a.corner + (b.corner - a.corner) * local
                     drawRoundRect(fill.copy(alpha = fill.alpha * alpha), r.topLeft, r.size, CornerRadius(corner))
-                    clipRect(r.left, r.top, r.right, r.bottom) {
-                        val wa = (1f - local * 2f).coerceIn(0f, 1f) * alpha
-                        val wb = (local * 2f - 1f).coerceIn(0f, 1f) * alpha
-                        ta?.let { if (wa > 0f) drawText(it, topLeft = textAt(r, it, pad), alpha = wa) }
-                        tb?.let { if (wb > 0f) drawText(it, topLeft = textAt(r, it, pad), alpha = wb) }
-                    }
+                    val wa = (1f - local * 2f).coerceIn(0f, 1f) * alpha
+                    val wb = (local * 2f - 1f).coerceIn(0f, 1f) * alpha
+                    if (wa > 0f) title(fast, a, r, pad, wa)
+                    if (wb > 0f) title(fast, b, r, pad, wb)
                 }
                 a != null -> {
                     // Only the old view had it, or the new one has not answered yet: it fades where it is.
@@ -152,7 +139,7 @@ fun MorphOverlay(
                         val r = a.rect.scaleAbout((1f - 0.12f * gone) * (1f + 0.04f * rise))
                         if (rise > 0.01f) drawRoundRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.22f * rise * k * alpha), r.topLeft + Offset(0f, shadow * rise), r.size, CornerRadius(a.corner))
                         drawRoundRect(a.fill.copy(alpha = a.fill.alpha * k * alpha), r.topLeft, r.size, CornerRadius(a.corner))
-                        ta?.let { clipRect(r.left, r.top, r.right, r.bottom) { drawText(it, topLeft = textAt(r, it, pad), alpha = k * alpha) } }
+                        title(fast, a, r, pad, k * alpha)
                     }
                 }
                 b != null -> {
@@ -161,7 +148,7 @@ fun MorphOverlay(
                     if (k > 0f) {
                         val r = b.rect.scaleAbout(0.85f + 0.15f * k)
                         drawRoundRect(b.fill.copy(alpha = b.fill.alpha * k * alpha), r.topLeft, r.size, CornerRadius(b.corner))
-                        tb?.let { clipRect(r.left, r.top, r.right, r.bottom) { drawText(it, topLeft = textAt(r, it, pad), alpha = k * alpha) } }
+                        title(fast, b, r, pad, k * alpha)
                     }
                 }
             }
@@ -173,9 +160,11 @@ fun MorphOverlay(
 private class Flight(val a: MorphItem?, val b: MorphItem?, val delay: Float)
 
 private fun planOf(from: Map<String, MorphItem>, to: Map<String, MorphItem>?): List<Flight> {
+    // Events both views show fly first: they are the ones the eye follows. Then the ones leaving, then the ones arriving.
     val keys = LinkedHashSet<String>()
-    from.keys.take(MAX_ITEMS).forEach { keys += it }
-    to?.keys?.take(MAX_ITEMS)?.forEach { keys += it }
+    if (to != null) from.keys.filter { it in to }.forEach { keys += it }
+    from.keys.forEach { if (keys.size < MAX_ITEMS) keys += it }
+    to?.keys?.forEach { if (keys.size < MAX_ITEMS) keys += it }
     val items = keys.map { from[it] to to?.get(it) }
     // Lower items leave a little later: a cascade from the top, at most a fifth of the run.
     val tops = items.map { (a, b) -> (a ?: b)!!.rect.top }
@@ -184,10 +173,12 @@ private fun planOf(from: Map<String, MorphItem>, to: Map<String, MorphItem>?): L
     return items.mapIndexed { n, (a, b) -> Flight(a, b, 0.2f * (tops[n] - lo) / (hi - lo)) }
 }
 
-private fun textAt(r: Rect, t: TextLayoutResult, pad: Float): Offset {
-    val h = t.size.height.toFloat()
+/** [item]'s title inside [r]: centred in a short box, near the top of a tall one, cut at its right edge. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.title(fast: com.wasimaster.wmcalendar.ui.grids.FastText, item: MorphItem, r: Rect, pad: Float, alpha: Float) {
+    val sizePx = item.textSp.sp.toPx()
+    val h = fast.height(sizePx)
     val y = if (r.height < h + pad * 2) r.top + (r.height - h) / 2f else r.top + pad * 0.6f
-    return Offset(r.left + pad, y)
+    with(fast) { draw(item.title, r.left + pad, y, r.right - pad / 2f, sizePx, item.text, alpha = alpha) }
 }
 
 private fun Rect.scaleAbout(k: Float): Rect {

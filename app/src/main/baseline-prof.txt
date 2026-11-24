@@ -1,0 +1,15 @@
+# Code the calendar runs on every frame of a swipe, a morph or a page turn: compiled ahead of time
+# on install (through profileinstaller), so the first use is as smooth as the hundredth.
+HSPLcom/wasimaster/wmcalendar/ui/calendar/**->**(**)**
+Lcom/wasimaster/wmcalendar/ui/calendar/**;
+HSPLcom/wasimaster/wmcalendar/ui/AppRoot**->**(**)**
+HSPLcom/wasimaster/wmcalendar/ui/AppHost**->**(**)**
+HSPLcom/wasimaster/wmcalendar/ui/editor/**->**(**)**
+HSPLcom/wasimaster/wmcalendar/settings/**->**(**)**
+HSPLcom/wasimaster/wmcalendar/MainActivity**->**(**)**
+HSPLcom/wasimaster/wmcalendar/CalendarApp**->**(**)**
+# Plain Kotlin modules carry no profile of their own: expanding repeats and reading the store.
+HSPLcom/wasimaster/wmcalendar/engine/**->**(**)**
+Lcom/wasimaster/wmcalendar/engine/**;
+HSPLcom/wasimaster/wmcalendar/data/**->**(**)**
+Lcom/wasimaster/wmcalendar/data/**;

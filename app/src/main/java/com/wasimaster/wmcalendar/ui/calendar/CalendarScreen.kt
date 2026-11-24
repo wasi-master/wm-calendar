@@ -100,6 +100,7 @@ import com.wasimaster.wmcalendar.ui.LocalHost
 import com.wasimaster.wmcalendar.ui.editor.EditorTarget
 import com.wasimaster.wmcalendar.ui.grids.TimeGridState
 import com.wasimaster.wmcalendar.ui.kit.LocalMotion
+import com.wasimaster.wmcalendar.ui.kit.pressDip
 import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.CalendarMonth
@@ -175,7 +176,10 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     val kind = ViewKind.of(view)
     var selected by rememberSaveable { mutableStateOf(host.today.toString()) }
     val selectedDate = LocalDate.parse(selected)
-    var shownMonth by remember { mutableStateOf(YearMonth.from(selectedDate)) }
+    // Read only where it is shown (the title, the month strip): a page turn must not recompose the whole screen,
+    // which would hand every month page new callbacks and make each draw itself again.
+    val shownMonthState = remember { mutableStateOf(YearMonth.from(selectedDate)) }
+    var shownMonth by shownMonthState
     var detail by remember { mutableStateOf<Instance?>(null) }
     var menu by remember { mutableStateOf(false) }
     /** The small month under the bar, opened from the month's name as in Google Calendar. */
@@ -256,12 +260,13 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     // Read through derived state: the grid's position changes every frame of a swipe, its month seldom.
     val gridMonth by remember(gridState) { androidx.compose.runtime.derivedStateOf { YearMonth.from(gridState.centerDay) } }
     val gridDay by remember(gridState) { androidx.compose.runtime.derivedStateOf { gridState.centerDay } }
-    val titleMonth = when {
-        kind == ViewKind.MONTH || kind == ViewKind.SPLIT -> shownMonth
-        kind.isGrid -> gridMonth
-        else -> YearMonth.from(selectedDate)
+    val titleMonth: () -> YearMonth = {
+        when {
+            kind == ViewKind.MONTH || kind == ViewKind.SPLIT -> shownMonthState.value
+            kind.isGrid -> gridMonth
+            else -> YearMonth.from(selectedDate)
+        }
     }
-    val title = monthTitle(titleMonth, host.today)
 
     // A wide window keeps the side menu open beside the calendar and opens events in a pane.
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 840
@@ -445,7 +450,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             AnimatedContent(
-                                targetState = titleMonth,
+                                targetState = titleMonth(),
                                 // The name slides the way the calendar went: a later month from the right, an earlier from the left.
                                 transitionSpec = { titleSwap(motion.still, forward = targetState >= initialState) },
                                 label = "title",
@@ -661,8 +666,11 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
 /** One choice in the add button's menu: a pill with an icon and a word. */
 @Composable
 private fun DialItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     androidx.compose.material3.Surface(
         onClick = onClick,
+        interactionSource = press,
+        modifier = Modifier.pressDip(press, 0.94f),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -743,7 +751,8 @@ private fun DrawerBody(current: ViewKind, offered: List<ViewKind>, onView: (View
     val calendars by host.store.collections.collectAsState()
     val nDays = host.prefs[S.nDays]
     run {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+        // Its own layer: while the drawer slides, its long list is moved, not drawn again each frame.
+        Column(Modifier.graphicsLayer().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
             Text(stringResource(R.string.app_name), Modifier.padding(horizontal = 28.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
             for (v in offered) {
                 NavigationDrawerItem(

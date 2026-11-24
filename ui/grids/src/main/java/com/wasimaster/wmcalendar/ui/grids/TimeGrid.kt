@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.graphicsLayer
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
 import com.wasimaster.wmcalendar.ui.kit.LocalMotion
@@ -153,6 +154,9 @@ fun TimeGrid(
     var hovering by remember { mutableStateOf(false) }
     /** The all-day strip opened to show every lane, rather than two and a "+N" per day. */
     var allDayOpen by remember { mutableStateOf(false) }
+    // How far the strip has opened, 0 to 1: the lanes below the second slide out from under the body, the "+N" fade away.
+    val openness = remember { Animatable(0f) }
+    LaunchedEffect(allDayOpen) { openness.animateTo(if (allDayOpen) 1f else 0f, if (allDayOpen) motion.enter(340) else motion.exit(240)) }
 
     BoxWithConstraints(modifier) {
         val w = constraints.maxWidth.toFloat()
@@ -170,10 +174,14 @@ fun TimeGrid(
         val needed = spanBars.filter { it.firstCol < visible.days }.maxOfOrNull { it.lane + 1 } ?: 0
         // Two lanes, then a row of "+N" under each day that has more; a tap opens them all.
         val canFold = needed > 2
-        val lanes = if (canFold && !allDayOpen) 2 else needed.coerceAtMost(8)
+        val open = if (canFold) openness.value else 1f
+        val full = needed.coerceAtMost(8)
+        // Lanes shown, fractional while the strip opens or folds.
+        val shownLanes = if (canFold) 2f + (full - 2) * open else full.toFloat()
+        val lanes = kotlin.math.ceil(shownLanes - 0.001f).toInt()
         val moreH = if (canFold) with(density) { 20.dp.toPx() } else 0f
-        val allDayH = if (lanes == 0) with(density) { 6.dp.toPx() } else lanes * laneH + moreH + with(density) { 8.dp.toPx() }
-        val moreTop = headerH + 4f * density.density + lanes * laneH
+        val allDayH = if (full == 0) with(density) { 6.dp.toPx() } else shownLanes * laneH + moreH + with(density) { 8.dp.toPx() }
+        val moreTop = headerH + 4f * density.density + shownLanes * laneH
         val bodyTop = headerH + allDayH
         val bodyH = (h - bodyTop).coerceAtLeast(1f)
         val hourPx = with(density) { state.hourHeightDp.dp.toPx() }
@@ -283,6 +291,8 @@ fun TimeGrid(
 
         Canvas(
             Modifier.fillMaxSize()
+                // Scrolling redraws the grid every frame: a layer keeps that from re-recording what is around it.
+                .graphicsLayer()
                 .onGloballyPositioned { placedAt[0] = it }
                 .pointerHoverIcon(if (hovering) PointerIcon.Hand else PointerIcon.Default)
                 .pointerInput(state) {
@@ -652,17 +662,19 @@ fun TimeGrid(
                     val y = headerH + 4.dp.toPx() + b.lane * laneH
                     val carried = drag?.instance?.key == b.instance.key
                     val p = chipPaint(b.instance, if (style.chipStyle == ChipStyle.DOT) ChipStyle.TINTED else style.chipStyle, cal.page, colors.onSurface, b.instance.endDay < today, style.dimPast)
-                    val a = if (carried) 0.35f else 1f
+                    // Lanes past the second fade in as they slide out.
+                    val a = (if (carried) 0.35f else 1f) * (if (canFold && b.lane >= 2) ((shownLanes - b.lane) ).coerceIn(0f, 1f) else 1f)
+                    if (a <= 0f) continue
                     drawRoundRect(p.fill.copy(alpha = p.fill.alpha * a), Offset(x0, y), Size(x1 - x0, laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f))
                     p.border?.let { drawRoundRect(it, Offset(x0, y), Size(x1 - x0, laneH - 3.dp.toPx()), CornerRadius(style.corner.dp.toPx() * 0.7f), style = Stroke(1.2.dp.toPx())) }
                     val t = measurer.measure(chipTitle(b.instance, ""), typo.labelLarge.copy(color = p.text.copy(alpha = a), fontWeight = FontWeight.Medium), constraints = Constraints(maxWidth = (x1 - x0 - 8.dp.toPx()).toInt().coerceAtLeast(1)), overflow = TextOverflow.Clip, softWrap = false, maxLines = 1)
                     clipRect(x0, y, x1 - 2.dp.toPx(), y + laneH) { drawText(t, topLeft = Offset(x0 + 5.dp.toPx(), y + (laneH - 3.dp.toPx() - t.size.height) / 2f)) }
                 }
                 // Under each day, how many all-day events the folded strip leaves out.
-                if (canFold && !allDayOpen) for (col in 0 until visible.days) {
-                    val n = spanBars.count { it.lane >= lanes && col in it.firstCol..it.lastCol }
+                if (canFold && open < 1f) for (col in 0 until visible.days) {
+                    val n = spanBars.count { it.lane >= 2 && col in it.firstCol..it.lastCol }
                     if (n == 0) continue
-                    val t = measurer.measure("+$n", typo.labelMedium.copy(color = colors.onSurfaceVariant, fontWeight = FontWeight.SemiBold))
+                    val t = measurer.measure("+$n", typo.labelMedium.copy(color = colors.onSurfaceVariant.copy(alpha = 1f - (open * 2.5f).coerceAtMost(1f)), fontWeight = FontWeight.SemiBold))
                     drawText(t, topLeft = Offset(g.xOf(visible.first.plusDays(col.toLong())) + 6.dp.toPx(), moreTop + (moreH - t.size.height) / 2f))
                 }
                 drag?.takeIf { it.allDay }?.let { dr ->
@@ -675,7 +687,8 @@ fun TimeGrid(
                 val cx = g.gutter / 2f
                 val cy = moreTop + moreH / 2f
                 val w = 6.dp.toPx()
-                val hgt = 3.5.dp.toPx() * if (allDayOpen) -1 else 1
+                // The arrow turns over as the strip opens.
+                val hgt = 3.5.dp.toPx() * (1f - 2f * open)
                 val path = androidx.compose.ui.graphics.Path().apply { moveTo(cx - w, cy - hgt / 2f); lineTo(cx, cy + hgt / 2f); lineTo(cx + w, cy - hgt / 2f) }
                 drawPath(path, colors.onSurfaceVariant, style = Stroke(2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
             }

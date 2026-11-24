@@ -33,13 +33,20 @@ data class MorphItem(
 class MorphRegistry {
     /** The view area every rect is given in. */
     var container: LayoutCoordinates? = null
-    private var provider: (() -> Map<String, MorphItem>)? = null
+    private val providers = ArrayList<() -> Map<String, MorphItem>>()
 
-    /** What the showing view holds now, keyed by occurrence; empty when it reports nothing. */
-    fun snapshot(): Map<String, MorphItem> = runCatching { provider?.invoke() }.getOrNull().orEmpty()
+    /**
+     * What the showing views hold now, keyed by occurrence; empty when none reports anything. Every
+     * page of a pager registers, and only the one on screen answers, so paging changes nothing here.
+     */
+    fun snapshot(): Map<String, MorphItem> {
+        val out = LinkedHashMap<String, MorphItem>()
+        for (p in providers.toList()) runCatching { p() }.getOrNull()?.forEach { (k, v) -> out.putIfAbsent(k, v) }
+        return out
+    }
 
-    fun register(p: () -> Map<String, MorphItem>) { provider = p }
-    fun unregister(p: () -> Map<String, MorphItem>) { if (provider === p) provider = null }
+    fun register(p: () -> Map<String, MorphItem>) { if (providers.none { it === p }) providers += p }
+    fun unregister(p: () -> Map<String, MorphItem>) { providers.removeAll { it === p } }
 
     /** [local] inside [coords], moved into the view area; null when either is gone. */
     fun toContainer(coords: LayoutCoordinates?, local: Rect): Rect? {

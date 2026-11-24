@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.graphicsLayer
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
 import java.time.DayOfWeek
@@ -113,8 +114,10 @@ fun MonthPage(
     sharedMeasurer: TextMeasurer? = null,
     /** A tap on an event opens its day, as in Google Calendar, rather than the event. */
     chipsOpenDay: Boolean = false,
-    /** This is the page on screen: it tells the morph where its chips are. */
-    reportMorph: Boolean = false,
+    /** Whether this is the page on screen, asked only when a view switch wants its chips: never read while paging. */
+    isCurrent: () -> Boolean = { true },
+    /** Whether events arriving now should settle in: not while the view itself is still arriving, when the morph carries them. */
+    mayAnimateArrival: () -> Boolean = { true },
 ) {
     val weeks = remember(month, style.firstDay, fixedSixWeeks) { monthWeeks(month, style.firstDay, fixedSixWeeks) }
     val bars = remember(instances, weeks) { weeks.map { WeekSpanLayout.layout(instances, it) } }
@@ -143,6 +146,8 @@ fun MonthPage(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val registry = LocalMorph.current
     val morphNow by rememberUpdatedState(Triple(weeks, bars, style))
+    val isCurrentNow by rememberUpdatedState(isCurrent)
+    val arrivalNow by rememberUpdatedState(mayAnimateArrival)
     val tile = cal.tile
     val ink = colors.onSurface
     val pulse = LocalTodayPulse.current
@@ -150,13 +155,15 @@ fun MonthPage(
     // A page's events settle into their cells row by row the first time they arrive, rather than popping in.
     val settle = remember(month) { androidx.compose.animation.core.Animatable(if (instances.isEmpty() && !motion.still) 0f else 1f) }
     androidx.compose.runtime.LaunchedEffect(month, instances.isNotEmpty()) {
-        if (instances.isNotEmpty() && settle.value < 1f) settle.animateTo(1f, motion.enter(520))
+        // Only on the page in view: a page filled while off screen would spend frames animating where nobody sees.
+        if (instances.isNotEmpty() && settle.value < 1f) { if (isCurrentNow() && arrivalNow()) settle.animateTo(1f, motion.enter(520)) else settle.snapTo(1f) }
     }
+    val fast = remember { FastText() }
     val provider = remember(registry) {
         {
             val coords = placedAt[0]
             val out = LinkedHashMap<String, MorphItem>()
-            if (registry != null && coords != null && coords.isAttached) {
+            if (registry != null && coords != null && coords.isAttached && isCurrentNow()) {
                 val (ws, bs, st) = morphNow
                 val sz = coords.size
                 val gut = if (st.weekNumbers != WeekNumbers.NONE) with(density) { 26.dp.toPx() } else 0f
@@ -173,11 +180,13 @@ fun MonthPage(
             out as Map<String, MorphItem>
         }
     }
-    MorphSource(reportMorph, provider)
+    MorphSource(true, provider)
 
     Box(modifier) {
         Canvas(
             Modifier.fillMaxSize()
+                // A layer of its own: a swipe moves the drawn page instead of drawing it again every frame.
+                .graphicsLayer()
                 .onGloballyPositioned { placedAt[0] = it }
                 .pointerHoverIcon(if (hovering) PointerIcon.Hand else PointerIcon.Default)
                 .pointerInput(Unit) {
@@ -231,11 +240,12 @@ fun MonthPage(
             weeks.forEachIndexed { r, ws ->
                 // Row by row, each a little after the one above, rising the last few dp into place.
                 val k = if (st >= 1f) 1f else ((st * 1.6f - r * 0.1f).coerceIn(0f, 1f))
-                drawWeek(g, r, ws, month, bars[r], byDay, today, selected, style, marks, measurer, numberStyle, chipText, cal.tile, colors.onSurface, colors.primary, cal, chipsIn = k, pulse = pulse?.value ?: 0f)
+                drawWeek(g, r, ws, month, bars[r], byDay, today, selected, style, marks, measurer, numberStyle, chipText, cal.tile, colors.onSurface, colors.primary, cal, chipsIn = k, pulse = pulse?.value ?: 0f, fast = fast)
             }
         }
-        // One node per day for TalkBack and switch access; taps still land on the canvas.
-        Column(Modifier.fillMaxSize().padding(start = if (gutter) 26.dp else 0.dp)) {
+        // One node per day for TalkBack and switch access; taps still land on the canvas. Built only while a
+        // service that reads them is on, so a page turn composes nothing it does not need.
+        if (rememberAccessibilityOn()) Column(Modifier.fillMaxSize().padding(start = if (gutter) 26.dp else 0.dp)) {
             weeks.forEach { ws ->
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     for (c in 0 until 7) {
@@ -314,6 +324,7 @@ private fun DrawScope.drawWeek(
     chipsIn: Float = 1f,
     /** Today's ripple, 0 to 1; 0 when none runs. */
     pulse: Float = 0f,
+    fast: FastText = FastText(),
 ) {
     val top = r * g.rowH
     // A tile per day, with a little of the page between them; no lines.
@@ -382,13 +393,10 @@ private fun DrawScope.drawWeek(
             }
         }
     }
-    // While a page's events arrive they draw on a layer of their own, faded and lowered by how far they have to go.
-    val layered = chipsIn < 1f
-    if (layered) {
-        if (chipsIn <= 0f) return
-        drawContext.canvas.saveLayer(androidx.compose.ui.geometry.Rect(0f, top, size.width, top + g.rowH + 8.dp.toPx()), androidx.compose.ui.graphics.Paint().apply { alpha = androidx.compose.animation.core.FastOutSlowInEasing.transform(chipsIn) })
-        drawContext.canvas.translate(0f, (1f - androidx.compose.animation.core.FastOutSlowInEasing.transform(chipsIn)) * 6.dp.toPx())
-    }
+    // While a page's events arrive they fade in and rise the last few dp into place: colours and offset only, no layer.
+    if (chipsIn <= 0f) return
+    val fadeIn = androidx.compose.animation.core.FastOutSlowInEasing.transform(chipsIn)
+    val rise = (1f - fadeIn) * 6.dp.toPx()
     // Event bars, lane by lane; a day whose events do not all fit ends in "+N".
     val shownLanes = g.lanes
     // A column whose events need more lanes than fit keeps its last lane for "+N".
@@ -405,12 +413,13 @@ private fun DrawScope.drawWeek(
         val paint = chipPaint(b.instance, style.chipStyle, surface, onSurface, past, style.dimPast)
         val left = g.gutter + b.firstCol * g.cellW + if (b.startsBefore) 0f else g.inset
         val right = g.gutter + (b.lastCol + 1) * g.cellW - if (b.endsAfter) 0f else g.inset
-        val y = g.laneTop(r, b.lane)
+        val y = g.laneTop(r, b.lane) + rise
         val w = right - left
         val corner = CornerRadius(minOf(style.corner * 0.6f, 4f).dp.toPx())
         val isSpan = b.instance.allDay || b.instance.spansDays
         val chipStyle = if (isSpan && style.chipStyle == ChipStyle.DOT) ChipStyle.TINTED else style.chipStyle
-        val p = if (chipStyle != style.chipStyle) chipPaint(b.instance, chipStyle, surface, onSurface, past, style.dimPast) else paint
+        val p0 = if (chipStyle != style.chipStyle) chipPaint(b.instance, chipStyle, surface, onSurface, past, style.dimPast) else paint
+        val p = if (fadeIn >= 1f) p0 else p0.copy(fill = p0.fill.copy(alpha = p0.fill.alpha * fadeIn), stripe = p0.stripe.copy(alpha = p0.stripe.alpha * fadeIn), border = p0.border?.let { it.copy(alpha = it.alpha * fadeIn) })
         var textLeft = left + 4.dp.toPx()
         when (chipStyle) {
             ChipStyle.FILLED -> drawRoundRect(p.fill, Offset(left, y), Size(w, g.laneH), corner)
@@ -434,24 +443,29 @@ private fun DrawScope.drawWeek(
             b.instance.icon?.let { append(it).append(' ') }
             append(chipTitle(b.instance, "·"))
         }
-        val avail = (right - textLeft - 2.dp.toPx()).toInt().coerceAtLeast(1)
         // Cut at the chip's edge rather than spent on "...": in a narrow cell every letter counts.
-        val t = measurer.measure(
-            label,
-            chipText.copy(color = p.text, textDecoration = if (p.strike) TextDecoration.LineThrough else null),
-            overflow = TextOverflow.Clip, softWrap = style.chipLines > 1, maxLines = style.chipLines, constraints = Constraints(maxWidth = avail),
-        )
-        clipRect(left, y, right, y + g.laneH) { drawText(t, topLeft = Offset(textLeft, y + (g.laneH - t.size.height) / 2f)) }
+        if (style.chipLines == 1) {
+            // One line: drawn straight with a paint, no paragraph laid out, so a new page draws quickly.
+            val sizePx = chipText.fontSize.toPx()
+            with(fast) { draw(label, textLeft, y + (g.laneH - height(sizePx)) / 2f, right - 2.dp.toPx(), sizePx, p.text, strike = p.strike, alpha = fadeIn) }
+        } else {
+            val avail = (right - textLeft - 2.dp.toPx()).toInt().coerceAtLeast(1)
+            val t = measurer.measure(
+                label,
+                chipText.copy(color = p.text.copy(alpha = p.text.alpha * fadeIn), textDecoration = if (p.strike) TextDecoration.LineThrough else null),
+                overflow = TextOverflow.Clip, softWrap = true, maxLines = style.chipLines, constraints = Constraints(maxWidth = avail),
+            )
+            clipRect(left, y, right, y + g.laneH) { drawText(t, topLeft = Offset(textLeft, y + (g.laneH - t.size.height) / 2f)) }
+        }
     }
     // "+N" where lanes ran out.
     if (shownLanes > 0) for (c in 0 until 7) {
         val n = hiddenPerCol[c]
         if (n == 0) continue
         val y = g.laneTop(r, shownLanes - 1)
-        val t = measurer.measure("+$n", chipText.copy(color = onSurface.copy(alpha = 0.7f), fontWeight = FontWeight.SemiBold))
-        drawText(t, topLeft = Offset(g.gutter + c * g.cellW + 5.dp.toPx(), y + (g.laneH - t.size.height) / 2f))
+        val t = measurer.measure("+$n", chipText.copy(color = onSurface.copy(alpha = 0.7f * fadeIn), fontWeight = FontWeight.SemiBold))
+        drawText(t, topLeft = Offset(g.gutter + c * g.cellW + 5.dp.toPx(), y + rise + (g.laneH - t.size.height) / 2f))
     }
-    if (layered) drawContext.canvas.restore()
 }
 
 /** A short time, "9:30" or "9:30p" style in 12-hour mode, to save space in a cell. */

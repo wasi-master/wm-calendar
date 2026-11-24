@@ -1,0 +1,3 @@
+# Drawn or computed on every frame of the calendar: compiled ahead of time on install.
+HSPLcom/wasimaster/wmcalendar/ui/grids/**->**(**)**
+Lcom/wasimaster/wmcalendar/ui/grids/**;

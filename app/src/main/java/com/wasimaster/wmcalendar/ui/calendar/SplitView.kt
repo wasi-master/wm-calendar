@@ -2,6 +2,7 @@ package com.wasimaster.wmcalendar.ui.calendar
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -158,7 +159,8 @@ internal fun MiniMonth(
     val latestWeeks by rememberUpdatedState(weeks)
     Box(Modifier.fillMaxSize()) {
         Canvas(
-            Modifier.fillMaxSize().pointerInput(Unit) {
+            // Its own layer, so paging moves it rather than drawing it again each frame.
+            Modifier.fillMaxSize().graphicsLayer().pointerInput(Unit) {
                 detectTapGestures { o ->
                     val ws = latestWeeks
                     val r = (o.y / (size.height / 6f)).toInt().coerceIn(0, 5)

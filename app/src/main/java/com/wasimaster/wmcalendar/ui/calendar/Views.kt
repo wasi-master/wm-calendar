@@ -43,6 +43,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
@@ -80,6 +81,7 @@ import com.wasimaster.wmcalendar.ui.grids.clock
 import com.wasimaster.wmcalendar.ui.grids.monthWeeks
 import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
 import com.wasimaster.wmcalendar.ui.kit.LocalMotion
+import com.wasimaster.wmcalendar.ui.kit.pressDip
 import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
 import com.wasimaster.wmkeyboard.core.tools.AltCalendar
 import com.wasimaster.wmkeyboard.core.tools.AltCalendars
@@ -183,6 +185,16 @@ fun MonthView(
     }
     val describe = rememberDescribe()
     val measurer = rememberTextMeasurer(cacheSize = 2048)
+    // The months either side are composed a moment after this one shows, not in the same frame:
+    // opening the month (and the morph into it) costs one page, and a swipe still finds its neighbour ready.
+    var ahead by remember { mutableStateOf(0) }
+    // Set once the view has arrived: only months reached by a swipe after that settle their events in.
+    val arrived = remember { booleanArrayOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(650)
+        arrived[0] = true
+        ahead = 1
+    }
     Column(Modifier.fillMaxSize()) {
         val opensDay = p[S.monthTap] == "open_day"
         val page: @Composable (Int) -> Unit = { index ->
@@ -235,14 +247,25 @@ fun MonthView(
                 fixedSixWeeks = p[S.sixWeeks],
                 sharedMeasurer = measurer,
                 chipsOpenDay = opensDay,
-                reportMorph = index == pager.currentPage,
+                isCurrent = { index == pager.currentPage },
+                mayAnimateArrival = { arrived[0] },
             )
             }
         }
         if (p[S.monthSwipe] == "vertical") {
-            VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page(it) }
+            VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = ahead) { page(it) }
         } else {
-            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page(it) }
+            // The month either side comes in dimmed and brightens as it settles: the page in view stands forward.
+            // Only alpha: scaling a page of text would make the GPU draw its glyphs again at every size.
+            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = ahead) { index ->
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    if (motion.still) return@graphicsLayer
+                    val off = kotlin.math.abs((pager.currentPage - index) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                    alpha = 1f - 0.4f * off
+                    // Fade each draw rather than an offscreen copy of the page: no extra pass on the GPU.
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                }) { page(index) }
+            }
         }
     }
 }
@@ -438,8 +461,8 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
         if (at > 0) listState.scrollToItem(at)
         kotlinx.coroutines.android.awaitFrame()
         anchored[0] = true
-        // The rest of the range, now the first screen is up; rows keep their place by key as days arrive above.
-        kotlinx.coroutines.android.awaitFrame()
+        // The rest of the range once the schedule has arrived (and any morph into it has landed); rows keep their place by key.
+        kotlinx.coroutines.delay(700)
         if (range.first > anchor.minusDays(14)) range = DayRange(anchor.minusDays(14), maxOf(range.last, anchor.plusDays(120)))
     }
     LaunchedEffect(listState, rows) {
@@ -566,16 +589,17 @@ internal fun AgendaRow(
     // The same paint the grids use, so an event looks alike in every view.
     val paint = com.wasimaster.wmcalendar.ui.grids.chipPaint(i, style.chipStyle, colors.surface, colors.onSurface, past, style.dimPast)
     val shape = RoundedCornerShape(8.dp)
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val stripe = style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.TINTED || style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.DOT
     Row(
-        Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)
+        Modifier.pressDip(press, 0.97f).fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)
             .then(if (onPlaced != null) Modifier.onGloballyPositioned { c ->
                 onPlaced(c, com.wasimaster.wmcalendar.ui.grids.MorphItem(androidx.compose.ui.geometry.Rect.Zero, if (paint.fill.alpha < 0.1f) paint.stripe.copy(alpha = 0.3f) else paint.fill, paint.text, com.wasimaster.wmcalendar.ui.grids.chipTitle(i, ""), 0f, 14f))
             } else Modifier)
             .clip(shape)
             .background(if (style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.DOT) paint.stripe.copy(alpha = 0.10f) else paint.fill)
             .then(paint.border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
-            .clickable { onOpen(i) }
+            .clickable(press, androidx.compose.foundation.LocalIndication.current) { onOpen(i) }
             .padding(horizontal = if (stripe) 8.dp else 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -618,7 +642,8 @@ fun YearView(year: Int, onPickMonth: (YearMonth) -> Unit) {
     val byDay = remember(digests) { digests.associateBy { it.date } }
     val max = remember(digests) { (digests.maxOfOrNull { it.count } ?: 1).coerceAtLeast(1) }
     val cal = LocalCalendarColors.current
-    val measurer = rememberTextMeasurer()
+    // Room for every day number in both colours, so a scroll measures no text.
+    val measurer = rememberTextMeasurer(cacheSize = 96)
     val onSurface = MaterialTheme.colorScheme.onSurface
     val labelStyle = MaterialTheme.typography.labelSmall
     LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
@@ -628,7 +653,7 @@ fun YearView(year: Int, onPickMonth: (YearMonth) -> Unit) {
                 Text(ym.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()), style = MaterialTheme.typography.titleSmall, color = if (YearMonth.from(host.today) == ym) cal.today else MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(6.dp))
                 val weeks = monthWeeks(ym, style.firstDay, true)
-                Canvas(Modifier.fillMaxWidth().aspectRatio(7f / 6f)) {
+                Canvas(Modifier.fillMaxWidth().aspectRatio(7f / 6f).graphicsLayer()) {
                     val cw = size.width / 7f
                     val ch = size.height / 6f
                     weeks.forEachIndexed { r, ws ->
