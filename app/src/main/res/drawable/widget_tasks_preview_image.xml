@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Tasks widget in the widget picker before Android 12 (android:previewImage), drawn at its
+    default size of 180 x 110 dp. Same shapes and colours as layout/widget_tasks_preview.xml, with
+    rounded bars where the text goes; it mirrors TasksWidget in widgets/MoreWidgets.kt. Keep the three in step.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="110dp"
+    android:viewportWidth="180"
+    android:viewportHeight="110">
+    <group android:name="clip">
+        <clip-path android:pathData="M24,0 H156 A24,24 0 0 1 180,24 V86 A24,24 0 0 1 156,110 H24 A24,24 0 0 1 0,86 V24 A24,24 0 0 1 24,0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_background"
+            android:pathData="M0,0 H180 V110 H0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_text"
+            android:pathData="M19.5,24 H52.5 A5.5,5.5 0 0 1 58,29.5 V29.5 A5.5,5.5 0 0 1 52.5,35 H19.5 A5.5,5.5 0 0 1 14,29.5 V29.5 A5.5,5.5 0 0 1 19.5,24 Z" />
+        <path
+            android:fillColor="@color/widget_preview_primary"
+            android:pathData="M150,14 H150 A16,16 0 0 1 166,30 V30 A16,16 0 0 1 150,46 H150 A16,16 0 0 1 134,30 V30 A16,16 0 0 1 150,14 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_primary"
+            android:pathData="M145.5,29 H154.5 A1,1 0 0 1 155.5,30 V30 A1,1 0 0 1 154.5,31 H145.5 A1,1 0 0 1 144.5,30 V30 A1,1 0 0 1 145.5,29 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_primary"
+            android:pathData="M150,24.5 H150 A1,1 0 0 1 151,25.5 V34.5 A1,1 0 0 1 150,35.5 H150 A1,1 0 0 1 149,34.5 V25.5 A1,1 0 0 1 150,24.5 Z" />
+        <path
+            android:fillColor="@color/widget_preview_event_red"
+            android:pathData="M27,58 H27 A13,13 0 0 1 40,71 V71 A13,13 0 0 1 27,84 H27 A13,13 0 0 1 14,71 V71 A13,13 0 0 1 27,58 Z" />
+        <path
+            android:fillColor="@color/widget_preview_background"
+            android:pathData="M27,60 H27 A11,11 0 0 1 38,71 V71 A11,11 0 0 1 27,82 H27 A11,11 0 0 1 16,71 V71 A11,11 0 0 1 27,60 Z" />
+        <path
+            android:fillColor="@color/widget_preview_text"
+            android:pathData="M54,61 H132 A4,4 0 0 1 136,65 V65 A4,4 0 0 1 132,69 H54 A4,4 0 0 1 50,65 V65 A4,4 0 0 1 54,61 Z" />
+        <path
+            android:fillColor="@color/widget_preview_today"
+            android:pathData="M53,77 H87 A3,3 0 0 1 90,80 V80 A3,3 0 0 1 87,83 H53 A3,3 0 0 1 50,80 V80 A3,3 0 0 1 53,77 Z" />
+        <group>
+            <clip-path android:pathData="M0,0 H180 V96 H0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_event_green"
+            android:pathData="M27,93 H27 A13,13 0 0 1 40,106 V106 A13,13 0 0 1 27,119 H27 A13,13 0 0 1 14,106 V106 A13,13 0 0 1 27,93 Z" />
+        <path
+            android:fillColor="@color/widget_preview_background"
+            android:pathData="M27,95 H27 A11,11 0 0 1 38,106 V106 A11,11 0 0 1 27,117 H27 A11,11 0 0 1 16,106 V106 A11,11 0 0 1 27,95 Z" />
+        <path
+            android:fillColor="@color/widget_preview_text"
+            android:pathData="M54,102 H150 A4,4 0 0 1 154,106 V106 A4,4 0 0 1 150,110 H54 A4,4 0 0 1 50,106 V106 A4,4 0 0 1 54,102 Z" />
+        </group>
+    </group>
+</vector>

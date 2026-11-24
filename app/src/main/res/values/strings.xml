@@ -1292,4 +1292,45 @@
     <string name="picture_nothing">No text found in the picture</string>
     <string name="picture_failed">Could not read the picture</string>
     <string name="search_in">In %s</string>
+
+    <!-- Sample content for the widget picker's previews (layout/widget_*_preview.xml). -->
+    <string name="widget_preview_weekday">Wednesday</string>
+    <string name="widget_preview_date">25 November</string>
+    <string name="widget_preview_standup">Team standup</string>
+    <string name="widget_preview_standup_place">\u0020· Room 4B</string>
+    <string name="widget_preview_standup_time" translatable="false">9:30 – 9:45</string>
+    <string name="widget_preview_lunch">Lunch with Maya</string>
+    <string name="widget_preview_lunch_place">\u0020· Café Lina</string>
+    <string name="widget_preview_lunch_time" translatable="false">12:30 – 13:30</string>
+    <string name="widget_preview_dentist">Dentist check-up</string>
+    <string name="widget_preview_dentist_place">\u0020· Elm Street Clinic</string>
+    <string name="widget_preview_dentist_time" translatable="false">10:00 – 10:45</string>
+    <string name="widget_preview_wed_short">Wed</string>
+    <string name="widget_preview_thu_short">Thu</string>
+    <string name="widget_preview_day_25" translatable="false">25</string>
+    <string name="widget_preview_day_26" translatable="false">26</string>
+    <string name="widget_preview_in_min">In 25 min</string>
+    <string name="widget_preview_month">November</string>
+    <string name="widget_preview_sun">S</string>
+    <string name="widget_preview_mon">M</string>
+    <string name="widget_preview_tue">T</string>
+    <string name="widget_preview_wed">W</string>
+    <string name="widget_preview_thu">T</string>
+    <string name="widget_preview_fri">F</string>
+    <string name="widget_preview_sat">S</string>
+    <string name="widget_preview_task_passport">Renew passport</string>
+    <string name="widget_preview_task_bill">Pay the electricity bill</string>
+    <string name="widget_preview_task_car">Book the car service</string>
+    <string name="widget_preview_countdown">Lisbon trip</string>
+    <string name="widget_preview_countdown_left">12 days to go</string>
+    <string name="widget_preview_countdown_days" translatable="false">12</string>
+    <string name="widget_preview_habit_walk">Morning walk</string>
+    <string name="widget_preview_habit_water">Drink water</string>
+    <string name="widget_preview_habit_read">Read 20 pages</string>
+    <string name="widget_preview_habit_water_count" translatable="false">5</string>
+    <string name="widget_preview_habit_walk_streak" translatable="false">12</string>
+    <string name="widget_preview_habit_water_streak" translatable="false">4</string>
+    <string name="widget_preview_habit_read_streak" translatable="false">9</string>
+    <string name="widget_preview_check" translatable="false">✓</string>
+    <string name="widget_preview_plus" translatable="false">+</string>
 </resources>

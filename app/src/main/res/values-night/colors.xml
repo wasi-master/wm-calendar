@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window">#FF101418</color>
+    <!-- Widget picker previews: the colours WidgetKit.colors gives with the default settings. -->
+    <color name="widget_preview_background">#FF101418</color>
+    <color name="widget_preview_surface">#FF1C2024</color>
+    <color name="widget_preview_text">#FFE0E3E8</color>
+    <color name="widget_preview_text_mid">#FFC2C7CF</color>
+    <color name="widget_preview_primary">#FF83A5E0</color>
+    <color name="widget_preview_on_primary">#FF381E72</color>
+    <color name="widget_preview_today">#FFEA7260</color>
 </resources>

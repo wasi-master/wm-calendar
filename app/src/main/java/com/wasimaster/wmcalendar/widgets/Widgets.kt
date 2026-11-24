@@ -98,41 +98,49 @@ open class AgendaWidget(private val days: Int? = null) : GlanceAppWidget() {
                 Text(context.getString(if (todayOnly) R.string.widget_nothing_today else R.string.widget_nothing), style = WidgetKit.style(colors.textMid, ts.sp))
                 return@Column
             }
-            val rows = ArrayList<Pair<LocalDate?, Instance?>>()
-            var last: LocalDate? = null
-            for (i in list) {
-                val d = maxOf(i.startDay, today)
-                if (!todayOnly && d != last) rows += d to null
-                last = d
-                rows += null to i
-            }
+            // As Google Calendar's schedule widget: one row per day, the day on the left and its
+            // events beside it as chips in their own colours.
+            val days = list.groupBy { maxOf(it.startDay, today) }.toList()
             LazyColumn(GlanceModifier.fillMaxSize()) {
-                items(rows.size) { n ->
-                    val (d, i) = rows[n]
-                    if (d != null) Text(
-                        dayTitle(context, d, today), GlanceModifier.padding(top = if (n == 0) 0.dp else 8.dp, bottom = 2.dp).clickable(WidgetKit.openDay(context, d)),
-                        style = WidgetKit.style(if (d == today) colors.today else colors.textMid, (ts - 1).sp, FontWeight.Medium),
-                    )
-                    else if (i != null) EventRow(context, i, colors)
+                items(days.size) { n ->
+                    val (d, events) = days[n]
+                    Row(GlanceModifier.fillMaxWidth().padding(top = if (n == 0) 0.dp else 8.dp)) {
+                        if (!todayOnly) DayColumn(context, d, today, colors)
+                        Column(GlanceModifier.defaultWeight()) {
+                            events.forEachIndexed { k, i -> EventChip(context, i, colors, GlanceModifier.fillMaxWidth().padding(top = if (k == 0) 0.dp else 4.dp)) }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+/** A day's weekday and date beside its events; today in the today colour. */
 @Composable
-private fun EventRow(context: Context, i: Instance, colors: WidgetColors) {
-    val ts = colors.textSize
-    Row(
-        GlanceModifier.fillMaxWidth().padding(vertical = 2.dp).background(WidgetKit.tint(i)).cornerRadius(10.dp).clickable(WidgetKit.openEvent(context, i)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(GlanceModifier.width(4.dp).height(34.dp).background(WidgetKit.eventColor(i))) {}
-        Column(GlanceModifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Text((i.icon?.let { "$it " } ?: "") + i.title.ifBlank { context.getString(R.string.no_title) }, style = WidgetKit.style(colors.text, ts.sp, FontWeight.Medium), maxLines = 1)
-            Text(whenText(context, i) + if (i.location.isNotBlank()) " · " + i.location else "", style = WidgetKit.style(colors.textMid, (ts - 2).sp), maxLines = 1)
-        }
+private fun DayColumn(context: Context, d: LocalDate, today: LocalDate, colors: WidgetColors) {
+    val isToday = d == today
+    Column(GlanceModifier.width(44.dp).clickable(WidgetKit.openDay(context, d))) {
+        Text(
+            d.dayOfWeek.getDisplayName(JTextStyle.SHORT, Locale.getDefault()),
+            style = WidgetKit.style(if (isToday) colors.today else colors.textMid, (colors.textSize - 2).sp, FontWeight.Medium), maxLines = 1,
+        )
+        Text(d.dayOfMonth.toString(), style = WidgetKit.style(if (isToday) colors.today else colors.text, (colors.textSize + 7).sp, if (isToday) FontWeight.Bold else FontWeight.Normal), maxLines = 1)
     }
+}
+
+/** One event as a chip in its own colour: the title, and under it the time and place. */
+@Composable
+private fun EventChip(context: Context, i: Instance, colors: WidgetColors, modifier: GlanceModifier) {
+    val ts = colors.textSize
+    // The gap between chips sits outside the chip's colour, so it goes on a wrapper.
+    Box(modifier) { Column(
+        GlanceModifier.fillMaxWidth().background(WidgetKit.eventColor(i)).cornerRadius(8.dp).padding(horizontal = 10.dp, vertical = if (i.allDay) 4.dp else 6.dp)
+            .clickable(WidgetKit.openEvent(context, i)),
+    ) {
+        Text((i.icon?.let { "$it " } ?: "") + i.title.ifBlank { context.getString(R.string.no_title) }, style = WidgetKit.style(WidgetKit.onEvent(i), ts.sp, FontWeight.Medium), maxLines = 1)
+        if (!i.allDay) Text(whenText(context, i) + if (i.location.isNotBlank()) " · " + i.location else "", style = WidgetKit.style(WidgetKit.onEventMid(i), (ts - 2).sp), maxLines = 1)
+    } }
 }
 
 class AgendaWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -186,9 +194,15 @@ class NextWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = NextWidget()
 }
 
-/** This month as a grid: today ringed, a dot under days with events, each day opens there. */
+/**
+ * This month as a grid, as Google Calendar's month widget draws it: today ringed, a "+" for a new
+ * event, and in each day its events as chips in their colours when the widget is tall enough for
+ * them (a dot under the day when it is not). Each day opens there.
+ */
 class MonthWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(DpSize(180.dp, 180.dp), DpSize(250.dp, 250.dp), DpSize(320.dp, 320.dp)))
+    override val sizeMode = SizeMode.Responsive(
+        setOf(DpSize(180.dp, 180.dp), DpSize(250.dp, 250.dp), DpSize(250.dp, 380.dp), DpSize(320.dp, 320.dp), DpSize(320.dp, 460.dp)),
+    )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val p = Wiring.prefs(context)
@@ -196,21 +210,33 @@ class MonthWidget : GlanceAppWidget() {
         val month = YearMonth.from(today)
         val first = Looks.firstDay(p)
         val weeks = monthWeeks(month, first, false)
-        val busy = withContext(Dispatchers.IO) {
+        val byDay = withContext(Dispatchers.IO) {
             val store = Wiring.store(context)
             store.queryInstances(com.wasimaster.wmcalendar.engine.DayRange(weeks.first(), weeks.last().plusDays(6)), ZoneId.systemDefault())
-                .flatMap { i -> i.days.toList() }.groupingBy { it }.eachCount()
+                .sortedWith(compareBy<Instance>({ !it.allDay }, { it.start }))
+                .flatMap { i -> i.days.map { it to i } }.groupBy({ it.first }, { it.second })
         }
         val colors = WidgetKit.colors(context)
         provideContent {
-            val cell = (LocalSize.current.width - 16.dp) / 7
+            val size = LocalSize.current
+            val cell = (size.width - 16.dp) / 7
             val small = cell < 32.dp
+            // Header, weekday letters and padding take about 62 dp; what is left is shared by the weeks.
+            val rowHeight = (size.height - 62.dp) / weeks.size
+            val chips = if (small) 0 else ((rowHeight - 22.dp) / 13.dp).toInt().coerceIn(0, 3)
             Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp).padding(8.dp)) {
-                Text(
-                    month.month.getDisplayName(JTextStyle.FULL_STANDALONE, Locale.getDefault()).replaceFirstChar { it.titlecase() },
-                    GlanceModifier.padding(start = 6.dp, bottom = 4.dp).clickable(WidgetKit.openApp(context)),
-                    style = WidgetKit.style(colors.text, (colors.textSize + 2).sp, FontWeight.Bold),
-                )
+                Row(GlanceModifier.fillMaxWidth().padding(start = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        month.month.getDisplayName(JTextStyle.FULL_STANDALONE, Locale.getDefault()).replaceFirstChar { it.titlecase() },
+                        GlanceModifier.defaultWeight().clickable(WidgetKit.openApp(context)),
+                        style = WidgetKit.style(colors.text, (colors.textSize + 2).sp, FontWeight.Bold),
+                    )
+                    Box(
+                        GlanceModifier.size(28.dp).background(colors.primary).cornerRadius(14.dp).clickable(WidgetKit.newEvent(context))
+                            .semantics { contentDescription = context.getString(R.string.new_event) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("+", style = WidgetKit.style(colors.onPrimary, 16.sp, FontWeight.Bold)) }
+                }
                 Row(GlanceModifier.fillMaxWidth()) {
                     for (k in 0 until 7) {
                         val d = first.plus(k.toLong())
@@ -223,23 +249,45 @@ class MonthWidget : GlanceAppWidget() {
                             val d = w.plusDays(k.toLong())
                             val inMonth = YearMonth.from(d) == month
                             val isToday = d == today
-                            Column(GlanceModifier.width(cell).fillMaxHeight().clickable(WidgetKit.openDay(context, d)), horizontalAlignment = Alignment.CenterHorizontally, verticalAlignment = Alignment.CenterVertically) {
+                            val events = if (inMonth) byDay[d].orEmpty() else emptyList()
+                            Column(
+                                GlanceModifier.width(cell).fillMaxHeight().clickable(WidgetKit.openDay(context, d)),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalAlignment = if (chips > 0) Alignment.Top else Alignment.CenterVertically,
+                            ) {
                                 Box(
-                                    GlanceModifier.size(if (small) 20.dp else 26.dp).then(if (isToday) GlanceModifier.background(colors.today).cornerRadius(13.dp) else GlanceModifier),
+                                    GlanceModifier.size(if (small) 20.dp else 22.dp).then(if (isToday) GlanceModifier.background(colors.today).cornerRadius(11.dp) else GlanceModifier),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         d.dayOfMonth.toString(),
-                                        style = WidgetKit.style(if (isToday) colors.onToday else if (inMonth) colors.text else colors.textMid, if (small) 10.sp else 12.sp, if (isToday) FontWeight.Bold else FontWeight.Normal).copy(textAlign = TextAlign.Center),
+                                        style = WidgetKit.style(if (isToday) colors.onToday else if (inMonth) colors.text else colors.textMid, if (small) 10.sp else 11.sp, if (isToday) FontWeight.Bold else FontWeight.Normal).copy(textAlign = TextAlign.Center),
                                     )
                                 }
-                                Box(GlanceModifier.size(4.dp).cornerRadius(2.dp).background(if ((busy[d] ?: 0) > 0 && inMonth) colors.primary else androidx.glance.unit.ColorProvider(androidx.compose.ui.graphics.Color.Transparent))) {}
+                                if (chips == 0) {
+                                    Box(GlanceModifier.size(4.dp).cornerRadius(2.dp).background(if (events.isNotEmpty()) colors.primary else androidx.glance.unit.ColorProvider(androidx.compose.ui.graphics.Color.Transparent))) {}
+                                } else {
+                                    val shown = if (events.size > chips) chips - 1 else events.size
+                                    for (i in events.take(shown)) DayChip(i)
+                                    if (events.size > shown) Text("+${events.size - shown}", style = WidgetKit.style(colors.textMid, 8.sp), maxLines = 1)
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** An event inside a month cell: its title on its colour, one line. */
+@Composable
+private fun DayChip(i: Instance) {
+    Box(GlanceModifier.fillMaxWidth().padding(start = 1.dp, end = 1.dp, top = 1.dp)) {
+        Text(
+            i.title.ifBlank { " " }, GlanceModifier.fillMaxWidth().background(WidgetKit.eventColor(i)).cornerRadius(3.dp).padding(horizontal = 2.dp),
+            style = WidgetKit.style(WidgetKit.onEvent(i), 8.sp, FontWeight.Medium), maxLines = 1,
+        )
     }
 }
 

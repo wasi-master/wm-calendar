@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Today widget in the widget picker before Android 12 (android:previewImage), drawn at its
+    default size of 250 x 110 dp. Same shapes and colours as layout/widget_today_preview.xml, with
+    rounded bars where the text goes; it mirrors AgendaWidget (today only) in widgets/Widgets.kt. Keep the three in step.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="110dp"
+    android:viewportWidth="250"
+    android:viewportHeight="110">
+    <group android:name="clip">
+        <clip-path android:pathData="M24,0 H226 A24,24 0 0 1 250,24 V86 A24,24 0 0 1 226,110 H24 A24,24 0 0 1 0,86 V24 A24,24 0 0 1 24,0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_background"
+            android:pathData="M0,0 H250 V110 H0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_today"
+            android:pathData="M18,17 H66 A4,4 0 0 1 70,21 V21 A4,4 0 0 1 66,25 H18 A4,4 0 0 1 14,21 V21 A4,4 0 0 1 18,17 Z" />
+        <path
+            android:fillColor="@color/widget_preview_text"
+            android:pathData="M20.5,32 H111.5 A6.5,6.5 0 0 1 118,38.5 V38.5 A6.5,6.5 0 0 1 111.5,45 H20.5 A6.5,6.5 0 0 1 14,38.5 V38.5 A6.5,6.5 0 0 1 20.5,32 Z" />
+        <path
+            android:fillColor="@color/widget_preview_primary"
+            android:pathData="M218,16 H218 A18,18 0 0 1 236,34 V34 A18,18 0 0 1 218,52 H218 A18,18 0 0 1 200,34 V34 A18,18 0 0 1 218,16 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_primary"
+            android:pathData="M213,33 H223 A1,1 0 0 1 224,34 V34 A1,1 0 0 1 223,35 H213 A1,1 0 0 1 212,34 V34 A1,1 0 0 1 213,33 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_primary"
+            android:pathData="M218,28 H218 A1,1 0 0 1 219,29 V39 A1,1 0 0 1 218,40 H218 A1,1 0 0 1 217,39 V29 A1,1 0 0 1 218,28 Z" />
+        <path
+            android:fillColor="@color/widget_preview_event_blue"
+            android:pathData="M22,63 H228 A8,8 0 0 1 236,71 V88 A8,8 0 0 1 228,96 H22 A8,8 0 0 1 14,88 V71 A8,8 0 0 1 22,63 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_event"
+            android:pathData="M28,72 H98 A4,4 0 0 1 102,76 V76 A4,4 0 0 1 98,80 H28 A4,4 0 0 1 24,76 V76 A4,4 0 0 1 28,72 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_event_mid"
+            android:pathData="M27,89 H125 A3,3 0 0 1 128,92 V92 A3,3 0 0 1 125,95 H27 A3,3 0 0 1 24,92 V92 A3,3 0 0 1 27,89 Z" />
+    </group>
+</vector>

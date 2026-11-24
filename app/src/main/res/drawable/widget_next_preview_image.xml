@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Next event widget in the widget picker before Android 12 (android:previewImage), drawn at its
+    default size of 110 x 110 dp. Same shapes and colours as layout/widget_next_preview.xml, with
+    rounded bars where the text goes; it mirrors NextWidget in widgets/Widgets.kt. Keep the three in step.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="110dp"
+    android:height="110dp"
+    android:viewportWidth="110"
+    android:viewportHeight="110">
+    <group android:name="clip">
+        <clip-path android:pathData="M24,0 H86 A24,24 0 0 1 110,24 V86 A24,24 0 0 1 86,110 H24 A24,24 0 0 1 0,86 V24 A24,24 0 0 1 24,0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_background"
+            android:pathData="M0,0 H110 V110 H0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_today"
+            android:pathData="M16,33 H58 A4,4 0 0 1 62,37 V37 A4,4 0 0 1 58,41 H16 A4,4 0 0 1 12,37 V37 A4,4 0 0 1 16,33 Z" />
+        <path
+            android:fillColor="@color/widget_preview_text"
+            android:pathData="M18,49 H86 A6,6 0 0 1 92,55 V55 A6,6 0 0 1 86,61 H18 A6,6 0 0 1 12,55 V55 A6,6 0 0 1 18,49 Z" />
+        <path
+            android:fillColor="@color/widget_preview_text_mid"
+            android:pathData="M15.5,68 H64.5 A3.5,3.5 0 0 1 68,71.5 V71.5 A3.5,3.5 0 0 1 64.5,75 H15.5 A3.5,3.5 0 0 1 12,71.5 V71.5 A3.5,3.5 0 0 1 15.5,68 Z" />
+    </group>
+</vector>

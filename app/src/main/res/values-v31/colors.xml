@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 and up: dynamic colour is on by default, so the previews take the wallpaper's palette as the widgets do. -->
+    <color name="widget_preview_background">@android:color/system_neutral1_10</color>
+    <color name="widget_preview_surface">@android:color/system_neutral1_50</color>
+    <color name="widget_preview_text">@android:color/system_neutral1_900</color>
+    <color name="widget_preview_text_mid">@android:color/system_neutral2_700</color>
+    <color name="widget_preview_primary">@android:color/system_accent1_600</color>
+    <color name="widget_preview_on_primary">@android:color/system_accent1_0</color>
+</resources>

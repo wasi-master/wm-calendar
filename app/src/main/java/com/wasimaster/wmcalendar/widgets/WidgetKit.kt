@@ -13,6 +13,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.glance.action.Action
@@ -114,7 +115,11 @@ object WidgetKit {
 
     fun eventColor(i: Instance) = ColorProvider(Color(i.color))
 
-    fun tint(i: Instance) = DayNight(Color(i.color).copy(alpha = 0.16f), Color(i.color).copy(alpha = 0.28f))
+    /** Text on an event's own colour, as Google Calendar writes it: white, or near-black on a pale colour. */
+    fun onEvent(i: Instance) = ColorProvider(if (Color(i.color).luminance() > 0.6f) Color(0xFF171C21) else Color.White)
+
+    /** The time line under a chip's title, a little quieter than the title. */
+    fun onEventMid(i: Instance) = ColorProvider(if (Color(i.color).luminance() > 0.6f) Color(0xCC171C21) else Color(0xDDFFFFFF))
 
     val SMALL = 11.sp
 }

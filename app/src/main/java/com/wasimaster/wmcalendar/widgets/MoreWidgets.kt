@@ -161,8 +161,11 @@ class CountdownWidget : GlanceAppWidget() {
         provideContent {
             val ts = colors.textSize
             val big = LocalSize.current.height > 160.dp
+            // One cell tall leaves about 60 dp: less padding, and the title on one line.
+            val short = LocalSize.current.height < 80.dp
             Column(
-                GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp).padding(14.dp).clickable(openRoute(context, "countdowns")),
+                GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp)
+                    .padding(horizontal = 14.dp, vertical = if (short) 6.dp else 14.dp).clickable(openRoute(context, "countdowns")),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (list.isEmpty()) {
@@ -172,14 +175,14 @@ class CountdownWidget : GlanceAppWidget() {
                 for ((c, r) in list.take(if (big) 4 else 1)) {
                     val accent = ColorProvider(Color(c.color))
                     val days = r.days
-                    Row(GlanceModifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(GlanceModifier.fillMaxWidth().padding(vertical = if (short) 0.dp else 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(GlanceModifier.defaultWeight()) {
-                            Text(listOfNotNull(c.icon, c.title).joinToString(" "), style = WidgetKit.style(colors.text, ts.sp, FontWeight.Medium), maxLines = 2)
-                            if (!big) Text(context.resources.getQuantityString(R.plurals.widget_days_left, days.toInt(), days.toInt()), style = WidgetKit.style(colors.textMid, (ts - 2).sp))
+                            Text(listOfNotNull(c.icon, c.title).joinToString(" "), style = WidgetKit.style(colors.text, ts.sp, FontWeight.Medium), maxLines = if (short) 1 else 2)
+                            if (!big) Text(context.resources.getQuantityString(R.plurals.widget_days_left, days.toInt(), days.toInt()), style = WidgetKit.style(colors.textMid, (ts - 2).sp), maxLines = 1)
                         }
                         Text(
                             if (days == 0L && !c.allDay) "${r.hours}h" else days.toString(),
-                            style = WidgetKit.style(accent, (if (big) ts + 8 else ts + 16).sp, FontWeight.Bold).copy(textAlign = TextAlign.End),
+                            style = WidgetKit.style(accent, (if (big) ts + 8 else if (short) ts + 9 else ts + 16).sp, FontWeight.Bold).copy(textAlign = TextAlign.End),
                         )
                     }
                 }

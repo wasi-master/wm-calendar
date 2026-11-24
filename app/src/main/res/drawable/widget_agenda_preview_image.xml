@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Schedule widget in the widget picker before Android 12 (android:previewImage), drawn at its
+    default size of 250 x 180 dp. Same shapes and colours as layout/widget_agenda_preview.xml, with
+    rounded bars where the text goes; it mirrors AgendaWidget in widgets/Widgets.kt. Keep the three in step.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="180dp"
+    android:viewportWidth="250"
+    android:viewportHeight="180">
+    <group android:name="clip">
+        <clip-path android:pathData="M24,0 H226 A24,24 0 0 1 250,24 V156 A24,24 0 0 1 226,180 H24 A24,24 0 0 1 0,156 V24 A24,24 0 0 1 24,0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_background"
+            android:pathData="M0,0 H250 V180 H0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_today"
+            android:pathData="M18,17 H66 A4,4 0 0 1 70,21 V21 A4,4 0 0 1 66,25 H18 A4,4 0 0 1 14,21 V21 A4,4 0 0 1 18,17 Z" />
+        <path
+            android:fillColor="@color/widget_preview_text"
+            android:pathData="M20.5,32 H111.5 A6.5,6.5 0 0 1 118,38.5 V38.5 A6.5,6.5 0 0 1 111.5,45 H20.5 A6.5,6.5 0 0 1 14,38.5 V38.5 A6.5,6.5 0 0 1 20.5,32 Z" />
+        <path
+            android:fillColor="@color/widget_preview_primary"
+            android:pathData="M218,16 H218 A18,18 0 0 1 236,34 V34 A18,18 0 0 1 218,52 H218 A18,18 0 0 1 200,34 V34 A18,18 0 0 1 218,16 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_primary"
+            android:pathData="M213,33 H223 A1,1 0 0 1 224,34 V34 A1,1 0 0 1 223,35 H213 A1,1 0 0 1 212,34 V34 A1,1 0 0 1 213,33 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_primary"
+            android:pathData="M218,28 H218 A1,1 0 0 1 219,29 V39 A1,1 0 0 1 218,40 H218 A1,1 0 0 1 217,39 V29 A1,1 0 0 1 218,28 Z" />
+        <path
+            android:fillColor="@color/widget_preview_today"
+            android:pathData="M17,65 H33 A3,3 0 0 1 36,68 V68 A3,3 0 0 1 33,71 H17 A3,3 0 0 1 14,68 V68 A3,3 0 0 1 17,65 Z" />
+        <path
+            android:fillColor="@color/widget_preview_today"
+            android:pathData="M21,79 H29 A7,7 0 0 1 36,86 V86 A7,7 0 0 1 29,93 H21 A7,7 0 0 1 14,86 V86 A7,7 0 0 1 21,79 Z" />
+        <path
+            android:fillColor="@color/widget_preview_event_blue"
+            android:pathData="M66,63 H228 A8,8 0 0 1 236,71 V99 A8,8 0 0 1 228,107 H66 A8,8 0 0 1 58,99 V71 A8,8 0 0 1 66,63 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_event"
+            android:pathData="M72,72 H142 A4,4 0 0 1 146,76 V76 A4,4 0 0 1 142,80 H72 A4,4 0 0 1 68,76 V76 A4,4 0 0 1 72,72 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_event_mid"
+            android:pathData="M71,89 H169 A3,3 0 0 1 172,92 V92 A3,3 0 0 1 169,95 H71 A3,3 0 0 1 68,92 V92 A3,3 0 0 1 71,89 Z" />
+        <path
+            android:fillColor="@color/widget_preview_event_green"
+            android:pathData="M66,111 H228 A8,8 0 0 1 236,119 V147 A8,8 0 0 1 228,155 H66 A8,8 0 0 1 58,147 V119 A8,8 0 0 1 66,111 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_event"
+            android:pathData="M72,120 H156 A4,4 0 0 1 160,124 V124 A4,4 0 0 1 156,128 H72 A4,4 0 0 1 68,124 V124 A4,4 0 0 1 72,120 Z" />
+        <path
+            android:fillColor="@color/widget_preview_on_event_mid"
+            android:pathData="M71,137 H183 A3,3 0 0 1 186,140 V140 A3,3 0 0 1 183,143 H71 A3,3 0 0 1 68,140 V140 A3,3 0 0 1 71,137 Z" />
+        <path
+            android:fillColor="@color/widget_preview_text_mid"
+            android:pathData="M17,165 H33 A3,3 0 0 1 36,168 V168 A3,3 0 0 1 33,171 H17 A3,3 0 0 1 14,168 V168 A3,3 0 0 1 17,165 Z" />
+    </group>
+</vector>

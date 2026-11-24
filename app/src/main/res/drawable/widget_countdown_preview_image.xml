@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Countdowns widget in the widget picker before Android 12 (android:previewImage), drawn at its
+    default size of 110 x 60 dp. Same shapes and colours as layout/widget_countdown_preview.xml, with
+    rounded bars where the text goes; it mirrors CountdownWidget (small) in widgets/MoreWidgets.kt. Keep the three in step.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="110dp"
+    android:height="60dp"
+    android:viewportWidth="110"
+    android:viewportHeight="60">
+    <group android:name="clip">
+        <clip-path android:pathData="M24,0 H86 A24,24 0 0 1 110,24 V36 A24,24 0 0 1 86,60 H24 A24,24 0 0 1 0,36 V24 A24,24 0 0 1 24,0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_background"
+            android:pathData="M0,0 H110 V60 H0 Z" />
+        <path
+            android:fillColor="@color/widget_preview_text"
+            android:pathData="M18,18 H56 A4,4 0 0 1 60,22 V22 A4,4 0 0 1 56,26 H18 A4,4 0 0 1 14,22 V22 A4,4 0 0 1 18,18 Z" />
+        <path
+            android:fillColor="@color/widget_preview_text_mid"
+            android:pathData="M17,33 H61 A3,3 0 0 1 64,36 V36 A3,3 0 0 1 61,39 H17 A3,3 0 0 1 14,36 V36 A3,3 0 0 1 17,33 Z" />
+        <path
+            android:fillColor="@color/widget_preview_event_purple"
+            android:pathData="M77,19 H91 A5,5 0 0 1 96,24 V32 A5,5 0 0 1 91,37 H77 A5,5 0 0 1 72,32 V24 A5,5 0 0 1 77,19 Z" />
+    </group>
+</vector>
