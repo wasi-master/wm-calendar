@@ -30,6 +30,7 @@ import androidx.compose.foundation.background
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -141,7 +142,7 @@ private fun Graph() {
     LaunchedEffect(Unit) {
         Wiring.pendingDate.filterNotNull().collect { day ->
             Wiring.pendingDate.value = null
-            if (!nav.popBackStack("calendar", inclusive = false)) nav.navigate("calendar")
+            nav.backToCalendar()
             com.wasimaster.wmcalendar.ui.calendar.TodaySignal.bump(day)
         }
     }
@@ -151,7 +152,7 @@ private fun Graph() {
             Wiring.pendingOpen.value = null
             val found = withContext(Dispatchers.IO) { findOccurrence(host, id, occ) }
             if (found != null) {
-                if (!nav.popBackStack("calendar", inclusive = false)) nav.navigate("calendar")
+                nav.backToCalendar()
                 host.openRequest = found
             }
         }
@@ -222,7 +223,7 @@ private fun Graph() {
                 com.wasimaster.wmcalendar.ui.insights.InsightsScreen(onBack = { nav.popBackStack() }, onOpen = { i ->
                     host.openRequest = i
                     com.wasimaster.wmcalendar.ui.calendar.TodaySignal.bump(i.startDay)
-                    nav.popBackStack("calendar", inclusive = false)
+                    nav.backToCalendar()
                 })
             }
             page("free") { com.wasimaster.wmcalendar.ui.insights.FreeScreen(onBack = { nav.popBackStack() }) }
@@ -233,7 +234,7 @@ private fun Graph() {
             }
             page("places") {
                 com.wasimaster.wmcalendar.ui.insights.PlacesScreen(onBack = { nav.popBackStack() }, onOpen = { i ->
-                    if (!nav.popBackStack("calendar", inclusive = false)) nav.navigate("calendar")
+                    nav.backToCalendar()
                     host.openRequest = i
                 })
             }
@@ -276,6 +277,17 @@ private fun NavGraphBuilder.page(
     content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit,
 ) = composable(route, arguments) { entry ->
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) { content(entry) }
+}
+
+/**
+ * Back to the calendar, wherever the app is. popBackStack("calendar") returns false both when the
+ * calendar is not on the stack and when it is already on top, with nothing above it to pop; only
+ * the first should push one, or a reminder tapped over the calendar stacks a second calendar,
+ * and Back then takes two presses to leave.
+ */
+private fun NavHostController.backToCalendar() {
+    if (currentDestination?.route == "calendar") return
+    if (!popBackStack("calendar", inclusive = false)) navigate("calendar")
 }
 
 /** A date as a route argument. */
