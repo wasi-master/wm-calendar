@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
 import java.time.DayOfWeek
@@ -112,6 +113,8 @@ fun MonthPage(
     sharedMeasurer: TextMeasurer? = null,
     /** A tap on an event opens its day, as in Google Calendar, rather than the event. */
     chipsOpenDay: Boolean = false,
+    /** This is the page on screen: it tells the morph where its chips are. */
+    reportMorph: Boolean = false,
 ) {
     val weeks = remember(month, style.firstDay, fixedSixWeeks) { monthWeeks(month, style.firstDay, fixedSixWeeks) }
     val bars = remember(instances, weeks) { weeks.map { WeekSpanLayout.layout(instances, it) } }
@@ -135,10 +138,47 @@ fun MonthPage(
     val longDay by rememberUpdatedState(onDayLongPress)
     val secondary by rememberUpdatedState(onSecondary)
     var hovering by remember { mutableStateOf(false) }
+    // Where the canvas is, for the morph: a reference, not state, so placing it recomposes nothing.
+    val placedAt = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val registry = LocalMorph.current
+    val morphNow by rememberUpdatedState(Triple(weeks, bars, style))
+    val tile = cal.tile
+    val ink = colors.onSurface
+    val pulse = LocalTodayPulse.current
+    val motion = com.wasimaster.wmcalendar.ui.kit.LocalMotion.current
+    // A page's events settle into their cells row by row the first time they arrive, rather than popping in.
+    val settle = remember(month) { androidx.compose.animation.core.Animatable(if (instances.isEmpty() && !motion.still) 0f else 1f) }
+    androidx.compose.runtime.LaunchedEffect(month, instances.isNotEmpty()) {
+        if (instances.isNotEmpty() && settle.value < 1f) settle.animateTo(1f, motion.enter(520))
+    }
+    val provider = remember(registry) {
+        {
+            val coords = placedAt[0]
+            val out = LinkedHashMap<String, MorphItem>()
+            if (registry != null && coords != null && coords.isAttached) {
+                val (ws, bs, st) = morphNow
+                val sz = coords.size
+                val gut = if (st.weekNumbers != WeekNumbers.NONE) with(density) { 26.dp.toPx() } else 0f
+                val g = MonthGeometry(sz.width.toFloat(), sz.height.toFloat(), ws.size, gut, density, st)
+                val corner = with(density) { minOf(st.corner * 0.6f, 4f).dp.toPx() }
+                ws.indices.forEach { r -> monthChipRects(g, r, bs[r]).forEach { (b, rect) ->
+                    val key = morphKey(b.instance)
+                    if (key in out) return@forEach
+                    val p = chipPaint(b.instance, st.chipStyle, tile, ink, false, st.dimPast)
+                    val fill = if (p.fill.alpha < 0.1f) p.stripe.copy(alpha = 0.3f) else p.fill
+                    registry.toContainer(coords, rect)?.let { out[key] = MorphItem(it, fill, p.text, chipTitle(b.instance, ""), corner, st.chipTextSp) }
+                } }
+            }
+            out as Map<String, MorphItem>
+        }
+    }
+    MorphSource(reportMorph, provider)
 
     Box(modifier) {
         Canvas(
             Modifier.fillMaxSize()
+                .onGloballyPositioned { placedAt[0] = it }
                 .pointerHoverIcon(if (hovering) PointerIcon.Hand else PointerIcon.Default)
                 .pointerInput(Unit) {
                     fun hit(o: Offset): Pair<LocalDate, Instance?>? {
@@ -187,8 +227,11 @@ fun MonthPage(
             },
         ) {
             val g = MonthGeometry(size.width, size.height, weeks.size, if (gutter) 26.dp.toPx() else 0f, this, style)
+            val st = settle.value
             weeks.forEachIndexed { r, ws ->
-                drawWeek(g, r, ws, month, bars[r], byDay, today, selected, style, marks, measurer, numberStyle, chipText, cal.tile, colors.onSurface, colors.primary, cal)
+                // Row by row, each a little after the one above, rising the last few dp into place.
+                val k = if (st >= 1f) 1f else ((st * 1.6f - r * 0.1f).coerceIn(0f, 1f))
+                drawWeek(g, r, ws, month, bars[r], byDay, today, selected, style, marks, measurer, numberStyle, chipText, cal.tile, colors.onSurface, colors.primary, cal, chipsIn = k, pulse = pulse?.value ?: 0f)
             }
         }
         // One node per day for TalkBack and switch access; taps still land on the canvas.
@@ -206,6 +249,21 @@ fun MonthPage(
                 }
             }
         }
+    }
+}
+
+/** The chips a week row shows, with their rects on the page: what [drawWeek] draws, for the morph. */
+internal fun monthChipRects(g: MonthGeometry, r: Int, bars: List<SpanBar>): List<Pair<SpanBar, androidx.compose.ui.geometry.Rect>> {
+    val shownLanes = g.lanes
+    val needed = IntArray(7)
+    for (b in bars) for (c in b.firstCol..b.lastCol) needed[c] = maxOf(needed[c], b.lane + 1)
+    val limit = IntArray(7) { if (needed[it] > shownLanes) shownLanes - 1 else shownLanes }
+    return bars.mapNotNull { b ->
+        if ((b.firstCol..b.lastCol).any { b.lane >= limit[it] }) return@mapNotNull null
+        val left = g.gutter + b.firstCol * g.cellW + if (b.startsBefore) 0f else g.inset
+        val right = g.gutter + (b.lastCol + 1) * g.cellW - if (b.endsAfter) 0f else g.inset
+        val y = g.laneTop(r, b.lane)
+        b to androidx.compose.ui.geometry.Rect(left, y, right, y + g.laneH)
     }
 }
 
@@ -252,6 +310,10 @@ private fun DrawScope.drawWeek(
     onSurface: Color,
     primary: Color,
     cal: com.wasimaster.wmcalendar.ui.kit.CalendarColors,
+    /** How far the row's chips have settled in, 0 to 1. */
+    chipsIn: Float = 1f,
+    /** Today's ripple, 0 to 1; 0 when none runs. */
+    pulse: Float = 0f,
 ) {
     val top = r * g.rowH
     // A tile per day, with a little of the page between them; no lines.
@@ -287,6 +349,18 @@ private fun DrawScope.drawWeek(
             val pw = minOf(g.cellW - g.tileGap * 2 - 4.dp.toPx(), 30.dp.toPx())
             val ph = 19.dp.toPx()
             drawRoundRect(if (isToday) cal.today else primary.copy(alpha = 0.16f), Offset(cx - pw / 2f, cy - ph / 2f), Size(pw, ph), CornerRadius(ph / 2f))
+            if (isToday && pulse > 0f && pulse < 1f) {
+                // Two rings, one after the other, widening and fading: here is today.
+                for (ring in 0..1) {
+                    val e = ((pulse - ring * 0.22f) / 0.78f).coerceIn(0f, 1f)
+                    if (e <= 0f || e >= 1f) continue
+                    val grow = 1f + 1.1f * androidx.compose.animation.core.FastOutSlowInEasing.transform(e)
+                    drawRoundRect(
+                        cal.today.copy(alpha = (1f - e) * 0.8f), Offset(cx - pw * grow / 2f, cy - ph * grow / 2f), Size(pw * grow, ph * grow), CornerRadius(ph * grow / 2f),
+                        style = Stroke(2.dp.toPx() * (1f - e * 0.5f)),
+                    )
+                }
+            }
         }
         val color = when {
             isToday -> cal.onToday
@@ -307,6 +381,13 @@ private fun DrawScope.drawWeek(
                 drawText(wt, topLeft = Offset(x + g.cellW - wt.size.width - 3.dp.toPx(), top + g.numberH - wt.size.height))
             }
         }
+    }
+    // While a page's events arrive they draw on a layer of their own, faded and lowered by how far they have to go.
+    val layered = chipsIn < 1f
+    if (layered) {
+        if (chipsIn <= 0f) return
+        drawContext.canvas.saveLayer(androidx.compose.ui.geometry.Rect(0f, top, size.width, top + g.rowH + 8.dp.toPx()), androidx.compose.ui.graphics.Paint().apply { alpha = androidx.compose.animation.core.FastOutSlowInEasing.transform(chipsIn) })
+        drawContext.canvas.translate(0f, (1f - androidx.compose.animation.core.FastOutSlowInEasing.transform(chipsIn)) * 6.dp.toPx())
     }
     // Event bars, lane by lane; a day whose events do not all fit ends in "+N".
     val shownLanes = g.lanes
@@ -370,6 +451,7 @@ private fun DrawScope.drawWeek(
         val t = measurer.measure("+$n", chipText.copy(color = onSurface.copy(alpha = 0.7f), fontWeight = FontWeight.SemiBold))
         drawText(t, topLeft = Offset(g.gutter + c * g.cellW + 5.dp.toPx(), y + (g.laneH - t.size.height) / 2f))
     }
+    if (layered) drawContext.canvas.restore()
 }
 
 /** A short time, "9:30" or "9:30p" style in 12-hour mode, to save space in a cell. */

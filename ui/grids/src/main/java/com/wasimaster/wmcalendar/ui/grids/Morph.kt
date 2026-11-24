@@ -1,0 +1,78 @@
+package com.wasimaster.wmcalendar.ui.grids
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+
+/**
+ * One event as a view shows it right now: where, in what colours, with what words. Rects are in
+ * the coordinates of the view area, so two views' items can be flown from one to the other.
+ */
+@Immutable
+data class MorphItem(
+    val rect: Rect,
+    val fill: Color,
+    val text: Color,
+    val title: String,
+    /** Corner radius, px. */
+    val corner: Float,
+    /** Title size, sp. */
+    val textSp: Float,
+)
+
+/**
+ * Where each view's events are, asked for only at the moment of a switch: a view registers a
+ * provider, and nothing is measured or stored while it scrolls or pages. The calendar screen reads
+ * the old view's items before a switch and the new view's a frame after, and flies one to the other.
+ */
+class MorphRegistry {
+    /** The view area every rect is given in. */
+    var container: LayoutCoordinates? = null
+    private var provider: (() -> Map<String, MorphItem>)? = null
+
+    /** What the showing view holds now, keyed by occurrence; empty when it reports nothing. */
+    fun snapshot(): Map<String, MorphItem> = runCatching { provider?.invoke() }.getOrNull().orEmpty()
+
+    fun register(p: () -> Map<String, MorphItem>) { provider = p }
+    fun unregister(p: () -> Map<String, MorphItem>) { if (provider === p) provider = null }
+
+    /** [local] inside [coords], moved into the view area; null when either is gone. */
+    fun toContainer(coords: LayoutCoordinates?, local: Rect): Rect? {
+        val c = container ?: return null
+        if (coords == null || !coords.isAttached || !c.isAttached) return null
+        val at = c.localPositionOf(coords, Offset.Zero)
+        return local.translate(at)
+    }
+
+    /** Whether [r] is at least partly inside the view area. */
+    fun onScreen(r: Rect): Boolean {
+        val c = container ?: return false
+        return r.right > 0f && r.bottom > 0f && r.left < c.size.width && r.top < c.size.height
+    }
+}
+
+val LocalMorph = staticCompositionLocalOf<MorphRegistry?> { null }
+
+/** Registers [provider] with the screen's registry for as long as [active] holds. */
+@Composable
+fun MorphSource(active: Boolean, provider: () -> Map<String, MorphItem>) {
+    val registry = LocalMorph.current ?: return
+    DisposableEffect(registry, active, provider) {
+        if (active) registry.register(provider)
+        onDispose { registry.unregister(provider) }
+    }
+}
+
+/** The key two views share for one occurrence. */
+fun morphKey(i: com.wasimaster.wmcalendar.engine.Instance): String = i.key.toString()
+
+/**
+ * A ring that ripples out of today's mark when Today is tapped, 0 to 1 while it runs: read in draw,
+ * so it costs a redraw and never a recomposition.
+ */
+val LocalTodayPulse = staticCompositionLocalOf<androidx.compose.runtime.State<Float>?> { null }

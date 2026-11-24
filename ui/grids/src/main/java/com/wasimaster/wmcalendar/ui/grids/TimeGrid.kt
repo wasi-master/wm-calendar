@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
 import com.wasimaster.wmcalendar.ui.kit.LocalMotion
@@ -187,7 +188,60 @@ fun TimeGrid(
 
         val geo = GridGeo(w, gutter, headerH, allDayH, bodyTop, hourPx, style.firstHour, state)
         // What a tap reads when it lands: the gesture loop outlives this composition, so it must not keep these from the first one.
-        val live by rememberUpdatedState(GridLive(geo, spanBars, bodyTop, canFold, moreTop) { d: LocalDate -> placed(d) })
+        val live by rememberUpdatedState(GridLive(geo, spanBars, bodyTop, canFold, moreTop, lanes, visible.first) { d: LocalDate -> placed(d) })
+        // Where the grid's events are now, asked for only when the view is about to change: for the morph.
+        val registry = LocalMorph.current
+        val placedAt = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+        val tile = cal.tile
+        val ink = colors.onSurface
+        val blockSp = typo.labelMedium.fontSize.value
+        val barSp = typo.labelLarge.fontSize.value
+        val styleNow by rememberUpdatedState(style)
+        val pulse = LocalTodayPulse.current
+        val morphProvider = remember(registry) {
+            {
+                val out = LinkedHashMap<String, MorphItem>()
+                val coords = placedAt[0]
+                if (registry != null && coords != null) {
+                    val lv = live
+                    val g = lv.geo
+                    val st = styleNow
+                    val gap = with(density) { 1.5.dp.toPx() }
+                    val two = with(density) { 2.dp.toPx() }
+                    val corner = with(density) { minOf(st.corner * 0.6f, 4f).dp.toPx() }
+                    for (b in lv.spanBars) {
+                        if (b.lane >= lv.lanes) continue
+                        val x0 = g.xOf(lv.first.plusDays(b.firstCol.toLong())) + two
+                        val x1 = g.xOf(lv.first.plusDays(b.lastCol.toLong() + 1)) - two
+                        val y = headerH + 2 * two + b.lane * laneH
+                        val p = chipPaint(b.instance, if (st.chipStyle == ChipStyle.DOT) ChipStyle.TINTED else st.chipStyle, tile, ink, false, st.dimPast)
+                        val r = androidx.compose.ui.geometry.Rect(maxOf(x0, gutter), y, x1, y + laneH - 1.5f * two)
+                        if (r.width > 0f) registry.toContainer(coords, r)?.let { out.putIfAbsent(morphKey(b.instance), MorphItem(it, p.fill, p.text, chipTitle(b.instance, ""), corner, barSp)) }
+                    }
+                    val firstDay = floor(state.position.value).toLong()
+                    val lastDay = ceil(state.position.value + state.daysVisible.value).toLong()
+                    for (e in firstDay until lastDay) {
+                        val d = LocalDate.ofEpochDay(e)
+                        val x0 = g.xOf(d)
+                        for (pl in lv.placed(d)) {
+                            if (pl.hidden.isNotEmpty()) continue
+                            val left = x0 + pl.left * g.colW + gap
+                            val right = x0 + (pl.left + pl.width) * g.colW - gap * 2
+                            val top = maxOf(g.yOf(pl.startMin) + gap / 2, lv.bodyTop)
+                            val bottom = minOf(g.yOf(pl.endMin) - gap / 2, coords.size.height.toFloat())
+                            if (bottom <= top || right <= maxOf(left, gutter)) continue
+                            val p = chipPaint(pl.instance, st.chipStyle, tile, ink, false, st.dimPast)
+                            val fill = if (p.fill.alpha < 0.1f) p.stripe.copy(alpha = 0.3f) else p.fill
+                            registry.toContainer(coords, androidx.compose.ui.geometry.Rect(maxOf(left, gutter), top, right, bottom))?.let {
+                                out.putIfAbsent(morphKey(pl.instance), MorphItem(it, fill, p.text, chipTitle(pl.instance, ""), corner, blockSp))
+                            }
+                        }
+                    }
+                }
+                out as Map<String, MorphItem>
+            }
+        }
+        MorphSource(true, morphProvider)
         // What is under a mouse pointer, read fresh each time: for the hand cursor and right clicks.
         val mouseHit by rememberUpdatedState { p: Offset ->
             when {
@@ -229,6 +283,7 @@ fun TimeGrid(
 
         Canvas(
             Modifier.fillMaxSize()
+                .onGloballyPositioned { placedAt[0] = it }
                 .pointerHoverIcon(if (hovering) PointerIcon.Hand else PointerIcon.Default)
                 .pointerInput(state) {
                     // Mouse only: hover, and the right button, which opens a menu rather than a gesture.
@@ -587,7 +642,7 @@ fun TimeGrid(
                     val d = LocalDate.ofEpochDay(e)
                     val x = g.xOf(d)
                     if (x > size.width || x + g.colW < g.gutter) continue
-                    drawHeader(d, x, g.colW, headerH, today, measurer, typo.labelMedium, typo.titleLarge, colors.onSurface, colors.onSurfaceVariant, cal, marks(d))
+                    drawHeader(d, x, g.colW, headerH, today, measurer, typo.labelMedium, typo.titleLarge, colors.onSurface, colors.onSurfaceVariant, cal, marks(d), pulse?.value ?: 0f)
                 }
                 for (b in spanBars) {
                     if (b.lane >= lanes) continue
@@ -766,6 +821,7 @@ private fun DrawScope.drawHeader(
     onVariant: Color,
     cal: com.wasimaster.wmcalendar.ui.kit.CalendarColors,
     marks: DayMarks?,
+    pulse: Float = 0f,
 ) {
     val isToday = d == today
     val dayName = d.dayOfWeek.getDisplayName(if (colW < 44.dp.toPx()) JTextStyle.NARROW else JTextStyle.SHORT, Locale.getDefault())
@@ -774,7 +830,16 @@ private fun DrawScope.drawHeader(
     val numStyle = big.copy(fontSize = (if (colW < 44.dp.toPx()) 17 else 21).sp, color = if (isToday) cal.onToday else onSurface, fontWeight = if (isToday) FontWeight.Bold else FontWeight.SemiBold)
     val n = measurer.measure(d.dayOfMonth.toString(), numStyle)
     val cy = 5.dp.toPx() + t.size.height + 2.dp.toPx() + n.size.height / 2f
-    if (isToday) drawCircle(cal.today, maxOf(n.size.width, n.size.height) / 2f + 4.dp.toPx(), Offset(x + colW / 2f, cy))
+    if (isToday) {
+        val rad = maxOf(n.size.width, n.size.height) / 2f + 4.dp.toPx()
+        drawCircle(cal.today, rad, Offset(x + colW / 2f, cy))
+        // Today's ripple: two rings widening out of the circle.
+        if (pulse > 0f && pulse < 1f) for (ring in 0..1) {
+            val e = ((pulse - ring * 0.22f) / 0.78f).coerceIn(0f, 1f)
+            if (e <= 0f || e >= 1f) continue
+            drawCircle(cal.today.copy(alpha = (1f - e) * 0.8f), rad * (1f + 0.9f * androidx.compose.animation.core.FastOutSlowInEasing.transform(e)), Offset(x + colW / 2f, cy), style = Stroke(2.dp.toPx() * (1f - e * 0.5f)))
+        }
+    }
     drawText(n, topLeft = Offset(x + (colW - n.size.width) / 2f, cy - n.size.height / 2f))
     marks?.let { m ->
         m.alt?.takeIf { it.isNotEmpty() }?.let {
@@ -790,7 +855,7 @@ private fun DrawScope.drawHeader(
 }
 
 /** The layout a tap needs, read fresh when it lands. */
-internal class GridLive(val geo: GridGeo, val spanBars: List<SpanBar>, val bodyTop: Float, val canFold: Boolean, val moreTop: Float, val placed: (LocalDate) -> List<Placed>)
+internal class GridLive(val geo: GridGeo, val spanBars: List<SpanBar>, val bodyTop: Float, val canFold: Boolean, val moreTop: Float, val lanes: Int, val first: LocalDate, val placed: (LocalDate) -> List<Placed>)
 
 /** Where an event was before a sync or an invitation moved it: drawn as a dashed outline. */
 data class GhostBlock(val day: LocalDate, val startMin: Int, val endMin: Int, val color: Int)

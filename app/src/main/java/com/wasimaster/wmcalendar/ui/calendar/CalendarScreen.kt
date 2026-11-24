@@ -79,9 +79,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -130,6 +132,9 @@ enum class ViewKind(val label: Int) {
     SPLIT(R.string.view_split);
 
     val isGrid get() = this == WEEK || this == THREE || this == DAY || this == NDAYS
+
+    /** Whether its events can fly to and from another view's. */
+    val morphable get() = isGrid || this == MONTH || this == AGENDA
 
     fun days(n: Int): Int = when (this) {
         WEEK -> 7
@@ -188,6 +193,14 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         else androidx.compose.ui.graphics.TransformOrigin((a[0] / a[2]).coerceIn(0f, 1f), (a[1] / a[3]).coerceIn(0f, 1f))
     /** The view the last switch came from: month to day zooms out of the tapped cell. */
     var zoomFromTap by remember { mutableStateOf(false) }
+    // Where every view's events are, and the switch now flying them from one view to the next.
+    val morphRegistry = remember { com.wasimaster.wmcalendar.ui.grids.MorphRegistry() }
+    var morphRun by remember { mutableStateOf<MorphRun?>(null) }
+    var morphSerial by remember { mutableStateOf(0) }
+    // How hidden the new view is while its events fly in: written by the morph, read only in a layer.
+    val morphVeil = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    // Today's ripple: started by the Today button, read in draw by whichever view shows today.
+    val todayPulse = remember { androidx.compose.animation.core.Animatable(0f) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val style = Looks.grid(context, p)
     val nDays = p[S.nDays]
@@ -205,6 +218,13 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     fun switchTo(next: ViewKind, anchor: LocalDate = selectedDate, zoom: Boolean = false) {
         if (next == kind) return
         zoomFromTap = zoom
+        // Between month, schedule and the time views the events fly to their new places; within the
+        // time views the grid morphs on its own, so nothing needs to fly.
+        val flies = !motion.still && kind.morphable && next.morphable && !(kind.isGrid && next.isGrid)
+        val from = if (flies) morphRegistry.snapshot() else emptyMap()
+        morphRun = if (from.isNotEmpty()) MorphRun(++morphSerial, from) else null
+        // Hidden from this very frame, so the new view never shows before its events arrive.
+        morphVeil.floatValue = if (morphRun != null) 1f else 0f
         haptics.click()
         val was = kind
         view = next.name
@@ -236,11 +256,12 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     // Read through derived state: the grid's position changes every frame of a swipe, its month seldom.
     val gridMonth by remember(gridState) { androidx.compose.runtime.derivedStateOf { YearMonth.from(gridState.centerDay) } }
     val gridDay by remember(gridState) { androidx.compose.runtime.derivedStateOf { gridState.centerDay } }
-    val title = when {
-        kind == ViewKind.MONTH || kind == ViewKind.SPLIT -> monthTitle(shownMonth, host.today)
-        kind.isGrid -> monthTitle(gridMonth, host.today)
-        else -> monthTitle(YearMonth.from(selectedDate), host.today)
+    val titleMonth = when {
+        kind == ViewKind.MONTH || kind == ViewKind.SPLIT -> shownMonth
+        kind.isGrid -> gridMonth
+        else -> YearMonth.from(selectedDate)
     }
+    val title = monthTitle(titleMonth, host.today)
 
     // A wide window keeps the side menu open beside the calendar and opens events in a pane.
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 840
@@ -259,6 +280,13 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
 
     fun goToday() {
         haptics.click()
+        if (!motion.still) scope.launch {
+            // After the view has had time to arrive at today, so the ripple is seen where it lands.
+            kotlinx.coroutines.delay(260)
+            todayPulse.snapTo(0f)
+            todayPulse.animateTo(1f, androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing))
+            todayPulse.snapTo(0f)
+        }
         selected = host.today.toString()
         if (kind.isGrid) scope.launch { gridState.goTo(host.today, motion.glide()) }
         shownMonth = YearMonth.from(host.today)
@@ -417,10 +445,11 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             AnimatedContent(
-                                targetState = title,
-                                transitionSpec = { titleSwap(motion.still) },
+                                targetState = titleMonth,
+                                // The name slides the way the calendar went: a later month from the right, an earlier from the left.
+                                transitionSpec = { titleSwap(motion.still, forward = targetState >= initialState) },
                                 label = "title",
-                            ) { t -> Text(t, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Normal, maxLines = 1) }
+                            ) { m -> Text(monthTitle(m, host.today), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Normal, maxLines = 1) }
                             val turn by androidx.compose.animation.core.animateFloatAsState(if (picker) 180f else 0f, motion.glide(), label = "caret")
                             Icon(Icons.Outlined.ArrowDropDown, null, Modifier.padding(start = 2.dp).size(24.dp).rotate(turn))
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -487,7 +516,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                 enabled = p[S.pinchViews] && kind in ladder,
                 onIn = { ladder.getOrNull(ladder.indexOf(kind) + 1)?.let { switchTo(it) } },
                 onOut = { ladder.getOrNull(ladder.indexOf(kind) - 1)?.let { switchTo(it) } },
-            ).pressTracker(viewPress).pointerInput(Unit) {
+            ).pressTracker(viewPress).onGloballyPositioned { morphRegistry.container = it }.pointerInput(Unit) {
                 // Where a mouse is, so a right-click menu opens under it.
                 awaitPointerEventScope {
                     while (true) {
@@ -496,14 +525,24 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                     }
                 }
             }) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalCalendarMenu provides { i, t -> if (pastGroup == null) ctxMenu = i to t }, LocalPast provides pastGroup) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalCalendarMenu provides { i, t -> if (pastGroup == null) ctxMenu = i to t }, LocalPast provides pastGroup, com.wasimaster.wmcalendar.ui.grids.LocalMorph provides morphRegistry, com.wasimaster.wmcalendar.ui.grids.LocalTodayPulse provides todayPulse.asState()) {
                 AnimatedContent(
                     targetState = when {
                         kind.isGrid -> "grid"
                         else -> kind.name
                     },
                     transitionSpec = {
-                        if (zoomFromTap && !motion.still) {
+                        val flying = morphRun != null
+                        if (flying && zoomFromTap) {
+                            // Into a day: the events fly from the cell while the day comes up behind them, out of that cell.
+                            val o = originOf(viewPress)
+                            // The day itself does not scale: the morph measures it as it lands, and a scaling view would move the landing places.
+                            fadeIn(motion.enter(120)) togetherWith
+                                (fadeOut(motion.exit(140)) + scaleOut(motion.enter(MORPH_MS), targetScale = 1.08f, transformOrigin = o))
+                        } else if (flying) {
+                            // The events carry the change; the views only hand over under them.
+                            fadeIn(motion.enter(120)) togetherWith fadeOut(motion.exit(130))
+                        } else if (zoomFromTap && !motion.still) {
                             // Into a day from the month: the day grows out of the cell that was tapped, the month gives way.
                             val o = originOf(viewPress)
                             (scaleIn(motion.enter(360), initialScale = 0.25f, transformOrigin = o) + fadeIn(motion.enter(220, 40))) togetherWith
@@ -512,6 +551,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                     },
                     label = "view",
                 ) { which ->
+                    // The view entering waits under the morph's veil; the one leaving is already fading.
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (which == targetVeilKey(kind)) 1f - morphVeil.floatValue else 1f }) {
                     when (which) {
                         "MONTH" -> MonthView(
                             selected = selectedDate,
@@ -555,8 +596,11 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                             },
                         )
                     }
+                    }
                 }
                 }
+                // The events in flight between two views, over both.
+                MorphOverlay(morphRun, morphRegistry, morphVeil) { morphRun = null }
                 Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(mouseAt.x.toInt(), mouseAt.y.toInt()) }) {
                     DropdownMenu(ctxMenu != null, { ctxMenu = null }) {
                         val (ci, ct) = ctxMenu ?: (null to null)
@@ -632,6 +676,9 @@ private fun DialItem(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
     }
 }
 
+/** The content key the view area shows for [kind]: the time views share one. */
+private fun targetVeilKey(kind: ViewKind) = if (kind.isGrid) "grid" else kind.name
+
 /** Everything that wants to know Today was tapped, without a reference to the screen. */
 object TodaySignal {
     var serial by mutableStateOf(0)
@@ -647,9 +694,14 @@ object TodaySignal {
     }
 }
 
-private fun titleSwap(still: Boolean): ContentTransform =
+private fun titleSwap(still: Boolean, forward: Boolean): ContentTransform =
     if (still) fadeIn() togetherWith fadeOut()
-    else (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
+    else {
+        val sign = if (forward) 1 else -1
+        val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(320, easing = androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f))
+        (androidx.compose.animation.slideInHorizontally(spec) { sign * it / 3 } + fadeIn(androidx.compose.animation.core.tween(200, 60))) togetherWith
+            (androidx.compose.animation.slideOutHorizontally(spec) { -sign * it / 3 } + fadeOut(androidx.compose.animation.core.tween(120)))
+    }
 
 /** "November" in this year, "November 2027" in any other. */
 fun monthTitle(m: YearMonth, today: LocalDate): String {

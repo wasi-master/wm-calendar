@@ -43,6 +43,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -233,6 +235,7 @@ fun MonthView(
                 fixedSixWeeks = p[S.sixWeeks],
                 sharedMeasurer = measurer,
                 chipsOpenDay = opensDay,
+                reportMorph = index == pager.currentPage,
             )
             }
         }
@@ -400,7 +403,8 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
     val p = host.prefs
     val context = LocalContext.current
     val use24 = Looks.use24h(context, p)
-    var range by remember { mutableStateOf(DayRange(anchor.minusDays(14), anchor.plusDays(120))) }
+    // A short first load, so the schedule is there quickly (and can answer a morph); then the months around it.
+    var range by remember { mutableStateOf(DayRange(anchor.minusDays(3), anchor.plusDays(45))) }
     val past = LocalPast.current
     val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = null)
     val days = remember(list, p[S.agendaEmpty]) {
@@ -423,6 +427,8 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
         out
     }
     val listState = rememberLazyListState()
+    // Set once the list stands at its day: before that its cards are not where they will stay, so it tells the morph nothing.
+    val anchored = remember { booleanArrayOf(false) }
     // Once, when the events have loaded: today's row exists before then and would land too early.
     LaunchedEffect(list != null) {
         if (list == null) return@LaunchedEffect
@@ -430,6 +436,11 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
         // Land on the month heading when the day is the first of its month in the list.
         val at = if (i > 0 && rows[i - 1].items == null) i - 1 else i
         if (at > 0) listState.scrollToItem(at)
+        kotlinx.coroutines.android.awaitFrame()
+        anchored[0] = true
+        // The rest of the range, now the first screen is up; rows keep their place by key as days arrive above.
+        kotlinx.coroutines.android.awaitFrame()
+        if (range.first > anchor.minusDays(14)) range = DayRange(anchor.minusDays(14), maxOf(range.last, anchor.plusDays(120)))
     }
     LaunchedEffect(listState, rows) {
         snapshotFlow { listState.firstVisibleItemIndex }.collect { idx ->
@@ -446,6 +457,27 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
     val cal = LocalCalendarColors.current
     val style = Looks.grid(context, p)
     val now = host.now
+    // The cards on screen and where they sit, for the morph: references only, read when the view changes.
+    val placedCards = remember { HashMap<String, Pair<androidx.compose.ui.layout.LayoutCoordinates, com.wasimaster.wmcalendar.ui.grids.MorphItem>>() }
+    val registry = com.wasimaster.wmcalendar.ui.grids.LocalMorph.current
+    val cardProvider = remember(registry) {
+        {
+            val out = LinkedHashMap<String, com.wasimaster.wmcalendar.ui.grids.MorphItem>()
+            if (registry != null && anchored[0]) {
+                // Top to bottom, so a series' first card on screen is the one that flies.
+                placedCards.entries.mapNotNull { (k, v) ->
+                    val sz = v.first.size
+                    registry.toContainer(v.first, androidx.compose.ui.geometry.Rect(0f, 0f, sz.width.toFloat(), sz.height.toFloat()))?.let { Triple(k.substringBefore('#'), it, v.second) }
+                }
+                    .filter { registry.onScreen(it.second) }
+                    .sortedBy { it.second.top }
+                    .forEach { (k, r, item) -> out.putIfAbsent(k, item.copy(rect = r)) }
+            }
+            out as Map<String, com.wasimaster.wmcalendar.ui.grids.MorphItem>
+        }
+    }
+    com.wasimaster.wmcalendar.ui.grids.MorphSource(true, cardProvider)
+    val density = androidx.compose.ui.platform.LocalDensity.current
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
         for (row in rows) {
             val d = row.day
@@ -461,12 +493,24 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
                 continue
             }
             item(key = "d$d") {
-                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
+                // A day that gains or loses events moves its neighbours along rather than jumping.
+                Row(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null).fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
                     val isToday = d == host.today
                     Column(Modifier.width(52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelSmall, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium, color = if (isToday) cal.today else MaterialTheme.colorScheme.onSurfaceVariant)
+                        val pulse = com.wasimaster.wmcalendar.ui.grids.LocalTodayPulse.current
                         Box(
-                            Modifier.padding(top = 2.dp).size(34.dp).clip(CircleShape).background(if (isToday) cal.today else Color.Transparent),
+                            Modifier.padding(top = 2.dp).size(34.dp)
+                                .then(if (isToday && pulse != null) Modifier.drawBehind {
+                                    // Today's ripple, read in draw only.
+                                    val v = pulse.value
+                                    if (v > 0f && v < 1f) for (ring in 0..1) {
+                                        val e = ((v - ring * 0.22f) / 0.78f).coerceIn(0f, 1f)
+                                        if (e <= 0f || e >= 1f) continue
+                                        drawCircle(cal.today.copy(alpha = (1f - e) * 0.8f), size.minDimension / 2f * (1f + 0.9f * androidx.compose.animation.core.FastOutSlowInEasing.transform(e)), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx() * (1f - e * 0.5f)))
+                                    }
+                                } else Modifier)
+                                .clip(CircleShape).background(if (isToday) cal.today else Color.Transparent),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(d.dayOfMonth.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal, color = if (isToday) cal.onToday else MaterialTheme.colorScheme.onSurface)
@@ -478,7 +522,10 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
                         val nowAt = if (!isToday || items.isEmpty()) -1 else items.indexOfFirst { !it.allDay && it.startDay == d && it.startLocal > now }.let { if (it < 0) items.size else it }
                         items.forEachIndexed { n, i ->
                             if (n == nowAt) NowMarker()
-                            AgendaRow(i, d, use24, p[S.agendaLocation], style, onOpen)
+                            val cardKey = com.wasimaster.wmcalendar.ui.grids.morphKey(i) + "#" + d
+                            AgendaRow(i, d, use24, p[S.agendaLocation], style, onOpen, onPlaced = { coords, item ->
+                                placedCards[cardKey] = coords to item.copy(corner = with(density) { 8.dp.toPx() })
+                            })
                         }
                         if (nowAt == items.size) NowMarker()
                     }
@@ -504,7 +551,16 @@ private fun NowMarker() {
 }
 
 @Composable
-internal fun AgendaRow(i: Instance, day: LocalDate, use24: Boolean, showPlace: Boolean, style: GridStyle, onOpen: (Instance) -> Unit) {
+internal fun AgendaRow(
+    i: Instance,
+    day: LocalDate,
+    use24: Boolean,
+    showPlace: Boolean,
+    style: GridStyle,
+    onOpen: (Instance) -> Unit,
+    /** Where the card was placed and how it looks, for the morph. */
+    onPlaced: ((androidx.compose.ui.layout.LayoutCoordinates, com.wasimaster.wmcalendar.ui.grids.MorphItem) -> Unit)? = null,
+) {
     val past = i.endLocal < LocalHost.current.now
     val colors = MaterialTheme.colorScheme
     // The same paint the grids use, so an event looks alike in every view.
@@ -512,7 +568,11 @@ internal fun AgendaRow(i: Instance, day: LocalDate, use24: Boolean, showPlace: B
     val shape = RoundedCornerShape(8.dp)
     val stripe = style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.TINTED || style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.DOT
     Row(
-        Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).clip(shape)
+        Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)
+            .then(if (onPlaced != null) Modifier.onGloballyPositioned { c ->
+                onPlaced(c, com.wasimaster.wmcalendar.ui.grids.MorphItem(androidx.compose.ui.geometry.Rect.Zero, if (paint.fill.alpha < 0.1f) paint.stripe.copy(alpha = 0.3f) else paint.fill, paint.text, com.wasimaster.wmcalendar.ui.grids.chipTitle(i, ""), 0f, 14f))
+            } else Modifier)
+            .clip(shape)
             .background(if (style.chipStyle == com.wasimaster.wmcalendar.ui.grids.ChipStyle.DOT) paint.stripe.copy(alpha = 0.10f) else paint.fill)
             .then(paint.border?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
             .clickable { onOpen(i) }

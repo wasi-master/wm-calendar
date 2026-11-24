@@ -1,6 +1,8 @@
 package com.wasimaster.wmcalendar.ui.calendar
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -281,17 +283,56 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
             val i = monthsBetween(base, shown) + 12
             if (i in 0..48) strip.animateScrollToItem((i - 2).coerceAtLeast(0))
         }
+        // The filled pill glides from the month that was to the month that is, under the names, rather than jumping.
+        val chips = remember { HashMap<YearMonth, androidx.compose.ui.layout.LayoutCoordinates>() }
+        val rowAt = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+        val glide = remember { androidx.compose.animation.core.Animatable(1f) }
+        val was = remember { arrayOf(shown) }
+        val gliding = remember { arrayOf(shown, shown) }
+        LaunchedEffect(shown) {
+            if (was[0] == shown) return@LaunchedEffect
+            gliding[0] = was[0]; gliding[1] = shown; was[0] = shown
+            glide.snapTo(0f)
+            glide.animateTo(1f, motion.enter(380))
+        }
+        val pillColor = MaterialTheme.colorScheme.secondaryContainer
         androidx.compose.foundation.lazy.LazyRow(
-            Modifier.fillMaxWidth().padding(vertical = 8.dp), state = strip,
+            Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                .onGloballyPositioned { rowAt[0] = it }
+                .drawBehind {
+                    // Read so a scroll of the strip redraws the pills under the moved names.
+                    strip.firstVisibleItemIndex; strip.firstVisibleItemScrollOffset
+                    val row = rowAt[0] ?: return@drawBehind
+                    fun boxOf(m: YearMonth): androidx.compose.ui.geometry.Rect? {
+                        val c = chips[m]?.takeIf { it.isAttached } ?: return null
+                        val at = row.localPositionOf(c, androidx.compose.ui.geometry.Offset.Zero)
+                        return androidx.compose.ui.geometry.Rect(at, androidx.compose.ui.geometry.Size(c.size.width.toFloat(), c.size.height.toFloat()))
+                    }
+                    val radius = androidx.compose.ui.geometry.CornerRadius(size.height)
+                    chips.keys.forEach { m -> boxOf(m)?.let { drawRoundRect(cal.tile, it.topLeft, it.size, radius) } }
+                    val t = glide.value
+                    val a = boxOf(gliding[0])
+                    val b = boxOf(gliding[1]) ?: return@drawBehind
+                    // A little stretch on the way, as if pulled: wider in the middle of the trip.
+                    val r = if (a == null || t >= 1f) b else {
+                        val e = t
+                        val l = a.left + (b.left - a.left) * androidx.compose.animation.core.FastOutSlowInEasing.transform((e * 1.15f).coerceAtMost(1f))
+                        val rr = a.right + (b.right - a.right) * androidx.compose.animation.core.FastOutSlowInEasing.transform(((e - 0.08f) * 1.1f).coerceIn(0f, 1f))
+                        androidx.compose.ui.geometry.Rect(minOf(l, rr), b.top, maxOf(l, rr), b.bottom)
+                    }
+                    drawRoundRect(pillColor, r.topLeft, r.size, radius)
+                },
+            state = strip,
             contentPadding = PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             items(49) { i ->
                 val m = base.plusMonths((i - 12).toLong())
                 val on = m == shown
                 val label = if (m.monthValue == 1 && !on) m.year.toString() else m.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())
+                val ink by androidx.compose.animation.animateColorAsState(if (on) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface, motion.tween(220), label = "month")
                 Box(
-                    Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                        .background(if (on) MaterialTheme.colorScheme.secondaryContainer else cal.tile)
+                    Modifier.onGloballyPositioned { chips[m] = it }
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
                         .clickable {
                             haptics.click()
                             // With no small month to turn, a month goes straight to the view.
@@ -300,7 +341,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
                         }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface)
+                    Text(label, style = MaterialTheme.typography.labelLarge, color = ink)
                 }
             }
         }
