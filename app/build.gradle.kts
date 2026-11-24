@@ -57,6 +57,27 @@ android {
         manifestPlaceholders["googleScheme"] = appKey("wmcalendar.googleClientId").removeSuffix(".apps.googleusercontent.com")
             .let { if (it.isEmpty()) "com.wasimaster.wmcalendar.nogoogle" else "com.googleusercontent.apps.$it" }
     }
+    // Only the languages the app's own strings (WM Suite's settings screens) are translated
+    // into. Without this every library's translations ship too (about 100 configurations,
+    // most in languages nothing of ours speaks), stored uncompressed in resources.arsc.
+    androidResources {
+        localeFilters += listOf(
+            "en", "ar", "bg", "bn", "ca", "cs", "da", "de", "el", "es", "et", "fa", "fi", "fr", "gu",
+            "hi", "hr", "hu", "in", "is", "it", "iw", "ja", "kn", "ko", "lt", "lv", "ml", "mr", "nl",
+            "no", "pa", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "sw", "ta", "te", "th", "tr", "uk",
+            "ur", "vi", "zh-rCN", "zu",
+        )
+        // OkHttp's Android artifact ships its public-suffix list as an asset; only
+        // PublicSuffixDatabase reads it, and R8 removes that class because nothing here asks
+        // for a top private domain or keeps cookies.
+        ignoreAssetsPatterns += "!PublicSuffixDatabase.list"
+    }
+    // The dependency block is an encrypted list of libraries only Google Play can read;
+    // F-Droid rejects it, and it costs a few KB in every APK.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -94,7 +115,16 @@ android {
         }
     }
     packaging {
-        resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/LICENSE*", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+        resources.excludes += setOf(
+            "META-INF/{AL2.0,LGPL2.1}", "META-INF/LICENSE*", "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+            // Library licence copies, version stamps and Kotlin metadata only reflection reads
+            // (there is no kotlin-reflect here). META-INF/services stays: ServiceLoader needs it.
+            "META-INF/androidx/**", "META-INF/*.version", "META-INF/*.kotlin_module", "META-INF/**/*.kotlin_module",
+            "kotlin/**", "DebugProbesKt.bin",
+            // BouncyCastle's message bundles for a certificate-path reviewer R8 removes anyway.
+            "org/bouncycastle/**",
+            "okhttp3/internal/publicsuffix/**",
+        )
     }
     // The offline build drops the permission, so no line of code can reach a network.
     if (offline) {
@@ -111,6 +141,12 @@ androidComponents {
     onVariants { variant ->
         variant.sources.kotlin?.addStaticSourceDirectory(if (googleExtras) "src/google/java" else "src/nogoogle/java")
     }
+}
+
+// Nothing here or in WM Suite uses AppCompat (the theme is the platform's Material one), but
+// settings-ui still declares it. Dropping it takes its fragment, drawables and strings with it.
+configurations.configureEach {
+    if (!name.contains("Test", ignoreCase = true)) exclude(group = "androidx.appcompat")
 }
 
 kotlin {
@@ -150,17 +186,11 @@ dependencies {
     implementation(libs.androidx.glance.material3)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
-    implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.glance.appwidget)
-    implementation(libs.androidx.glance.material3)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.work.runtime.ktx)
-    implementation(libs.androidx.glance.appwidget)
-    implementation(libs.androidx.glance.material3)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
