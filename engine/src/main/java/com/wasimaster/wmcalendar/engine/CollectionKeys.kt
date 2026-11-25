@@ -33,7 +33,8 @@ object CollectionKeys {
 
     private fun googleFromUrl(url: String): String? {
         val m = googleIcal.find(url) ?: googleDav.find(url) ?: return null
-        return URLDecoder.decode(m.groupValues[1], "UTF-8")
+        // A broken escape ("%ZZ") is kept as written rather than thrown on.
+        return runCatching { URLDecoder.decode(m.groupValues[1], "UTF-8") }.getOrDefault(m.groupValues[1])
     }
 
     /**

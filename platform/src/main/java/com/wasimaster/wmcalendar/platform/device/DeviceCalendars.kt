@@ -63,7 +63,8 @@ object DeviceCalendars {
     fun canRead(context: Context) = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
     fun canWrite(context: Context) = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
-    fun calendars(cr: ContentResolver): List<DeviceCalendar> {
+    /** Null when the provider could not be asked, which must not read as "every calendar is gone". */
+    fun calendars(cr: ContentResolver): List<DeviceCalendar>? {
         val cols = arrayOf(
             Calendars._ID, Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.CALENDAR_DISPLAY_NAME, Calendars.CALENDAR_COLOR,
             Calendars.CALENDAR_ACCESS_LEVEL, Calendars.VISIBLE, Calendars.SYNC_EVENTS, Calendars.OWNER_ACCOUNT, Calendars._SYNC_ID,
@@ -78,7 +79,7 @@ object DeviceCalendars {
                     ),
                 )
             }
-        } ?: emptyList()
+        }
     }
 
     private val EVENT_COLS = arrayOf(
@@ -99,7 +100,9 @@ object DeviceCalendars {
     fun read(cr: ContentResolver, calendarId: Long, ownerAccount: String?, defaultZone: ZoneId): Pair<List<IcsSeries>, String> {
         val rows = ArrayList<Row>()
         val digest = java.security.MessageDigest.getInstance("SHA-1")
-        cr.query(Events.CONTENT_URI, EVENT_COLS, "${Events.CALENDAR_ID} = ? AND ${Events.DELETED} = 0", arrayOf(calendarId.toString()), Events._ID)?.use { c ->
+        // A null cursor is a provider that could not be reached, not an empty calendar to clear here.
+        (cr.query(Events.CONTENT_URI, EVENT_COLS, "${Events.CALENDAR_ID} = ? AND ${Events.DELETED} = 0", arrayOf(calendarId.toString()), Events._ID)
+            ?: error("Calendar provider unavailable")).use { c ->
             while (c.moveToNext()) {
                 for (i in EVENT_COLS.indices) digest.update((c.getString(i) ?: "").toByteArray()).also { digest.update(0) }
                 rowOf(c, defaultZone)?.let { rows += it }
@@ -186,7 +189,7 @@ object DeviceCalendars {
                 if (allDay) TimeSpec.AllDay(Instant.ofEpochMilli(e).atZone(ZoneOffset.UTC).toLocalDate())
                 else TimeSpec.Zoned(Instant.ofEpochMilli(e).atZone(endZone).toLocalDateTime(), endZone)
             }
-            else -> c.getString(6)?.let { IcsCodec.parseDuration(it) }?.let { start.plus(it) } ?: start.plus(if (allDay) Duration.ofDays(1) else Duration.ofHours(1))
+            else -> c.getString(6)?.let { providerDuration(it) }?.let { start.plus(it) } ?: start.plus(if (allDay) Duration.ofDays(1) else Duration.ofHours(1))
         }.let { e -> if (start.isAllDay && e.date <= start.date) start.plus(Duration.ofDays(1)) else if (e < start) start else e }
         val status = when (c.getInt(15)) {
             Events.STATUS_TENTATIVE -> Status.TENTATIVE
@@ -207,6 +210,24 @@ object DeviceCalendars {
         )
         return Row(id, item, if (c.isNull(13)) null else c.getLong(13), c.getString(22), if (c.isNull(14)) null else c.getLong(14), status == Status.CANCELLED, c.getString(23))
     }
+
+    /**
+     * The provider's DURATION: RFC 5545 ("PT1H30M"), or the form Google's sync adapter and older
+     * versions of this app write, seconds with no T ("P3600S"), which RFC parsing rejects and
+     * which read as an hour for every repeating event.
+     */
+    private fun providerDuration(v: String): Duration? = IcsCodec.parseDuration(v)
+        ?: Regex("""([+-])?P(\d+)([WDHMS])""").matchEntire(v.trim().uppercase())?.let { m ->
+            val n = m.groupValues[2].toLong()
+            val d = when (m.groupValues[3]) {
+                "W" -> Duration.ofDays(n * 7)
+                "D" -> Duration.ofDays(n)
+                "H" -> Duration.ofHours(n)
+                "M" -> Duration.ofMinutes(n)
+                else -> Duration.ofSeconds(n)
+            }
+            if (m.groupValues[1] == "-") d.negated() else d
+        }
 
     private val BASIC = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
 
@@ -263,7 +284,7 @@ object DeviceCalendars {
             put(Events.RDATE, i.rdates.takeIf { it.isNotEmpty() }?.joinToString(",") { utc(it, zone) })
             put(Events.EXDATE, i.exdates.takeIf { it.isNotEmpty() }?.joinToString(",") { utc(it, zone) })
             val d = i.duration
-            put(Events.DURATION, if (i.isAllDay) "P${d.toDays().coerceAtLeast(1)}D" else "P${d.seconds}S")
+            put(Events.DURATION, if (i.isAllDay) "P${d.toDays().coerceAtLeast(1)}D" else "PT${d.seconds}S")
             putNull(Events.DTEND)
         } else {
             put(Events.DTEND, millis(i.end, zone))

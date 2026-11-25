@@ -12,6 +12,7 @@ import com.wasimaster.wmcalendar.engine.ics.ImportResult
 import com.wasimaster.wmcalendar.engine.ics.IcsSeries
 import com.wasimaster.wmcalendar.sync.SyncProblem
 import com.wasimaster.wmcalendar.sync.oauth.RestJson
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -39,20 +40,32 @@ class GoogleApi(private val rest: RestJson) {
 
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
 
+    /** One page of a list. An error, even one with a JSON body, is never read as an empty page: that would empty the calendar. */
+    private fun body(r: RestJson.Reply): JsonObject {
+        if (r.code !in 200..299) throw SyncProblem("Google answered ${r.code}", SyncProblem.Kind.SERVER)
+        return r.body ?: throw SyncProblem("Google answered ${r.code}", SyncProblem.Kind.SERVER)
+    }
+
+    /** The next page token, refusing one already followed, which would page for ever. */
+    private fun next(b: JsonObject, seen: MutableSet<String>): String? = b.str("nextPageToken")?.also {
+        if (!seen.add(it)) throw SyncProblem("Google kept sending the same page", SyncProblem.Kind.SERVER)
+    }
+
     fun calendars(): List<GoogleCalendar> {
         val out = ArrayList<GoogleCalendar>()
+        val seen = HashSet<String>()
         var page: String? = null
         do {
-            val r = rest.get("$cal/users/me/calendarList?maxResults=250" + (page?.let { "&pageToken=" + enc(it) } ?: "")).body ?: break
+            val r = body(rest.get("$cal/users/me/calendarList?maxResults=250" + (page?.let { "&pageToken=" + enc(it) } ?: "")))
             r["items"]?.jsonArray?.forEach { e ->
                 val o = e.jsonObject
                 if (o["deleted"]?.jsonPrimitive?.contentOrNull == "true") return@forEach
                 out += GoogleCalendar(
-                    o.str("id")!!, o.str("summaryOverride") ?: o.str("summary").orEmpty(), o.str("backgroundColor")?.let(com.wasimaster.wmcalendar.engine.ics.IcsCodec::parseColor),
+                    o.str("id") ?: return@forEach, o.str("summaryOverride") ?: o.str("summary").orEmpty(), o.str("backgroundColor")?.let { runCatching { com.wasimaster.wmcalendar.engine.ics.IcsCodec.parseColor(it) }.getOrNull() },
                     o.str("accessRole") in setOf("owner", "writer"), o.str("primary") == "true", o.str("timeZone"),
                 )
             }
-            page = r.str("nextPageToken")
+            page = next(r, seen)
         } while (page != null)
         return out
     }
@@ -67,6 +80,7 @@ class GoogleApi(private val rest: RestJson) {
     /** Every event (with a sync token) or what changed since [syncToken]. Null when Google forgot the token. */
     fun events(calendarId: String, syncToken: String?): Page? {
         val out = ArrayList<JsonObject>()
+        val seen = HashSet<String>()
         var page: String? = null
         var token: String? = null
         do {
@@ -74,9 +88,9 @@ class GoogleApi(private val rest: RestJson) {
             val r = rest.get(url)
             if (r.code == 410) return null
             if (r.code == 404) throw SyncProblem("This calendar is no longer on the Google account", SyncProblem.Kind.NOT_FOUND)
-            val b = r.body ?: throw SyncProblem("Google answered ${r.code}", SyncProblem.Kind.SERVER)
-            b["items"]?.jsonArray?.forEach { out += it.jsonObject }
-            page = b.str("nextPageToken")
+            val b = body(r)
+            (b["items"] as? JsonArray)?.forEach { (it as? JsonObject)?.takeIf { o -> o["id"] is JsonPrimitive }?.let(out::add) }
+            page = next(b, seen)
             token = b.str("nextSyncToken") ?: token
         } while (page != null)
         return Page(out, token)
@@ -114,11 +128,14 @@ class GoogleApi(private val rest: RestJson) {
 
     fun tasks(listId: String): List<JsonObject> {
         val out = ArrayList<JsonObject>()
+        val seen = HashSet<String>()
         var page: String? = null
         do {
-            val b = rest.get("$tasks/lists/${enc(listId)}/tasks?maxResults=100&showCompleted=true&showHidden=true" + (page?.let { "&pageToken=" + enc(it) } ?: "")).body ?: break
-            b["items"]?.jsonArray?.forEach { out += it.jsonObject }
-            page = b.str("nextPageToken")
+            val r = rest.get("$tasks/lists/${enc(listId)}/tasks?maxResults=100&showCompleted=true&showHidden=true" + (page?.let { "&pageToken=" + enc(it) } ?: ""))
+            if (r.code == 404) throw SyncProblem("This task list is no longer on the Google account", SyncProblem.Kind.NOT_FOUND)
+            val b = body(r)
+            (b["items"] as? JsonArray)?.forEach { (it as? JsonObject)?.takeIf { o -> o["id"] is JsonPrimitive }?.let(out::add) }
+            page = next(b, seen)
         } while (page != null)
         return out
     }
@@ -178,7 +195,8 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
         val affected = LinkedHashSet<String>()
         for (e in events) {
             val parent = e.str("recurringEventId")
-            if (parent == null && e.str("status") == "cancelled") deleted += e.str("id")!! else affected += parent ?: e.str("id")!!
+            val id = e.str("id") ?: continue
+            if (parent == null && e.str("status") == "cancelled") deleted += id else affected += parent ?: id
         }
         val upserts = ArrayList<IcsSeries>()
         for (id in affected - deleted) {
@@ -187,11 +205,12 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
             val existing = local[id]?.let { store.series(it) }
             val master = changedMaster?.let { GoogleCodec.item(it, c.id, calZone, defaults) } ?: existing?.first ?: return null
             var overrides = existing?.second.orEmpty().associateBy { it.recurrenceId?.local }
-            var exdates = master.exdates
+            // Days cancelled before are events of their own, not part of the master's recurrence, and are not sent again with it.
+            var exdates = (master.exdates + existing?.first?.exdates.orEmpty()).distinct()
             for (ch in changedChildren) {
-                val rid = GoogleCodec.time(ch["originalStartTime"]?.jsonObject, calZone) ?: continue
+                val rid = GoogleCodec.time(ch["originalStartTime"] as? JsonObject, calZone) ?: continue
                 if (ch.str("status") == "cancelled") { overrides = overrides - rid.local; exdates = (exdates + rid).distinct() }
-                else GoogleCodec.item(ch, c.id, calZone, defaults)?.let { overrides = overrides + (rid.local to it.copy(uid = master.uid)) }
+                else GoogleCodec.item(ch, c.id, calZone, defaults)?.let { overrides = overrides + (rid.local to it.copy(uid = master.uid)); exdates = exdates - rid }
             }
             upserts += IcsSeries(master.copy(id = 0, exdates = exdates), overrides.values.map { it.copy(id = 0, masterId = null) })
         }
@@ -211,12 +230,12 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
     private fun taskItem(o: JsonObject, collectionId: Long, uidById: Map<String, String>): Item {
         fun str(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
         // Google Tasks keeps only the date of "due", at midnight UTC.
-        val due = str("due")?.let { OffsetDateTime.parse(it).withOffsetSameInstant(ZoneOffset.UTC).toLocalDate() }
+        val due = str("due")?.let { runCatching { OffsetDateTime.parse(it).withOffsetSameInstant(ZoneOffset.UTC).toLocalDate() }.getOrNull() }
         val today = LocalDate.now(zone)
         return Tasks.new(collectionId, str("title").orEmpty(), due, today = today).copy(
             uid = taskUid(o), description = str("notes").orEmpty(),
             status = if (str("status") == "completed") Status.COMPLETED else Status.NEEDS_ACTION,
-            completedAt = str("completed")?.let { OffsetDateTime.parse(it).toInstant() }, percent = if (str("status") == "completed") 100 else 0,
+            completedAt = str("completed")?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }, percent = if (str("status") == "completed") 100 else 0,
             parentUid = str("parent")?.let { uidById[it] },
             extra = (if (due == null) mapOf(Tasks.NO_DATE to "1") else emptyMap()) + (GoogleCodec.ID to str("id")!!),
         )
@@ -226,8 +245,8 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
         put("title", t.title)
         put("notes", t.description)
         put("status", if (t.isDone) "completed" else "needsAction")
-        Tasks.whenOf(t)?.let { put("due", it.date.atStartOfDay().atOffset(ZoneOffset.UTC).toString()) } ?: put("due", kotlinx.serialization.json.JsonNull)
-        if (t.isDone) put("completed", (t.completedAt ?: clock()).atOffset(ZoneOffset.UTC).toString()) else put("completed", kotlinx.serialization.json.JsonNull)
+        Tasks.whenOf(t)?.let { put("due", GoogleCodec.RFC3339.format(it.date.atStartOfDay().atOffset(ZoneOffset.UTC))) } ?: put("due", kotlinx.serialization.json.JsonNull)
+        if (t.isDone) put("completed", GoogleCodec.RFC3339.format((t.completedAt ?: clock()).atOffset(ZoneOffset.UTC))) else put("completed", kotlinx.serialization.json.JsonNull)
     }
 
     private suspend fun push(account: Account, colls: List<Collection>): Int {
@@ -300,8 +319,8 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
                 val rid = o.recurrenceId ?: continue
                 val original = when (rid) {
                     is TimeSpec.AllDay -> rid.date.toString()
-                    is TimeSpec.Zoned -> rid.local.atZone(rid.zone).toOffsetDateTime().toString()
-                    is TimeSpec.Floating -> rid.local.atZone(zone).toOffsetDateTime().toString()
+                    is TimeSpec.Zoned -> GoogleCodec.RFC3339.format(rid.local.atZone(rid.zone))
+                    is TimeSpec.Floating -> GoogleCodec.RFC3339.format(rid.local.atZone(zone))
                 }
                 val iid = o.extra[GoogleCodec.ID] ?: runCatching { api.instanceId(calId, seriesId, original) }.getOrNull() ?: continue
                 val w = api.patch(calId, iid, if (com.wasimaster.wmcalendar.engine.Invites.isInvite(o, emptySet())) GoogleCodec.answer(o, zone) else GoogleCodec.json(o, zone, recurringEventId = seriesId), null)

@@ -100,7 +100,8 @@ class TaskerEditActivity : ComponentActivity() {
 class TaskerFireReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != TaskerPlugin.FIRE) return
-        val b = intent.getBundleExtra(TaskerPlugin.EXTRA_BUNDLE) ?: return
+        // Any app can send this; extras it cannot unparcel throw, which would crash the app.
+        val b = runCatching { intent.getBundleExtra(TaskerPlugin.EXTRA_BUNDLE)?.also { it.getString(TaskerPlugin.KEY_TOKEN) } }.getOrNull() ?: return
         if (b.getString(TaskerPlugin.KEY_TOKEN) != TaskerPlugin.token(context)) return
         val text = b.getString(TaskerPlugin.KEY_TEXT)?.takeIf { it.isNotBlank() } ?: return
         val pending = goAsync()

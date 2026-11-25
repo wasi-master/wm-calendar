@@ -235,6 +235,7 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
     var more by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var taskSheet by remember { mutableStateOf(false) }
+    var removing by remember(i.key) { mutableStateOf(false) }
     val use24 = Looks.use24h(context, host.prefs)
     val color = Color(i.color)
 
@@ -247,9 +248,13 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
     LaunchedEffect(i.key) { reveal.animateTo(1f, motion.tween(420, 150)) }
 
     fun delete(scope_: EditScope) {
+        // A second tap before the sheet closes would delete an event that is already gone, and the store throws for that.
+        if (removing) return
+        removing = true
         scope.launch {
-            val token = host.store.delete(i.masterId, i.key.occurrence, scope_)
+            val token = runCatching { host.store.delete(i.masterId, i.key.occurrence, scope_) }.getOrNull()
             onDismiss()
+            if (token == null) return@launch
             haptics.confirm()
             host.offerUndo(token)
         }
@@ -294,8 +299,12 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                     DropdownMenu(more, onDismissRequest = { more = false }) {
                         DropdownMenuItem(text = { Text(stringResource(R.string.duplicate)) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
                             more = false
-                            scope.launch {
-                                val (_, token) = host.store.duplicate(i.masterId)
+                            // A copy of a holiday or a subscribed event goes into a calendar that can take it, not back into the read-only one.
+                            val here = coll == null || (!coll.readOnly && coll.holdsEvents)
+                            val into = if (here) null
+                                else calendars.filter { !it.readOnly && it.holdsEvents }.let { w -> w.firstOrNull { it.id.toString() == host.prefs[S.defaultCalendar] } ?: w.firstOrNull() }
+                            if (here || into != null) scope.launch {
+                                val (_, token) = host.store.duplicate(i.masterId, into?.id)
                                 haptics.confirm()
                                 host.offerUndo(token)
                             }

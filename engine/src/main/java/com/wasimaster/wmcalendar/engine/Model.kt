@@ -144,7 +144,14 @@ data class Item(
     val isRecurring: Boolean get() = rules.isNotEmpty() || rdates.isNotEmpty()
     val isOverride: Boolean get() = recurrenceId != null
     val isAllDay: Boolean get() = start.isAllDay
-    val duration: Duration get() = Duration.between(start.local, end.local).let { if (it.isNegative || it.isZero) Duration.ofMinutes(if (isAllDay) 1440 else 0) else it }
+    /** Wall time between start and end; real time when they are in different zones, as a flight's are. */
+    val duration: Duration
+        get() {
+            val s = start
+            val e = end
+            val d = if (s is TimeSpec.Zoned && e is TimeSpec.Zoned && s.zone != e.zone) Duration.between(s.instant(s.zone), e.instant(e.zone)) else Duration.between(s.local, e.local)
+            return if (d.isNegative || d.isZero) Duration.ofMinutes(if (isAllDay) 1440 else 0) else d
+        }
     val isTask: Boolean get() = type == ItemType.TASK
     val isDone: Boolean get() = status == Status.COMPLETED
 }

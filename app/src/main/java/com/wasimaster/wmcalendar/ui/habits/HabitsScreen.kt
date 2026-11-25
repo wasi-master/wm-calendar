@@ -224,7 +224,8 @@ private fun TodayRing(h: Habit, count: Int, color: Color, onSet: (Int) -> Unit) 
     Box(
         Modifier.size(64.dp).clip(CircleShape)
             .semantics { contentDescription = label; stateDescription = "$count/${h.target}"; onClick { onSet(if (done) count - 1 else count + 1); true } }
-            .pointerInput(h.id, count, needHold) {
+            // Keyed on the whole habit: a changed target or schedule must not leave the gesture judging "done" by the old one.
+            .pointerInput(h, count, needHold) {
                 detectTapGestures(
                     onPress = {
                         if (done) { haptics.click(); onSet(count - 1); return@detectTapGestures }

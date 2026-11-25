@@ -22,7 +22,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.JsonObject
 import java.io.IOException
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -92,9 +92,13 @@ The title leaves out the date, time, place and repeat words. Leave a field empty
     companion object {
         /** The model's answer read into an event; tolerant of a sentence or a code fence around the JSON. */
         fun read(answer: String): AiEvent {
-            val start = answer.indexOf('{'); val end = answer.lastIndexOf('}')
-            if (start < 0 || end <= start) throw SyncProblem("The model did not answer with an event", SyncProblem.Kind.SERVER)
-            val o = runCatching { Json.parseToJsonElement(answer.substring(start, end + 1)).jsonObject }.getOrElse { throw SyncProblem("The model's answer could not be read", SyncProblem.Kind.SERVER) }
+            // Widest span first, then narrower ones: a brace in the words around the JSON must not spoil it. A few of each, so a long answer stays cheap.
+            val starts = answer.indices.filter { answer[it] == '{' }.take(16)
+            val ends = answer.indices.reversed().filter { answer[it] == '}' }.take(16)
+            if (starts.isEmpty() || ends.none { it > starts.first() }) throw SyncProblem("The model did not answer with an event", SyncProblem.Kind.SERVER)
+            val o = starts.firstNotNullOfOrNull { s ->
+                ends.firstNotNullOfOrNull { e -> if (e <= s) null else runCatching { Json.parseToJsonElement(answer.substring(s, e + 1)) as? JsonObject }.getOrNull() }
+            } ?: throw SyncProblem("The model's answer could not be read", SyncProblem.Kind.SERVER)
             fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull?.trim()?.ifEmpty { null }
             fun time(k: String) = s(k)?.let { v -> runCatching { LocalDateTime.parse(v) }.getOrNull() ?: runCatching { java.time.LocalDate.parse(v).atStartOfDay() }.getOrNull() }
             return AiEvent(

@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -168,7 +169,8 @@ fun MonthView(
     val p = host.prefs
     val motion = LocalMotion.current
     val haptics = rememberHaptics()
-    val base = remember { YearMonth.from(selected) }
+    // Saved with the pager's page: back from another screen, the page restored must still mean the same month.
+    val base = rememberSaveable { YearMonth.from(selected) }
     val pager = rememberPagerState(initialPage = MONTH_CENTER) { MONTH_PAGES }
     val scope = rememberCoroutineScope()
     fun monthAt(page: Int) = base.plusMonths((page - MONTH_CENTER).toLong())
@@ -179,7 +181,11 @@ fun MonthView(
         }
     }
     // Today, from anywhere: back to this month.
+    // Only jumps asked for while this month is shown: coming back to it, or switching to it, must not replay an old one.
+    var seenSignal by rememberSaveable { mutableStateOf(TodaySignal.serial) }
     LaunchedEffect(TodaySignal.serial) {
+        if (TodaySignal.serial == seenSignal) return@LaunchedEffect
+        seenSignal = TodaySignal.serial
         if (TodaySignal.serial == 0) return@LaunchedEffect
         val target = MONTH_CENTER + (YearMonth.from(TodaySignal.target ?: host.today).let { (it.year - base.year) * 12 + it.monthValue - base.monthValue })
         if (kotlin.math.abs(target - pager.currentPage) <= 2) pager.animateScrollToPage(target, animationSpec = motion.glide()) else pager.scrollToPage(target)

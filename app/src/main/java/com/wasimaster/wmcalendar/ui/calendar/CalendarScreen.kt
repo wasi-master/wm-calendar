@@ -262,7 +262,11 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     }
 
     // Another app asked for a day: go there in whatever view is showing.
+    // Each jump once: back from the editor or settings, the last one must not pull the calendar away from where it was left.
+    var seenSignal by rememberSaveable { mutableStateOf(-1) }
     LaunchedEffect(TodaySignal.serial) {
+        if (TodaySignal.serial == seenSignal) return@LaunchedEffect
+        seenSignal = TodaySignal.serial
         val day = TodaySignal.target ?: return@LaunchedEffect
         selected = day.toString()
         shownMonth = YearMonth.from(day)
@@ -328,7 +332,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         if (kind.isGrid) {
             scope.launch { gridState.goTo(gridState.centerDay.plusDays((dir * kind.days(nDays)).toLong()), motion.glide()) }
         } else TodaySignal.bump(when (kind) {
-            ViewKind.MONTH, ViewKind.SPLIT -> selectedDate.plusMonths(dir.toLong())
+            // From the month on screen, which a swipe may have moved away from the chosen day's.
+            ViewKind.MONTH, ViewKind.SPLIT -> (if (YearMonth.from(selectedDate) == shownMonth) selectedDate else shownMonth.atDay(1)).plusMonths(dir.toLong())
             ViewKind.YEAR -> selectedDate.plusYears(dir.toLong())
             ViewKind.AGENDA -> selectedDate.plusWeeks(dir.toLong())
             else -> selectedDate.plusDays(dir.toLong())

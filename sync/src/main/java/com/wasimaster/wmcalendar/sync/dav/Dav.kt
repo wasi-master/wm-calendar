@@ -31,7 +31,7 @@ class Dav(private val http: DavHttp) {
     fun put(url: String, ics: String, ifMatch: String?, create: Boolean): PutResult {
         val headers = buildMap {
             if (create) put("If-None-Match", "*")
-            ifMatch?.let { put("If-Match", it) }
+            strong(ifMatch)?.let { put("If-Match", it) }
         }
         val r = http.request("PUT", url, headers, ics.toByteArray(), "text/calendar; charset=utf-8")
         return when (r.code) {
@@ -47,7 +47,7 @@ class Dav(private val http: DavHttp) {
     }
 
     fun delete(url: String, ifMatch: String?): Boolean {
-        val r = http.request("DELETE", url, ifMatch?.let { mapOf("If-Match" to it) } ?: emptyMap(), null, null)
+        val r = http.request("DELETE", url, strong(ifMatch)?.let { mapOf("If-Match" to it) } ?: emptyMap(), null, null)
         return when (r.code) {
             in 200..299, 404, 410 -> true
             412 -> false
@@ -60,6 +60,9 @@ class Dav(private val http: DavHttp) {
         if (r.code !in 200..299) throw problem(r.code, url)
         return String(r.body ?: ByteArray(0)) to r.header("ETag")
     }
+
+    /** A weak ETag (W/"..") never matches If-Match (RFC 9110 13.1.1), so the write goes without one rather than failing every time. */
+    private fun strong(etag: String?) = etag?.takeUnless { it.startsWith("W/") }
 
     private fun call(method: String, url: String, headers: Map<String, String>, xml: String): ByteArray {
         val r = http.request(method, url, headers, xml.toByteArray(), "application/xml; charset=utf-8")
@@ -81,9 +84,18 @@ class Dav(private val http: DavHttp) {
             isNamespaceAware = true
             // A server's XML may not pull in other files or entities.
             runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { isXIncludeAware = false }
             isExpandEntityReferences = false
         }
-        val doc = f.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+        val doc = try {
+            f.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+        } catch (e: org.xml.sax.SAXException) {
+            throw SyncProblem("The server's answer could not be read", SyncProblem.Kind.SERVER)
+        } catch (e: java.io.IOException) {
+            throw SyncProblem("The server's answer could not be read", SyncProblem.Kind.SERVER)
+        }
         val out = ArrayList<DavResponse>()
         val list = doc.getElementsByTagNameNS(DAV, "response")
         for (i in 0 until list.length) {
@@ -104,7 +116,8 @@ class Dav(private val http: DavHttp) {
             }
             out += DavResponse(resolve(base, href), status, props)
         }
-        val token = doc.getElementsByTagNameNS(DAV, "sync-token").let { if (it.length > 0) it.item(it.length - 1).textContent.trim() else null }
+        // The collection's token is the multistatus' own child, not a member's (empty) property of that name.
+        val token = doc.documentElement?.let { child(it, DAV, "sync-token") }?.textContent?.trim()?.ifEmpty { null }
         return Multistatus(out, token)
     }
 
@@ -123,7 +136,34 @@ class Dav(private val http: DavHttp) {
             return out
         }
 
-        fun resolve(base: String, href: String): String = runCatching { URI(base).resolve(href.replace(" ", "%20")).toString() }.getOrDefault(href)
+        fun resolve(base: String, href: String): String {
+            val h = href.replace(" ", "%20")
+            // A server may leave characters in an href that a URI may not hold ("|", "[", a lone "%"): those are escaped, not given up on.
+            return runCatching { URI(base).resolve(h).toString() }
+                .recoverCatching { URI(base).resolve(quote(h)).toString() }
+                // A colon before the first slash would read as a scheme.
+                .recoverCatching { URI(base).resolve(quote(h).replace(":", "%3A")).toString() }
+                .getOrDefault(href)
+        }
+
+        private fun quote(s: String) = buildString {
+            var fragment = false
+            var i = 0
+            while (i < s.length) {
+                val cp = s.codePointAt(i)
+                val c = s[i]
+                when {
+                    c == '%' && i + 2 < s.length && s[i + 1].isHex() && s[i + 2].isHex() -> append(c)
+                    c == '#' && !fragment -> { fragment = true; append(c) }
+                    cp < 128 && (c.isLetterOrDigit() || c in "-._~!$&'()*+,;=:@/?") -> append(c)
+                    cp >= 128 && cp !in 0xD800..0xDFFF && !Character.isISOControl(cp) && !Character.isSpaceChar(cp) -> appendCodePoint(cp)
+                    else -> String(Character.toChars(cp)).toByteArray().forEach { append('%').append("%02X".format(it.toInt() and 0xFF)) }
+                }
+                i += Character.charCount(cp)
+            }
+        }
+
+        private fun Char.isHex() = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
 
         fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     }

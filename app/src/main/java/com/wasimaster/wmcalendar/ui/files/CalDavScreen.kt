@@ -134,7 +134,7 @@ fun CalDavScreen(onBack: () -> Unit) {
             else Button(enabled = picked.isNotEmpty(), onClick = {
                 busy = true
                 scope.launch {
-                    val label = user.trim() + " · " + (preset.label.ifEmpty { java.net.URI(CalDavDiscovery.normalise(address)).host ?: address })
+                    val label = user.trim() + " · " + (preset.label.ifEmpty { runCatching { java.net.URI(CalDavDiscovery.normalise(address)).host }.getOrNull() ?: address })
                     val chosen: List<DavCalendar> = f.calendars.filter { it.url in picked }
                     val r = runCatching {
                         val id = host.store.accountStore.addWithCalendars(SourceKind.CALDAV, label, f.home, user.trim(), mapOf(IcsSubscriptions.REFRESH to "30")) { acct ->

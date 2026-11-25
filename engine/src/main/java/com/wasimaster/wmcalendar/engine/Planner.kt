@@ -13,7 +13,8 @@ object Planner {
     fun gaps(busy: List<Pair<LocalDateTime, LocalDateTime>>, from: LocalDateTime, to: LocalDateTime, min: Duration = Duration.ofMinutes(15)): List<Gap> {
         val out = ArrayList<Gap>()
         var cursor = from
-        for ((s, e) in busy.filter { it.second > from && it.first < to }.sortedBy { it.first }) {
+        // A span of no length (or one ending before it starts) holds no time.
+        for ((s, e) in busy.filter { it.second > it.first && it.second > from && it.first < to }.sortedBy { it.first }) {
             if (s > cursor) out += Gap(cursor, minOf(s, to))
             if (e > cursor) cursor = e
         }

@@ -58,11 +58,12 @@ class TaskAppMirror(private val context: Context, private val store: CalendarSto
 
     data class TaskList(val id: Long, val name: String, val color: Int?, val account: String, val writable: Boolean)
 
-    fun lists(a: TaskApp): List<TaskList> = runCatching {
+    /** Null when the app could not be asked; an empty answer then would delete every list here. */
+    fun lists(a: TaskApp): List<TaskList>? = runCatching {
         cr.query(listsUri(a), arrayOf("_id", "list_name", "list_color", "account_name", "list_access_level"), null, null, null)?.use { c ->
             buildList { while (c.moveToNext()) add(TaskList(c.getLong(0), c.getString(1).orEmpty(), c.intOrNull(2), c.getString(3).orEmpty(), (c.intOrNull(4) ?: 0) !in setOf(1, 100))) }
         }
-    }.getOrNull().orEmpty()
+    }.getOrNull()
 
     /** Mirrors every connected app in [apps]; drops the lists of apps no longer connected. */
     suspend fun run(apps: Set<TaskApp>) = withContext(Dispatchers.IO) {
@@ -76,7 +77,7 @@ class TaskAppMirror(private val context: Context, private val store: CalendarSto
             for (app in apps) {
                 if (!app.installed(context) || !app.canRead(context)) continue
                 val accountId = store.accountStore.ensure(SourceKind.TASKS_PROVIDER, app.label, app.authority)
-                val lists = lists(app)
+                val lists = lists(app) ?: continue
                 val colls = match(app, accountId, lists)
                 if (app.canWrite(context)) push(app, colls)
                 for (l in lists) {
@@ -117,9 +118,11 @@ class TaskAppMirror(private val context: Context, private val store: CalendarSto
 
     private fun read(app: TaskApp, listId: Long, collectionId: Long): Pair<List<IcsSeries>, String> {
         val md = MessageDigest.getInstance("SHA-256")
-        val rows = cr.query(tasksUri(app), projection, "list_id = ? AND _deleted = 0", arrayOf(listId.toString()), "_id")?.use { c ->
+        // A null cursor is an app that could not be reached, not a list to empty here.
+        val rows = (cr.query(tasksUri(app), projection, "list_id = ? AND _deleted = 0", arrayOf(listId.toString()), "_id")
+            ?: error("${app.label} unavailable")).use { c ->
             buildList { while (c.moveToNext()) add(rowOf(c)) }
-        }.orEmpty()
+        }
         val uidById = rows.associate { it.id to it.uid }
         val series = rows.map { r ->
             md.update(r.toString().toByteArray())

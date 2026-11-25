@@ -1,10 +1,12 @@
 package com.wasimaster.wmcalendar.engine.ics
 
 import com.wasimaster.wmcalendar.engine.Attendee
+import com.wasimaster.wmcalendar.engine.Expansion
 import com.wasimaster.wmcalendar.engine.Invites
 import com.wasimaster.wmcalendar.engine.Item
 import com.wasimaster.wmcalendar.engine.Partstat
 import com.wasimaster.wmcalendar.engine.TimeSpec
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -60,13 +62,22 @@ object Itip {
         val one = incoming.master
         return when (message.method) {
             ItipMethod.PUBLISH, ItipMethod.REQUEST, ItipMethod.ADD -> request(incoming, existing)
-            ItipMethod.CANCEL -> ItipOutcome.Cancel(one.uid, if (one.recurrenceId != null) message.series.mapNotNull { it.master.recurrenceId } else emptyList())
+            ItipMethod.CANCEL -> ItipOutcome.Cancel(one.uid, if (one.recurrenceId != null) message.series.mapNotNull { it.master.recurrenceId?.let { r -> inSeries(existing, r) } } else emptyList())
             ItipMethod.REPLY -> {
                 val who = one.attendees.firstOrNull() ?: return ItipOutcome.Unsupported("REPLY")
-                ItipOutcome.Reply(one.uid, one.recurrenceId, Invites.norm(who.email), who.partstat)
+                ItipOutcome.Reply(one.uid, one.recurrenceId?.let { inSeries(existing, it) }, Invites.norm(who.email), who.partstat)
             }
             else -> ItipOutcome.Unsupported(message.method.name)
         }
+    }
+
+    /**
+     * An occurrence id as the series in the calendar counts it: an organiser may write
+     * RECURRENCE-ID in UTC for a series that repeats in its own zone.
+     */
+    private fun inSeries(existing: IcsSeries?, rid: TimeSpec): TimeSpec {
+        val start = existing?.master?.start
+        return if (rid is TimeSpec.Zoned && start is TimeSpec.Zoned && rid.zone != start.zone) start.withLocal(Expansion.wallInSeries(existing.master, rid)) else rid
     }
 
     private fun request(incoming: IcsSeries, existing: IcsSeries?): ItipOutcome {
@@ -78,13 +89,19 @@ object Itip {
         }
         if (rid != null) {
             // An update to one occurrence: it replaces that occurrence's own copy, if any.
-            val old = existing.overrides.firstOrNull { it.recurrenceId?.local == rid.local }
+            val m = existing.master
+            val wall = Expansion.wallInSeries(m, rid)
+            val old = existing.overrides.firstOrNull { o -> o.recurrenceId?.let { Expansion.wallInSeries(m, it) } == wall }
             if (old != null && one.sequence < old.sequence) return ItipOutcome.Current
-            val base = old ?: existing.master.copy(start = existing.master.start.withLocal(rid.local), rules = emptyList(), rdates = emptyList(), exdates = emptyList())
+            // The occurrence as the series has it: the master's times moved to that day, both ends.
+            val base = old ?: m.copy(
+                start = m.start.withLocal(wall), end = m.end.withLocal(wall.plus(Duration.between(m.start.local, m.end.local))),
+                rules = emptyList(), rdates = emptyList(), exdates = emptyList(),
+            )
             val merged = keepPersonal(one, old ?: existing.master)
             val changes = changes(base, merged)
             if (old != null && changes.isEmpty() && one.sequence == old.sequence) return ItipOutcome.Current
-            val overrides = existing.overrides.filter { it.recurrenceId?.local != rid.local } + merged
+            val overrides = existing.overrides.filter { o -> o.recurrenceId?.let { Expansion.wallInSeries(m, it) } != wall } + merged
             return ItipOutcome.Update(IcsSeries(existing.master, overrides), changes)
         }
         if (one.sequence < existing.master.sequence) return ItipOutcome.Current

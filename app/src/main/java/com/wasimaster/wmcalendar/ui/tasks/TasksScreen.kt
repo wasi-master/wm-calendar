@@ -138,6 +138,9 @@ fun TasksScreen(onBack: () -> Unit, open: (String) -> Unit) {
             } else if (board) Board(tops, color, today, onOpen = { sheet = TaskTarget.Edit(it.id) })
             else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
                 val groups = tops.groupBy { Tasks.group(it, today) }
+                // Two lists can hold tasks with one uid (a synced list and its copy): a subtask is then a child of both,
+                // and a second row with its id would crash the list. Each task gets one row.
+                val placed = HashSet<Long>()
                 for (g in Tasks.Group.entries) {
                     val list = groups[g]?.let { if (g == Tasks.Group.DONE) it.sortedByDescending { t -> t.completedAt } else it.sortedWith(Tasks.order) } ?: continue
                     val collapsible = g == Tasks.Group.DONE
@@ -155,6 +158,7 @@ fun TasksScreen(onBack: () -> Unit, open: (String) -> Unit) {
                     }
                     if (collapsible && !showDone) continue
                     for (t in list) {
+                        if (!placed.add(t.id)) continue
                         val subs = Tasks.children(t, tasks)
                         item(key = t.id) {
                             Box(Modifier.animateItem()) {
@@ -162,7 +166,7 @@ fun TasksScreen(onBack: () -> Unit, open: (String) -> Unit) {
                                 DropdownMenu(menuFor == t, { menuFor = null }) { TaskMenu(t, onDone = { menuFor = null }, open = open, edit = { sheet = TaskTarget.Edit(t.id) }) }
                             }
                         }
-                        for (s in subs.filter { !it.isDone || showDone || g == Tasks.Group.DONE }) item(key = s.id) {
+                        for (s in subs.filter { (!it.isDone || showDone || g == Tasks.Group.DONE) && placed.add(it.id) }) item(key = s.id) {
                             Box(Modifier.animateItem()) {
                                 TaskRow(s, color(s), today, 0, 0, { toggleTask(host, s) }, { sheet = TaskTarget.Edit(s.id) }, { menuFor = s }, indent = true)
                                 DropdownMenu(menuFor == s, { menuFor = null }) { TaskMenu(s, onDone = { menuFor = null }, open = open, edit = { sheet = TaskTarget.Edit(s.id) }) }

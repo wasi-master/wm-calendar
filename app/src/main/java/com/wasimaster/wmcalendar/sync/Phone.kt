@@ -59,7 +59,8 @@ object Phone {
         rekeySubscriptions(app)
         observe(app)
         scheduleWatch(app)
-        scope.launch { run(app) }
+        // A permission taken back mid-run throws; uncaught here it would end the process.
+        scope.launch { runCatching { run(app) } }
     }
 
     /** A mirror run and the birthdays, as the settings say. */
@@ -75,7 +76,9 @@ object Phone {
                 // Until asked: leave them to the app that already rings them, if any.
                 else -> if (DeviceMirror.otherReminderApps(context).isEmpty()) AlertOwner.WM else AlertOwner.SYSTEM
             }
-            mirror.run()
+            // A provider that cannot be reached, or a permission taken back, ends this run only:
+            // birthdays and task lists still go, and callers without a catch do not crash.
+            runCatching { mirror.run() }
         } else if (!p[S.deviceCalendars]) {
             // Turned off: the mirror's calendars leave; the phone's own copies are untouched.
             store.collections.value.filter { it.source == SourceKind.DEVICE }.map { it.accountId }.distinct().forEach { store.accountStore.remove(it) }

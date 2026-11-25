@@ -34,7 +34,8 @@ object Availability {
             val close = day.atStartOfDay().plusMinutes(workEnd.toLong())
             if (open >= close) continue
             val taken = busy(day).filter { !it.allDay && it.busy && it.status != Status.CANCELLED && it.selfPartstat != Partstat.DECLINED }
-                .map { it.startLocal to it.endLocal }
+                // Its real length from the start: across a clock going back, the wall end comes before the start.
+                .map { it.startLocal to maxOf(it.endLocal, it.startLocal.plus(Duration.between(it.start, it.end))) }
             for (g in Planner.gaps(taken, open, close, min).take(perDay)) out += Slot(g.start.atZone(zone), g.end.atZone(zone))
         }
         return out

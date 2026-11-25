@@ -50,7 +50,8 @@ object Travel {
         val dLat = Math.toRadians(b.lat - a.lat)
         val dLon = Math.toRadians(b.lon - a.lon)
         val h = sin(dLat / 2).pow(2) + cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * sin(dLon / 2).pow(2)
-        return 2 * r * asin(sqrt(h))
+        // Rounding can take h just past 1 between antipodes, where asin has no answer.
+        return 2 * r * asin(sqrt(h.coerceIn(0.0, 1.0)))
     }
 
     /** How long the trip takes, rounded up to five minutes; nothing for a trip under 200 m. */

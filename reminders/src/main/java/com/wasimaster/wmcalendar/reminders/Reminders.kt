@@ -75,6 +75,7 @@ object Reminders {
     private const val MIRROR = "reminder_mirror"
     private const val MIRROR_SIZE = 64
     private const val LOCKED_RINGS = "locked_rings"
+    private const val LOCKED_SNOOZES = "locked_snoozes"
 
     private fun meta(context: Context): SharedPreferences = context.getSharedPreferences("reminder_meta", Context.MODE_PRIVATE)
 
@@ -96,6 +97,8 @@ object Reminders {
         ledger.sync(plan, now.minus(Duration.ofMinutes(2)))
         // What rang before unlock is in the ledger's past now, not missed.
         takeLockedRings(app).forEach { ledger.claim(it) }
+        // A snooze tapped before unlock was set from the copy; the ledger learns of it now.
+        takeLockedSnoozes(app).forEach { (k, t) -> ledger.snooze(k, Instant.ofEpochMilli(t)) }
         // Anything whose moment passed while nothing could ring it is shown now, marked late.
         for (m in ledger.sweepMissed()) Notifier.late(app, m)
         val next = ledger.upcoming(ReminderPlanner.ARM_AT_ONCE)
@@ -152,10 +155,14 @@ object Reminders {
     }
 
     fun openApp(context: Context, itemId: Long = 0, occurrence: String? = null): PendingIntent {
-        val launch = (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent())
+        // Before unlock the launcher activity is not visible to the package manager; the plain launcher intent still finds it once tapped.
+        val launch = (context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         if (itemId != 0L) launch.putExtra(EXTRA_OPEN_ITEM, itemId).putExtra(EXTRA_OPEN_OCC, occurrence)
-        return PendingIntent.getActivity(context, (itemId * 31 + (occurrence?.hashCode() ?: 0)).toInt(), launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // Extras do not tell PendingIntents apart, so the code must: itemId * 31 + hash collided for
+        // dates ten days apart (their strings' hashes differ by 31), opening the wrong event.
+        return PendingIntent.getActivity(context, "$itemId|$occurrence".hashCode(), launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
     // ---- the before-unlock copy ----
@@ -165,7 +172,31 @@ object Reminders {
     fun noteLockedRing(context: Context, key: String) {
         val prefs = dpPrefs(context)
         val set = prefs.getStringSet(LOCKED_RINGS, emptySet())!!.toMutableSet().apply { add(key) }
-        prefs.edit().putStringSet(LOCKED_RINGS, set).commit()
+        val snoozes = lockedSnoozes(prefs).apply { remove(key) }
+        prefs.edit().putStringSet(LOCKED_RINGS, set).putString(LOCKED_SNOOZES, snoozes.toString()).commit()
+    }
+
+    /**
+     * Snoozes [key] before unlock, when the ledger cannot be written: the alarm is set from here,
+     * and the ledger is told after unlock, so the reminder is not taken as rung and lost.
+     */
+    @Synchronized
+    fun snoozeLocked(context: Context, key: String, title: String?, at: Long) {
+        val prefs = dpPrefs(context)
+        val snoozes = lockedSnoozes(prefs).put(key, at)
+        prefs.edit().putString(LOCKED_SNOOZES, snoozes.toString()).commit()
+        setAlarm(context, context.getSystemService(AlarmManager::class.java), at, fireIntent(context, key, requestCode(key), title, at), alarmClock = false)
+    }
+
+    private fun lockedSnoozes(prefs: SharedPreferences): JSONObject =
+        runCatching { JSONObject(prefs.getString(LOCKED_SNOOZES, null) ?: "{}") }.getOrDefault(JSONObject())
+
+    private fun takeLockedSnoozes(context: Context): Map<String, Long> {
+        val prefs = dpPrefs(context)
+        val o = lockedSnoozes(prefs)
+        if (o.length() == 0) return emptyMap()
+        prefs.edit().remove(LOCKED_SNOOZES).commit()
+        return o.keys().asSequence().associateWith { o.optLong(it) }
     }
 
     private fun takeLockedRings(context: Context): Set<String> {
@@ -210,7 +241,8 @@ object Reminders {
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CH_REMINDERS) != null) return
+        // Always (re)created: creating an existing channel only renames it, which is what a
+        // language change (LOCALE_CHANGED re-arms) needs; the person's own choices stay.
         nm.createNotificationChannel(NotificationChannel(CH_REMINDERS, context.getString(R.string.ch_reminders), NotificationManager.IMPORTANCE_HIGH).apply {
             description = context.getString(R.string.ch_reminders_desc)
             enableVibration(true)
@@ -303,7 +335,8 @@ internal object Notifier {
         val own = more.actions.take(if (ringing) 1 else 2)
         val snoozes = cfg.snoozeMinutes.take(if (ringing) (if (own.isEmpty()) 2 else 1) else minOf(2, 3 - own.size))
         for ((label, pi) in own) b.addAction(0, label, pi)
-        for ((i, m) in snoozes.withIndex()) b.addAction(0, context.getString(R.string.snooze_n, m), action(context, Reminders.ACTION_SNOOZE, key, id + i + 1, m))
+        // Before unlock (no plan), a snooze sets its alarm from the copy, so it carries the title the copy had.
+        for ((i, m) in snoozes.withIndex()) b.addAction(0, context.getString(R.string.snooze_n, m), action(context, Reminders.ACTION_SNOOZE, key, id + i + 1, m, if (a == null) fallbackTitle else null))
         if (ringing || own.isEmpty()) b.addAction(0, context.getString(R.string.dismiss), action(context, Reminders.ACTION_DISMISS, key, id + 9, 0))
         if (channel == Reminders.CH_ALARMS) {
             // Rings until someone answers it.
@@ -337,9 +370,9 @@ internal object Notifier {
         }
     }
 
-    private fun action(context: Context, action: String, key: String, code: Int, minutes: Int): PendingIntent = PendingIntent.getBroadcast(
+    private fun action(context: Context, action: String, key: String, code: Int, minutes: Int, title: String? = null): PendingIntent = PendingIntent.getBroadcast(
         context, code,
-        Intent(context, ReminderReceiver::class.java).setAction(action).putExtra(Reminders.EXTRA_KEY, key).putExtra(Reminders.EXTRA_MINUTES, minutes),
+        Intent(context, ReminderReceiver::class.java).setAction(action).putExtra(Reminders.EXTRA_KEY, key).putExtra(Reminders.EXTRA_MINUTES, minutes).putExtra(Reminders.EXTRA_TITLE, title),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 }

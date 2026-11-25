@@ -17,6 +17,8 @@ import javax.crypto.spec.GCMParameterSpec
 object Secrets {
     private const val ALIAS = "wmcalendar-secrets"
 
+    /** Synchronized: two first uses at once would each make a key, and the second would orphan what the first sealed. */
+    @Synchronized
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }

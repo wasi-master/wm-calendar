@@ -40,6 +40,13 @@ class ReminderReceiver : BroadcastReceiver() {
                     return
                 }
                 val store = CalendarDb.store(context)
+                // An alarm set before its reminder moved later (an occurrence dragged, a leave-by time
+                // re-planned) past the armed batch still goes off at the old time: it only re-plans.
+                val due = store.ledger.record(key)?.let { it.snoozeUntil ?: it.fireAt }
+                if (due != null && due.isAfter(Instant.now().plusSeconds(60))) {
+                    Reminders.rearm(context, "early")
+                    return
+                }
                 if (store.ledger.claim(key)) {
                     val now = Instant.now()
                     val zone = ZoneId.systemDefault()
@@ -52,18 +59,26 @@ class ReminderReceiver : BroadcastReceiver() {
                 if (key == null) return
                 val minutes = intent.getIntExtra(Reminders.EXTRA_MINUTES, 10).toLong()
                 NotificationManagerCompat.from(context).cancel(Reminders.requestCode(key))
+                if (!unlocked) {
+                    // Before unlock the store cannot be opened (it would throw and take the process down).
+                    Reminders.snoozeLocked(context, key, intent.getStringExtra(Reminders.EXTRA_TITLE), System.currentTimeMillis() + minutes * 60_000)
+                    return
+                }
                 CalendarDb.store(context).ledger.snooze(key, Instant.now().plus(Duration.ofMinutes(minutes)))
                 Reminders.rearm(context, "snoozed")
             }
             Reminders.ACTION_DISMISS -> {
                 if (key == null) return
                 NotificationManagerCompat.from(context).cancel(Reminders.requestCode(key))
+                // Before unlock it was noted as rung, which is all the ledger needs.
+                if (!unlocked) return
                 CalendarDb.store(context).ledger.dismiss(key)
             }
             Reminders.ACTION_WAKE -> Reminders.rearm(context, "wake")
             Reminders.ACTION_TEST -> {
                 val due = intent.getLongExtra(Reminders.EXTRA_AT, System.currentTimeMillis())
-                Reminders.recordTest(context, due)
+                // Its result lives in credential storage, which a phone that rebooted meanwhile cannot open yet.
+                if (unlocked) Reminders.recordTest(context, due)
                 Reminders.ensureChannels(context)
                 val late = System.currentTimeMillis() - due
                 val n = NotificationCompat.Builder(context, Reminders.CH_REMINDERS)

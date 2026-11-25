@@ -44,7 +44,8 @@ object CalDavDiscovery {
 
     fun discover(dav: Dav, input: String): Found {
         val start = normalise(input)
-        val host = URI(start).let { "${it.scheme}://${it.authority}" }
+        val host = runCatching { URI(start).takeIf { it.rawAuthority != null }?.let { "${it.scheme}://${it.rawAuthority}" } }.getOrNull()
+            ?: throw SyncProblem("This is not a server address", SyncProblem.Kind.NOT_FOUND)
         val candidates = linkedSetOf(start, "$host/.well-known/caldav", "$host/remote.php/dav/", "$host/dav.php/", "$host/")
         var lastError: Exception? = null
         for (c in candidates) {
@@ -81,7 +82,7 @@ object CalDavDiscovery {
         DavCalendar(
             url = r.href.let { if (it.endsWith("/")) it else "$it/" },
             name = r.text(DAV + "displayname") ?: r.href.trimEnd('/').substringAfterLast('/'),
-            color = r.text(APPLE + "calendar-color")?.let(IcsCodec::parseColor),
+            color = r.text(APPLE + "calendar-color")?.let { runCatching { IcsCodec.parseColor(it) }.getOrNull() },
             events = comps == null || "VEVENT" in comps,
             tasks = comps != null && "VTODO" in comps,
             writable = privs == null || privs.any { it == "write" || it == "write-content" || it == "all" },
@@ -134,9 +135,11 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
             val list = dav.propfind(url, 1, "<d:getetag/><d:resourcetype/><d:sync-token/>")
             val remote = list.responses.filter { it.props[DAV + "resourcetype"]?.let { t -> Dav.child(t, DAV, "collection") } == null && it.href != url }
                 .associate { it.href to it.text(DAV + "getetag") }
-            changed = remote.filter { (href, etag) -> known[href]?.let { id -> store.itemNow(id)?.extra?.get(ETAG) != etag } ?: true }.keys.toList()
+            // Without an ETag there is no telling whether it changed, so it is read again.
+            changed = remote.filter { (href, etag) -> etag == null || known[href]?.let { id -> store.itemNow(id)?.extra?.get(ETAG) != etag } ?: true }.keys.toList()
             deleted = known.keys.filter { it !in remote }
-            newToken = runCatching { dav.propfind(url, 0, "<d:sync-token/>").responses.firstOrNull()?.text(DAV + "sync-token") }.getOrNull()
+            // The token from this same listing: one asked for afterwards would also cover changes made in between, which were never read.
+            newToken = list.responses.firstNotNullOfOrNull { it.text(DAV + "sync-token") }
         }
         val upserts = ArrayList<IcsSeries>()
         for (chunk in changed.chunked(50)) {

@@ -135,12 +135,15 @@ fun SeriesHints(i: Instance, master: Item?, onDone: () -> Unit) {
                 val time = com.wasimaster.wmcalendar.ui.grids.clock(d.time.hour * 60 + d.time.minute, use24)
                 Text(stringResource(R.string.drift_line, day, time, d.moved, d.of), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
                 TextButton(onClick = {
-                    host.change {
-                        // From the next meeting on; the past stays as it happened.
-                        val (m, _) = host.store.seriesNowOf(master.id) ?: error("gone")
-                        val next = Expansion.recurrenceSet(m).occurrences(host.now).first()
+                    host.scope.launch {
+                        // From the next meeting on; the past stays as it happened. A series that has ended
+                        // or gone meanwhile has no next meeting: nothing to change, rather than a crash.
+                        val (m, next) = withContext(Dispatchers.IO) {
+                            val m = host.store.seriesNowOf(master.id)?.first ?: return@withContext null
+                            Expansion.recurrenceSet(m).occurrences(host.now).firstOrNull()?.let { m to it }
+                        } ?: return@launch
                         val edited = SeriesPatterns.applyDrift(m, next, d, Looks.firstDay(p))
-                        host.store.edit(m.id, next, edited, EditScope.FOLLOWING, "you")
+                        host.offerUndo(host.store.edit(m.id, next, edited, EditScope.FOLLOWING, "you"))
                     }
                     onDone()
                 }) { Text(stringResource(R.string.drift_apply)) }

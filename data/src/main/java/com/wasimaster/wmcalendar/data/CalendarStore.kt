@@ -182,7 +182,7 @@ class CalendarStore(
 
     /** Every event whose words start with the words of [query], next occurrence first, then the most recent. */
     fun runSearch(query: String, zone: ZoneId, limit: Int = 200): List<Instance> {
-        val words = query.split(Regex("\\s+")).map { it.replace(Regex("[^\\p{L}\\p{N}@._-]"), "") }.filter { it.isNotEmpty() }
+        val words = searchWords(query)
         if (words.isEmpty()) return emptyList()
         val match = words.joinToString(" ") { "\"$it*\"" }
         val ids = sql.query("SELECT rowid FROM item_fts WHERE item_fts MATCH ? LIMIT ?", match, limit * 2) { it.long(0) }
@@ -199,9 +199,10 @@ class CalendarStore(
             val coll = colls[master.collectionId] ?: continue
             val overrides = if (master.isRecurring) overridesOf(masterId) else emptyList()
             val next = if (master.isRecurring) Expansion.recurrenceSet(master).occurrences(now.minusDays(1)).firstOrNull() else null
-            val day = (next ?: master.start.localIn(zone)).toLocalDate()
+            // The series repeats in its own clock; the days to look in are the view's.
+            val day = (next?.let { master.start.withLocal(it) } ?: master.start).localIn(zone).toLocalDate()
             val hit = Expansion.occurrences(master, overrides, DayRange(day, day.plusDays(1)), zone, coll).firstOrNull()
-                ?: Expansion.occurrences(master, overrides, DayRange.of(master.start.date), zone, coll).firstOrNull()
+                ?: Expansion.occurrences(master, overrides, DayRange.of(master.start.localIn(zone).toLocalDate()), zone, coll).firstOrNull()
                 ?: continue
             if (hit.end.atZone(zone).toLocalDateTime() >= now) upcoming += hit else past += hit
         }
@@ -211,12 +212,18 @@ class CalendarStore(
     }
 
     /**
+     * The words of [query] to look up. Other characters part words, as they do in the index
+     * ("O'Neil" is "O" and "Neil"); vowel signs are part of a word, as in Bengali.
+     */
+    private fun searchWords(query: String): List<String> = query.split(Regex("[^\\p{L}\\p{M}\\p{N}@._-]+")).filter { it.isNotEmpty() }
+
+    /**
      * [query] with the days it names read out ("dentist last year"): every occurrence in those
      * days of an event the other words find, soonest first. With no other words, everything then.
      */
     fun runSearch(read: com.wasimaster.wmcalendar.engine.SearchQuery.Read, zone: ZoneId, limit: Int = 200): List<Instance> {
         val range = read.range ?: return runSearch(read.words, zone, limit)
-        val words = read.words.split(Regex("\\s+")).map { it.replace(Regex("[^\\p{L}\\p{N}@._-]"), "") }.filter { it.isNotEmpty() }
+        val words = searchWords(read.words)
         if (words.isEmpty()) return queryInstances(range, zone, policy = null).filter { !it.isTask }.take(limit)
         val match = words.joinToString(" ") { "\"$it*\"" }
         val masters = sql.query("SELECT rowid FROM item_fts WHERE item_fts MATCH ? LIMIT ?", match, 2000) { it.long(0) }
@@ -313,12 +320,15 @@ class CalendarStore(
         fun row(itemId: Long, start: TimeSpec, end: TimeSpec) {
             if (start is TimeSpec.Zoned) {
                 val s = start.instant(ZoneOffset.UTC).toEpochMilli()
-                val e = maxOf(end.instant(ZoneOffset.UTC).toEpochMilli(), s + 1)
+                // An end with no zone of its own falls anywhere within a day of its wall time read as UTC.
+                val e = maxOf((if (end is TimeSpec.Zoned) end.instant(ZoneOffset.UTC) else end.instant(ZoneOffset.UTC).plus(Duration.ofDays(1))).toEpochMilli(), s + 1)
                 sql.exec("INSERT INTO instance(item_id, master_id, collection_id, timed, t0, t1) VALUES(?, ?, ?, 1, ?, ?)", itemId, masterId, master.collectionId, s, e)
             } else {
                 // Floating and whole-day times are kept as wall times; a day either side covers any zone.
                 val s = start.local.minusDays(1).wallMillis()
-                val e = maxOf(end.local.plusDays(1).wallMillis(), s + 1)
+                // A zoned end's wall time is its own zone's, up to 26 hours from the view's.
+                // One that ends before it starts is shown on its first day.
+                val e = maxOf(maxOf(start.local, end.local).plusDays(if (end is TimeSpec.Zoned) 2 else 1).wallMillis(), s + 1)
                 sql.exec("INSERT INTO instance(item_id, master_id, collection_id, timed, t0, t1) VALUES(?, ?, ?, 0, ?, ?)", itemId, masterId, master.collectionId, s, e)
             }
         }
@@ -326,8 +336,9 @@ class CalendarStore(
             row(master.id, master.start, master.end)
             return
         }
-        val from = horizon.first.atStartOfDay()
-        val to = horizon.last.plusDays(1).atStartOfDay()
+        // A day either side: the horizon is in days of the view, the series repeats in its own zone's.
+        val from = horizon.first.minusDays(1).atStartOfDay()
+        val to = horizon.last.plusDays(2).atStartOfDay()
         val duration = master.duration
         var n = 0
         val starts = Expansion.recurrenceSet(master).occurrences(from.minus(duration)).takeWhile { it < to }
@@ -453,12 +464,20 @@ class CalendarStore(
     }
 
     private fun <T> mutate(actor: String, label: String, block: Tx.() -> T): Pair<T, UndoToken> {
-        val (result, group, lists) = sql.transaction {
-            val group = (sql.long("SELECT MAX(grp) FROM journal") ?: 0L) + 1
-            val tx = Tx(group, actor).also { it.label = label }
-            val r = tx.block()
-            for (m in tx.masters) reindex(m)
-            Triple(r, group, tx.listsChanged)
+        val (result, group, lists) = try {
+            sql.transaction {
+                // A change that wrote nothing still used its number: the next one must not share it, or undoing one undoes both.
+                val group = maxOf(sql.long("SELECT MAX(grp) FROM journal") ?: 0L, meta("last_grp")?.toLongOrNull() ?: 0L) + 1
+                sql.exec("INSERT OR REPLACE INTO meta(key, value) VALUES('last_grp', ?)", group.toString())
+                val tx = Tx(group, actor).also { it.label = label }
+                val r = tx.block()
+                for (m in tx.masters) reindex(m)
+                Triple(r, group, tx.listsChanged)
+            }
+        } catch (t: Throwable) {
+            // The database rolled the change back; the items it cached on the way must go too.
+            synchronized(lock) { cache.clear() }
+            throw t
         }
         if (lists) reloadLists()
         _changes.value = _changes.value + 1
@@ -602,10 +621,8 @@ class CalendarStore(
                         "update" -> update(ItemCodec.decode(before!!))
                     }
                     "collection" -> when (op) {
-                        "insert" -> {
-                            sql.exec("DELETE FROM collection WHERE id = ?", entityId)
-                            listsChanged = true
-                        }
+                        // With what was added to it since, each journalled, so undoing this brings it all back.
+                        "insert" -> deleteCollection(entityId)
                         "delete", "update" -> saveCollection(Rows.collectionFromJson(before!!))
                     }
                 }
@@ -834,7 +851,8 @@ class CalendarStore(
                 r = r.copy(removed = r.removed + 1)
             }
             val byUid = mine.associate { it.second to it.first }
-            for (s in series) {
+            // A feed that names one UID twice: the later copy is the one kept, as in [incoming].
+            for (s in incoming.values) {
                 val existing = byUid[s.uid]
                 when {
                     existing == null -> {
@@ -869,7 +887,7 @@ class CalendarStore(
                 }
             }
             val byUid = mine.associate { it.second to it.first }
-            for (s in upserts) {
+            for (s in upserts.associateBy { it.uid }.values) {
                 val existing = byUid[s.uid]?.takeIf { loadItem(it) != null }
                 when {
                     existing == null -> { writeSeries(this, collectionId, s, s.uid, null); r = r.copy(added = r.added + 1) }

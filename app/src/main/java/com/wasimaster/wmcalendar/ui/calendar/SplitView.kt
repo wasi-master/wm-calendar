@@ -31,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,7 +82,8 @@ fun SplitView(
     val p = host.prefs
     val motion = LocalMotion.current
     val haptics = rememberHaptics()
-    val base = remember { YearMonth.from(selected) }
+    // Saved alongside the pager's page, which is saved: back from another screen, the page must mean the same month.
+    val base = rememberSaveable { YearMonth.from(selected) }
     val pager = rememberPagerState(initialPage = CENTER + monthsBetween(base, YearMonth.from(selected))) { PAGES }
     fun monthAt(page: Int) = base.plusMonths((page - CENTER).toLong())
     val pick by rememberUpdatedState(onSelect)
@@ -262,7 +264,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
     val motion = LocalMotion.current
     val haptics = rememberHaptics()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val base = remember { YearMonth.from(current) }
+    val base = rememberSaveable { YearMonth.from(current) }
     val pager = rememberPagerState(initialPage = CENTER) { PAGES }
     fun monthAt(page: Int) = base.plusMonths((page - CENTER).toLong())
     val describe = rememberDescribe()

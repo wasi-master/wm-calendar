@@ -3,6 +3,7 @@ package com.wasimaster.wmcalendar.engine.ics
 import com.wasimaster.wmcalendar.engine.Alarm
 import com.wasimaster.wmcalendar.engine.AlertLevel
 import com.wasimaster.wmcalendar.engine.Attendee
+import com.wasimaster.wmcalendar.engine.Expansion
 import com.wasimaster.wmcalendar.engine.Item
 import com.wasimaster.wmcalendar.engine.ItemType
 import com.wasimaster.wmcalendar.engine.Partstat
@@ -100,7 +101,9 @@ object IcsCodec {
         }
         val series = ArrayList<IcsSeries>()
         for ((_, pair) in byUid) {
-            val (masters, overrides) = pair
+            val (masters, all) = pair
+            // One occurrence changed twice in the file: the first copy is kept, as before.
+            val overrides = all.distinctBy { it.recurrenceId!!.local }
             // Two masters with one UID: the later one in the file is the newer copy.
             val master = masters.lastOrNull()
             when {
@@ -110,7 +113,7 @@ object IcsCodec {
                     // A changed occurrence whose series is not in the file stands on its own.
                     series += IcsSeries(o.copy(recurrenceId = null, uid = o.uid + "-" + o.recurrenceId!!.local.toString().filter(Char::isDigit)))
                 }
-                master.isRecurring -> series += IcsSeries(master, overrides.distinctBy { it.recurrenceId!!.local })
+                master.isRecurring -> series += IcsSeries(master, overrides.distinctBy { Expansion.wallInSeries(master, it.recurrenceId!!) })
                 else -> {
                     series += IcsSeries(master)
                     // Overrides of a series that does not repeat: kept as events of their own.
@@ -121,7 +124,10 @@ object IcsCodec {
         return IcsCalendar(name, desc, color, calZone, series, skipped, method)
     }
 
-    private class Ctx(val tzs: Map<String, Comp>, val zone: ZoneId, val calZone: ZoneId?)
+    private class Ctx(val tzs: Map<String, Comp>, val zone: ZoneId, val calZone: ZoneId?) {
+        /** Each TZID once per file: one the name does not give is matched against every zone there is. */
+        val zones = HashMap<String, ZoneId>()
+    }
 
     private fun item(c: Comp, ctx: Ctx): Item? {
         val isTask = c.name == "VTODO"
@@ -138,9 +144,10 @@ object IcsCodec {
         // A lone event written in UTC reads better in the calendar's own zone; the instant is the same.
         if (rules.isEmpty() && start is TimeSpec.Zoned && start.zone == ZoneOffset.UTC && ctx.calZone != null) start = inZone(start, ctx.calZone)
         var end: TimeSpec = c.first("DTEND")?.let { time(it, ctx) }
-            ?: c.value("DURATION")?.let { d -> parseDuration(d)?.let { start.plus(it) } }
+            ?: c.value("DURATION")?.let { d -> parseDuration(d)?.let { runCatching { start.plus(it) }.getOrNull() } }
             ?: if (start.isAllDay) start.plus(Duration.ofDays(1)) else start
-        if (end is TimeSpec.Zoned && end.zone == ZoneOffset.UTC && start is TimeSpec.Zoned && start.zone != ZoneOffset.UTC) end = inZone(end, start.zone)
+        // An end in another zone (UTC, or a flight's arrival) is read in the start's: the model keeps one zone per event.
+        if (end is TimeSpec.Zoned && start is TimeSpec.Zoned && end.zone != start.zone) end = inZone(end, start.zone)
         // An all-day start with a timed end (or the reverse) is broken; follow the start.
         if (start.isAllDay != end.isAllDay) end = if (start.isAllDay) TimeSpec.AllDay(maxOf(start.date.plusDays(1), end.date)) else start.withLocal(end.local)
         if (end < start) end = start
@@ -149,14 +156,15 @@ object IcsCodec {
         val extraProps = ArrayList<String>()
         val extra = LinkedHashMap<String, String>()
         val attendees = ArrayList<Attendee>()
+        val parent = c.all("RELATED-TO").firstOrNull { (it.param("RELTYPE") ?: "PARENT").equals("PARENT", true) }
         for (p in c.props) {
             if (p.name == "ATTENDEE") {
                 attendee(p)?.let { a ->
                     attendees += a
                     val rest = p.params.filter { it.first !in setOf("CN", "PARTSTAT", "ROLE") }
-                    if (rest.isNotEmpty()) extra[EXTRA_ATTENDEE + a.email.lowercase()] = rest.joinToString(";") { "${it.first}=${it.second}" }
+                    if (rest.isNotEmpty()) extra[EXTRA_ATTENDEE + a.email.lowercase()] = Prop.paramsText(rest)
                 }
-            } else if (p.name !in MODELLED || (p.name == "RRULE" && RRuleCodec.parseOrNull(p.value) == null)) {
+            } else if (p.name !in MODELLED || (p.name == "RRULE" && RRuleCodec.parseOrNull(p.value) == null) || (p.name == "RELATED-TO" && p !== parent)) {
                 extraProps += p.line()
             }
         }
@@ -204,7 +212,7 @@ object IcsCodec {
             completedAt = c.value("COMPLETED")?.let(::parseInstant),
             priority = c.value("PRIORITY")?.trim()?.toIntOrNull()?.coerceIn(0, 9) ?: 0,
             percent = c.value("PERCENT-COMPLETE")?.trim()?.toIntOrNull()?.coerceIn(0, 100) ?: 0,
-            parentUid = c.all("RELATED-TO").firstOrNull { (it.param("RELTYPE") ?: "PARENT").equals("PARENT", true) }?.value?.trim(),
+            parentUid = parent?.value?.trim(),
             sequence = c.value("SEQUENCE")?.trim()?.toIntOrNull() ?: 0,
             extra = extra,
             created = c.value("CREATED")?.let(::parseInstant),
@@ -238,6 +246,8 @@ object IcsCodec {
             return Alarm(minutesBefore = 0, at = at, level = level)
         }
         val d = parseDuration(trig.value) ?: return null
+        // Further off than the model holds: kept as written rather than wrapped around.
+        if (kotlin.math.abs(d.toMinutes()) > Int.MAX_VALUE) return null
         return Alarm(minutesBefore = (-d.toMinutes()).toInt(), fromEnd = trig.param("RELATED")?.uppercase() == "END", level = level)
     }
 
@@ -245,7 +255,8 @@ object IcsCodec {
         val email = email(p.value) ?: return null
         return Attendee(
             email = email,
-            name = p.param("CN")?.let(ContentLines::unescape) ?: "",
+            // A parameter is not TEXT: a backslash in a name is a backslash.
+            name = p.param("CN") ?: "",
             partstat = when (p.param("PARTSTAT")?.uppercase()) {
                 "ACCEPTED" -> Partstat.ACCEPTED; "DECLINED" -> Partstat.DECLINED; "TENTATIVE" -> Partstat.TENTATIVE
                 "DELEGATED" -> Partstat.DELEGATED; else -> Partstat.NEEDS_ACTION
@@ -254,7 +265,10 @@ object IcsCodec {
         )
     }
 
-    private fun email(v: String): String? = v.trim().removePrefix("mailto:").removePrefix("MAILTO:").trim().ifEmpty { null }
+    private fun email(v: String): String? = v.trim().let { if (it.startsWith("mailto:", ignoreCase = true)) it.substring(7) else it }.trim().ifEmpty { null }
+
+    /** The address as a URI: mailto: for an email, as it was for any other scheme (urn:uuid:, tel:). */
+    private fun uri(email: String) = if (':' in email) email else "mailto:$email"
 
     private fun time(p: Prop, ctx: Ctx): TimeSpec? = parseTime(p.value.trim(), p.param("VALUE"), p.param("TZID"), ctx)
 
@@ -263,7 +277,9 @@ object IcsCodec {
         parseTime(v.substringBefore('/').trim(), p.param("VALUE")?.takeIf { it.uppercase() != "PERIOD" }, p.param("TZID"), ctx)
     }
 
-    private fun parseTime(v: String, valueType: String?, tzid: String?, ctx: Ctx): TimeSpec? {
+    private fun parseTime(v0: String, valueType: String?, tzid: String?, ctx: Ctx): TimeSpec? {
+        // "20260101t100000z" is not RFC 5545, but nothing else could be meant.
+        val v = v0.uppercase()
         if (v.isEmpty()) return null
         if (valueType?.uppercase() == "DATE" || (v.length == 8 && v.all(Char::isDigit))) {
             return runCatching { TimeSpec.AllDay(LocalDate.parse(v.take(8), DateTimeFormatter.BASIC_ISO_DATE)) }.getOrNull()
@@ -276,7 +292,7 @@ object IcsCodec {
         }.getOrNull() ?: return null
         if (utc) return TimeSpec.Zoned(local, ZoneOffset.UTC)
         if (tzid != null) {
-            val z = IcsZones.resolve(tzid, ctx.tzs) ?: ctx.zone
+            val z = ctx.zones.getOrPut(tzid) { IcsZones.resolve(tzid, ctx.tzs) ?: ctx.zone }
             return TimeSpec.Zoned(local, z)
         }
         return TimeSpec.Floating(local)
@@ -295,8 +311,12 @@ object IcsCodec {
     fun parseDuration(v: String): Duration? {
         val m = Regex("""([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?""").matchEntire(v.trim().uppercase()) ?: return null
         val g = m.groupValues
-        val d = Duration.ofDays((g[2].toLongOrNull() ?: 0) * 7 + (g[3].toLongOrNull() ?: 0))
-            .plusHours(g[4].toLongOrNull() ?: 0).plusMinutes(g[5].toLongOrNull() ?: 0).plusSeconds(g[6].toLongOrNull() ?: 0)
+        // "P" or "PT" alone says nothing; a number too large for a Duration is not one either.
+        if (g.drop(2).all { it.isEmpty() }) return null
+        val d = runCatching {
+            fun n(i: Int) = if (g[i].isEmpty()) 0L else g[i].toLong()
+            Duration.ofDays(Math.addExact(Math.multiplyExact(n(2), 7L), n(3))).plusHours(n(4)).plusMinutes(n(5)).plusSeconds(n(6))
+        }.getOrNull() ?: return null
         return if (g[1] == "-") d.negated() else d
     }
 
@@ -338,9 +358,10 @@ object IcsCodec {
         val s = v.trim().removeSurrounding("\"")
         if (s.startsWith("#")) {
             val hex = s.substring(1)
+            if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
             return when (hex.length) {
                 6 -> (0xFF000000 or hex.toLong(16)).toInt()
-                8 -> hex.toLongOrNull(16)?.let { (0xFF000000 or (it ushr 8)).toInt() }
+                8 -> (0xFF000000 or (hex.toLong(16) ushr 8)).toInt()
                 else -> null
             }
         }
@@ -371,6 +392,8 @@ object IcsCodec {
         return ContentLines.write(cal.lines())
     }
 
+    private fun isUtc(z: ZoneId) = z == ZoneOffset.UTC || z.id == "UTC"
+
     private fun component(i: Item, master: Item?, now: Instant, zones: MutableSet<ZoneId>): Comp {
         val c = Comp(if (i.isTask) "VTODO" else "VEVENT")
         c.add("UID", master?.uid ?: i.uid)
@@ -379,7 +402,7 @@ object IcsCodec {
             when (t) {
                 is TimeSpec.AllDay -> c.add(name, t.date.format(DATE), "VALUE" to "DATE")
                 is TimeSpec.Floating -> c.add(name, t.local.format(LOCAL))
-                is TimeSpec.Zoned -> if (t.zone == ZoneOffset.UTC || t.zone.id == "UTC") c.add(name, t.local.format(LOCAL) + "Z") else {
+                is TimeSpec.Zoned -> if (isUtc(t.zone)) c.add(name, t.local.format(LOCAL) + "Z") else {
                     zones += t.zone
                     c.add(name, t.local.format(LOCAL), "TZID" to t.zone.id)
                 }
@@ -392,13 +415,13 @@ object IcsCodec {
                 val values = group.joinToString(",") { t ->
                     when (t) {
                         is TimeSpec.AllDay -> t.date.format(DATE)
-                        is TimeSpec.Zoned -> t.local.format(LOCAL) + if (t.zone == ZoneOffset.UTC) "Z" else ""
+                        is TimeSpec.Zoned -> t.local.format(LOCAL) + if (isUtc(t.zone)) "Z" else ""
                         is TimeSpec.Floating -> t.local.format(LOCAL)
                     }
                 }
                 when (first) {
                     is TimeSpec.AllDay -> c.add(name, values, "VALUE" to "DATE")
-                    is TimeSpec.Zoned -> if (first.zone == ZoneOffset.UTC) c.add(name, values) else {
+                    is TimeSpec.Zoned -> if (isUtc(first.zone)) c.add(name, values) else {
                         zones += first.zone
                         c.add(name, values, "TZID" to first.zone.id)
                     }
@@ -426,16 +449,14 @@ object IcsCodec {
         }
         if (!i.isTask) c.add("TRANSP", if (i.busy) "OPAQUE" else "TRANSPARENT")
         if (i.privacy != Privacy.PUBLIC) c.add("CLASS", i.privacy.name)
-        i.organizer?.let { c.add("ORGANIZER", "mailto:$it") }
+        i.organizer?.let { c.add("ORGANIZER", uri(it)) }
         for (a in i.attendees) {
             val params = ArrayList<Pair<String, String>>()
             if (a.name.isNotEmpty()) params += "CN" to a.name
             params += "PARTSTAT" to a.partstat.name.replace('_', '-')
             if (a.optional) params += "ROLE" to "OPT-PARTICIPANT"
-            i.extra[EXTRA_ATTENDEE + a.email.lowercase()]?.split(';')?.forEach { kv ->
-                val k = kv.substringBefore('='); if (k.isNotEmpty()) params += k to kv.substringAfter('=', "")
-            }
-            c.props += Prop("ATTENDEE", params, "mailto:${a.email}")
+            i.extra[EXTRA_ATTENDEE + a.email.lowercase()]?.let { params += Prop.parseParams(it).filter { (k, _) -> k.isNotEmpty() } }
+            c.props += Prop("ATTENDEE", params, uri(a.email))
         }
         if (i.categories.isNotEmpty()) c.add("CATEGORIES", i.categories.joinToString(",") { ContentLines.escape(it) })
         if (i.priority != 0) c.add("PRIORITY", i.priority.toString())

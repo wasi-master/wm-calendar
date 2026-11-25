@@ -40,12 +40,12 @@ object Workdays {
      */
     fun apply(master: Item, overrides: List<Item>, isOff: (LocalDate) -> Boolean, until: LocalDateTime): Pair<Item, List<Item>> {
         val rule = SkipRule.decode(master.extra[SkipRule.KEY])
-        val previouslySkipped = master.extra[SkipRule.SKIPPED]?.split(',')?.filter { it.isNotBlank() }?.map(LocalDateTime::parse)?.toSet().orEmpty()
+        val previouslySkipped = master.extra[SkipRule.SKIPPED]?.split(',')?.filter { it.isNotBlank() }?.mapNotNull { runCatching { LocalDateTime.parse(it) }.getOrNull() }?.toSet().orEmpty()
         // Undo: the rule's EXDATEs come out, its moved occurrences go.
         var clean = master.copy(exdates = master.exdates.filter { it.local !in previouslySkipped }, extra = master.extra - SkipRule.SKIPPED)
         val kept = overrides.filter { it.extra[SkipRule.MOVED] == null }
         if (rule == null || !master.isRecurring) return clean to kept
-        val byHand = kept.mapNotNull { it.recurrenceId?.local }.toSet()
+        val byHand = kept.mapNotNull { o -> o.recurrenceId?.let { Expansion.wallInSeries(master, it) } }.toSet()
         val skipped = ArrayList<LocalDateTime>()
         val moved = ArrayList<Item>()
         val duration = master.duration

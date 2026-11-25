@@ -4,10 +4,10 @@ import com.wasimaster.wmcalendar.sync.SyncProblem
 import com.wasimaster.wmcalendar.sync.dav.DavHttp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -49,6 +49,8 @@ class OAuthClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     @Volatile private var cached: Pair<String, Tokens>? = null
+    /** The refresh token [cached]'s replaced: a caller may still hold it for a moment, and it no longer works. */
+    private var rotatedFrom: String? = null
 
     fun authorizeUrl(pkce: Pkce, redirect: String, loginHint: String? = null): String {
         val q = linkedMapOf(
@@ -65,32 +67,42 @@ class OAuthClient(
         val text = r.body?.let { String(it) }.orEmpty()
         val o = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
         if (r.code in 400..401) {
-            throw SyncProblem("Sign in again: the account no longer lets WM Calendar in (" + (o?.get("error")?.jsonPrimitive?.contentOrNull ?: r.code) + ")", SyncProblem.Kind.AUTH)
+            throw SyncProblem("Sign in again: the account no longer lets WM Calendar in (" + ((o?.get("error") as? JsonPrimitive)?.contentOrNull ?: r.code) + ")", SyncProblem.Kind.AUTH)
         }
         if (r.code !in 200..299 || o == null) throw SyncProblem("The sign-in server answered ${r.code}", SyncProblem.Kind.SERVER)
         return o
     }
 
     private fun tokensOf(o: JsonObject, refresh: String?): Tokens {
-        val access = o["access_token"]?.jsonPrimitive?.contentOrNull ?: throw SyncProblem("No access token came back", SyncProblem.Kind.AUTH)
-        val life = o["expires_in"]?.jsonPrimitive?.intOrNull ?: 3600
-        return Tokens(access, o["refresh_token"]?.jsonPrimitive?.contentOrNull ?: refresh, clock() + (life - 60).coerceAtLeast(30) * 1000L)
+        val access = (o["access_token"] as? JsonPrimitive)?.contentOrNull ?: throw SyncProblem("No access token came back", SyncProblem.Kind.AUTH)
+        val life = (o["expires_in"] as? JsonPrimitive)?.longOrNull ?: 3600
+        // A minute's margin, or half the life of a token that lives less than two; never past its end.
+        val keep = (if (life > 120) life - 60 else life / 2).coerceIn(1, 366L * 24 * 3600)
+        return Tokens(access, (o["refresh_token"] as? JsonPrimitive)?.contentOrNull ?: refresh, clock() + keep * 1000L)
     }
 
     /** The code the browser brought back, traded for tokens. */
+    @Synchronized
     fun exchange(code: String, pkce: Pkce, redirect: String): Tokens =
         tokensOf(post(mapOf("grant_type" to "authorization_code", "code" to code, "code_verifier" to pkce.verifier, "redirect_uri" to redirect)), null)
-            .also { cached = (it.refresh ?: "") to it }
+            .also { cached = (it.refresh ?: "") to it; rotatedFrom = null }
 
     /**
      * An access token for [refresh]. [onRotated] is told when the service sent a new refresh
      * token in its place (Microsoft does every time, and the old one stops working).
+     * One at a time: two refreshes at once would both spend the same refresh token.
      */
+    @Synchronized
     fun access(refresh: String, onRotated: (String) -> Unit = {}): String {
-        cached?.let { (r, t) -> if (r == refresh && clock() < t.expiresAtMs) return t.access }
-        val t = tokensOf(post(mapOf("grant_type" to "refresh_token", "refresh_token" to refresh)), refresh)
-        if (t.refresh != null && t.refresh != refresh) onRotated(t.refresh)
-        cached = (t.refresh ?: refresh) to t
+        // A caller still holding the token traded in a moment ago gets the one that replaced it.
+        val current = cached?.first?.takeIf { refresh == rotatedFrom } ?: refresh
+        cached?.let { (r, t) -> if (r == current && clock() < t.expiresAtMs) return t.access }
+        val t = tokensOf(post(mapOf("grant_type" to "refresh_token", "refresh_token" to current)), current)
+        if (t.refresh != null && t.refresh != current) {
+            onRotated(t.refresh)
+            rotatedFrom = current
+        }
+        cached = (t.refresh ?: current) to t
         return t.access
     }
 
@@ -109,7 +121,7 @@ class OAuthClient(
 
         /** Reads code and state out of a redirect URL; error when the person said no. */
         fun parseRedirect(url: String): Map<String, String> = url.substringAfter('?', "").substringBefore('#').split('&').filter { '=' in it }
-            .associate { it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('='), "UTF-8") }
+            .associate { it.substringBefore('=') to it.substringAfter('=').let { v -> runCatching { java.net.URLDecoder.decode(v, "UTF-8") }.getOrDefault(v) } }
     }
 }
 
@@ -130,7 +142,7 @@ class RestJson(private val http: DavHttp, private val token: () -> String) {
             429 -> throw SyncProblem("The service asked to slow down; trying again later", SyncProblem.Kind.SERVER)
             in 500..599 -> throw SyncProblem("The service answered ${r.code}", SyncProblem.Kind.SERVER)
         }
-        return Reply(r.code, parsed, r.header("ETag") ?: parsed?.get("etag")?.jsonPrimitive?.contentOrNull)
+        return Reply(r.code, parsed, r.header("ETag") ?: (parsed?.get("etag") as? JsonPrimitive)?.contentOrNull)
     }
 
     fun get(url: String) = call("GET", url)

@@ -51,7 +51,7 @@ object IcsSubscriptions {
             else -> s
         }
         Regex("""calendar\.google\.com/calendar/(?:u/\d+/)?embed\?(?:.*&)?src=([^&]+)""").find(s)?.let { m ->
-            val id = URLDecoder.decode(m.groupValues[1], "UTF-8")
+            val id = runCatching { URLDecoder.decode(m.groupValues[1], "UTF-8") }.getOrNull() ?: return s
             return "https://calendar.google.com/calendar/ical/" + java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20") + "/public/basic.ics"
         }
         return s

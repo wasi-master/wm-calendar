@@ -19,9 +19,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.security.MessageDigest
 import java.time.Duration
@@ -45,16 +42,24 @@ object GoogleCodec {
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.obj(k: String) = this[k] as? JsonObject
     private fun JsonObject.arr(k: String) = this[k] as? JsonArray
+    private fun JsonObject.bool(k: String) = (this[k] as? JsonPrimitive)?.booleanOrNull
+    private fun JsonObject.int(k: String) = (this[k] as? JsonPrimitive)?.intOrNull
+
+    /** RFC 3339 wants the seconds, which [java.time.OffsetDateTime.toString] leaves out when they are zero. */
+    val RFC3339: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
 
     /** An id Google accepts as a client-chosen one (base32hex), the same for the same UID every time. */
     fun idFor(uid: String): String = MessageDigest.getInstance("SHA-1").digest(uid.toByteArray()).joinToString("") { "%02x".format(it) }
 
     fun time(o: JsonObject?, fallbackZone: ZoneId): TimeSpec? {
         o ?: return null
-        o.str("date")?.let { return TimeSpec.AllDay(LocalDate.parse(it)) }
+        o.str("date")?.let { d -> return runCatching { TimeSpec.AllDay(LocalDate.parse(d)) }.getOrNull() }
         val dt = o.str("dateTime") ?: return null
         val zone = o.str("timeZone")?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: fallbackZone
-        return TimeSpec.Zoned(OffsetDateTime.parse(dt).atZoneSameInstant(zone).toLocalDateTime(), zone)
+        // The offset may be left out when the zone is given: the wall time is then read in that zone.
+        val local = runCatching { OffsetDateTime.parse(dt).atZoneSameInstant(zone).toLocalDateTime() }.getOrNull()
+            ?: runCatching { LocalDateTime.parse(dt) }.getOrNull() ?: return null
+        return TimeSpec.Zoned(local, zone)
     }
 
     private val ICS_LOCAL = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
@@ -69,7 +74,7 @@ object GoogleCodec {
     private fun recurrence(start: TimeSpec, lines: List<String>, zone: ZoneId): Item? {
         if (lines.isEmpty()) return null
         val text = (listOf("BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:r", dtstartLine(start)) + lines + listOf("END:VEVENT", "END:VCALENDAR")).joinToString("\r\n")
-        return IcsCodec.decode(text, zone).series.firstOrNull()?.master
+        return runCatching { IcsCodec.decode(text, zone).series.firstOrNull()?.master }.getOrNull()
     }
 
     fun recurrenceLines(i: Item): List<String> {
@@ -92,8 +97,8 @@ object GoogleCodec {
         val end = time(e.obj("end"), zone) ?: start.plus(if (start.isAllDay) Duration.ofDays(1) else Duration.ofHours(1))
         val rec = recurrence(start, e.arr("recurrence")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(), zone)
         val rem = e.obj("reminders")
-        val alarms = if (rem?.get("useDefault")?.jsonPrimitive?.booleanOrNull != false) defaults.map { Alarm(minutesBefore = it) }
-        else rem.arr("overrides")?.mapNotNull { o -> o.jsonObject.takeIf { it.str("method") == "popup" }?.get("minutes")?.jsonPrimitive?.intOrNull?.let { Alarm(minutesBefore = it) } }.orEmpty()
+        val alarms = if (rem?.bool("useDefault") != false) defaults.map { Alarm(minutesBefore = it) }
+        else rem?.arr("overrides")?.mapNotNull { o -> (o as? JsonObject)?.takeIf { it.str("method") == "popup" }?.int("minutes")?.let { Alarm(minutesBefore = it) } }.orEmpty()
         val id = e.str("id") ?: return null
         return Item(
             collectionId = collectionId, uid = e.str("iCalUID") ?: "$id@google.com", type = ItemType.EVENT,
@@ -106,13 +111,12 @@ object GoogleCodec {
             busy = e.str("transparency") != "transparent",
             privacy = when (e.str("visibility")) { "private" -> Privacy.PRIVATE; "confidential" -> Privacy.CONFIDENTIAL; else -> Privacy.PUBLIC },
             alarms = alarms,
-            attendees = e.arr("attendees")?.map { a ->
-                val o = a.jsonObject
-                Attendee(o.str("email").orEmpty(), o.str("displayName").orEmpty(), partstat(o.str("responseStatus")), o["optional"]?.jsonPrimitive?.booleanOrNull == true,
-                    o["self"]?.jsonPrimitive?.booleanOrNull == true, o["organizer"]?.jsonPrimitive?.booleanOrNull == true)
+            attendees = e.arr("attendees")?.mapNotNull { a ->
+                val o = a as? JsonObject ?: return@mapNotNull null
+                Attendee(o.str("email").orEmpty(), o.str("displayName").orEmpty(), partstat(o.str("responseStatus")), o.bool("optional") == true, o.bool("self") == true, o.bool("organizer") == true)
             }.orEmpty(),
             organizer = e.obj("organizer")?.str("email"),
-            sequence = e["sequence"]?.jsonPrimitive?.intOrNull ?: 0,
+            sequence = e.int("sequence") ?: 0,
             extra = buildMap { put(ID, id); e.str("etag")?.let { put(ETAG, it) } },
         )
     }
@@ -120,8 +124,8 @@ object GoogleCodec {
     private fun timeOut(s: TimeSpec, zone: ZoneId) = buildJsonObject {
         when (s) {
             is TimeSpec.AllDay -> put("date", s.date.toString())
-            is TimeSpec.Zoned -> { put("dateTime", s.local.atZone(s.zone).toOffsetDateTime().toString()); put("timeZone", s.zone.id) }
-            is TimeSpec.Floating -> { put("dateTime", s.local.atZone(zone).toOffsetDateTime().toString()); put("timeZone", zone.id) }
+            is TimeSpec.Zoned -> { put("dateTime", RFC3339.format(s.local.atZone(s.zone))); put("timeZone", s.zone.id) }
+            is TimeSpec.Floating -> { put("dateTime", RFC3339.format(s.local.atZone(zone))); put("timeZone", zone.id) }
         }
     }
 

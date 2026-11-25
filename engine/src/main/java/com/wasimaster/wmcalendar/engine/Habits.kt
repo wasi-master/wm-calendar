@@ -19,7 +19,7 @@ sealed interface HabitSchedule {
 
     companion object {
         fun decode(s: String): HabitSchedule = when {
-            s.startsWith("days:") -> OnDays(s.removePrefix("days:").split(",").mapNotNull { it.toIntOrNull()?.let(DayOfWeek::of) }.toSet().ifEmpty { DayOfWeek.entries.toSet() })
+            s.startsWith("days:") -> OnDays(s.removePrefix("days:").split(",").mapNotNull { it.toIntOrNull()?.takeIf { d -> d in 1..7 }?.let(DayOfWeek::of) }.toSet().ifEmpty { DayOfWeek.entries.toSet() })
             s.startsWith("week:") -> PerWeek(s.removePrefix("week:").toIntOrNull()?.coerceIn(1, 7) ?: 3)
             else -> Daily
         }

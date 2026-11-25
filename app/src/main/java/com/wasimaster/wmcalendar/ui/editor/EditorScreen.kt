@@ -61,6 +61,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,6 +105,7 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Public
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Info
 import com.wasimaster.wmsuite.calendar.Freq
+import com.wasimaster.wmsuite.calendar.RRuleCodec
 import com.wasimaster.wmsuite.calendar.RecurrenceRule
 import com.wasimaster.wmsuite.calendar.Until
 import com.wasimaster.wmsuite.calendar.WeekdayNum
@@ -144,6 +147,28 @@ private data class Draft(
     val skip: String = "",
 )
 
+/** A [Draft] as plain values, so the edits survive a rotation or the process being stopped. */
+@Suppress("UNCHECKED_CAST")
+private val DraftSaver: Saver<Draft?, Any> = Saver(
+    save = { d ->
+        d?.let {
+            arrayListOf<Any?>(
+                it.title, it.allDay, it.start, it.end, it.zone?.id, ArrayList(it.rules.map(RRuleCodec::format)), ArrayList(it.alarms),
+                it.collectionId, it.color, it.location, it.notes, it.busy, it.skip,
+            )
+        }
+    },
+    restore = { v ->
+        val a = v as List<Any?>
+        Draft(
+            title = a[0] as String, allDay = a[1] as Boolean, start = a[2] as LocalDateTime, end = a[3] as LocalDateTime,
+            zone = (a[4] as String?)?.let { ZoneId.of(it) }, rules = (a[5] as List<String>).mapNotNull { RRuleCodec.parseOrNull(it) },
+            alarms = a[6] as List<Int>, collectionId = a[7] as Long, color = a[8] as Int?, location = a[9] as String,
+            notes = a[10] as String, busy = a[11] as Boolean, skip = a[12] as String,
+        )
+    },
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
@@ -156,15 +181,18 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
     val calendars by host.store.collections.collectAsState()
     val writable = calendars.filter { !it.readOnly && it.holdsEvents }
     var base by remember { mutableStateOf<Item?>(null) }
-    var draft by remember { mutableStateOf<Draft?>(null) }
-    var original by remember { mutableStateOf<Draft?>(null) }
+    var draft by rememberSaveable(stateSaver = DraftSaver) { mutableStateOf<Draft?>(null) }
+    var original by rememberSaveable(stateSaver = DraftSaver) { mutableStateOf<Draft?>(null) }
+    var saving by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf<Item?>(null) }
     var discard by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<String?>(null) }
     val use24 = Looks.use24h(context, p)
 
     LaunchedEffect(target, writable.isNotEmpty()) {
-        if (draft != null || writable.isEmpty()) return@LaunchedEffect
+        if (writable.isEmpty()) return@LaunchedEffect
+        // After a rotation the draft comes back on its own, but an existing event's stored copy still has to be read again.
+        if (draft != null && (target is EditorTarget.New || base != null)) return@LaunchedEffect
         val d = when (target) {
             is EditorTarget.New -> {
                 val s = target.start ?: LocalDateTime.now().withMinute(0).plusHours(1)
@@ -184,9 +212,13 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
                 val o = overrides.firstOrNull { com.wasimaster.wmcalendar.engine.Expansion.wallInSeries(m, it.recurrenceId!!) == target.occurrence }
                 val item = o ?: m.copy(start = m.start.withLocal(target.occurrence), end = m.start.withLocal(target.occurrence).plus(m.duration))
                 base = item.copy(rules = m.rules, rdates = m.rdates, exdates = m.exdates)
+                if (draft != null) return@LaunchedEffect
                 Draft(
-                    title = item.title, allDay = item.isAllDay, start = item.start.local, end = item.end.local,
-                    zone = (item.start as? TimeSpec.Zoned)?.zone, rules = m.rules, alarms = item.alarms.map { it.minutesBefore },
+                    title = item.title, allDay = item.isAllDay, start = item.start.local,
+                    // A whole-day event read from a file with DTEND equal to DTSTART (or none) is one day long, not an error to fix.
+                    end = item.end.local.let { if (item.isAllDay && !it.isAfter(item.start.local)) item.start.local.plusDays(1) else it },
+                    // A whole day has no zone of its own; turned into a timed event it should keep to the phone's, not float.
+                    zone = when (val st = item.start) { is TimeSpec.Zoned -> st.zone; is TimeSpec.AllDay -> host.zone; else -> null }, rules = m.rules, alarms = item.alarms.map { it.minutesBefore },
                     collectionId = item.collectionId, color = item.color, location = item.location, notes = item.description, busy = item.busy,
                     skip = m.extra[com.wasimaster.wmcalendar.engine.SkipRule.KEY] ?: "",
                 )
@@ -216,9 +248,11 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
     }
 
     fun save(scopeChoice: EditScope? = null) {
-        if (endsBefore) return
+        // A second tap while the first save is still running would add the event twice.
+        if (endsBefore || saving || (target is EditorTarget.Existing && base == null)) return
         val item = build()
         p[S.defaultCalendar] = d.collectionId.toString()
+        saving = true
         scope.launch {
             var savedId = 0L
             val token = when (target) {
@@ -227,10 +261,12 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
                     val master = host.store.item(target.masterId)
                     if (master?.isRecurring == true && scopeChoice == null) {
                         asking = item
+                        saving = false
                         return@launch
                     }
                     savedId = target.masterId
-                    host.store.edit(target.masterId, target.occurrence, item, scopeChoice ?: EditScope.ALL)
+                    // The store throws when the event went while it was open here (a sync removed it): close, don't crash.
+                    runCatching { host.store.edit(target.masterId, target.occurrence, item, scopeChoice ?: EditScope.ALL) }.getOrElse { onDone(); return@launch }
                 }
             }
             // Days off: skipped or moved occurrences written into the series now.
@@ -343,7 +379,7 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
                             draft = if (isStart) {
                                 val len = Duration.between(d.start, d.end)
                                 val s = date.atTime(d.start.toLocalTime())
-                                d.copy(start = s, end = s.plus(len))
+                                d.copy(start = s, end = s.plus(len), rules = followStart(d.rules, d.start.toLocalDate(), date))
                             } else {
                                 d.copy(end = if (d.allDay) date.plusDays(1).atStartOfDay() else date.atTime(d.end.toLocalTime()))
                             }
@@ -445,6 +481,27 @@ private fun SkipField(value: String, onChange: (String) -> Unit) {
     }
 }
 
+/**
+ * Rules said in terms of the start's own day, moved with it: "weekly on Monday" becomes "weekly on
+ * Wednesday" when the start moves to a Wednesday, as the presets would have said for the new date.
+ * Left alone, the series would start on a Wednesday and then repeat on Mondays.
+ */
+private fun followStart(rules: List<RecurrenceRule>, old: LocalDate, new: LocalDate): List<RecurrenceRule> {
+    if (old == new) return rules
+    fun nth(d: LocalDate) = (d.dayOfMonth - 1) / 7 + 1
+    fun presetNth(d: LocalDate) = if (d.plusWeeks(1).monthValue != d.monthValue && nth(d) >= 4) -1 else nth(d)
+    return rules.map { r ->
+        val one = r.byDay.singleOrNull()
+        when {
+            r.freq == Freq.WEEKLY && one != null && one.ordinal == 0 && one.day == old.dayOfWeek -> r.copy(byDay = listOf(WeekdayNum(0, new.dayOfWeek)))
+            r.freq == Freq.MONTHLY && one != null && one.day == old.dayOfWeek && (one.ordinal == nth(old) || one.ordinal == presetNth(old)) ->
+                r.copy(byDay = listOf(WeekdayNum(presetNth(new), new.dayOfWeek)))
+            r.freq == Freq.MONTHLY && r.byMonthDay == listOf(old.dayOfMonth) -> r.copy(byMonthDay = listOf(new.dayOfMonth))
+            else -> r
+        }
+    }
+}
+
 /** The repeat presets for a start date, and the custom editor behind the last one. */
 @Composable
 private fun RepeatField(rules: List<RecurrenceRule>, start: LocalDate, allDay: Boolean, zone: ZoneId?, onChange: (List<RecurrenceRule>) -> Unit) {
@@ -488,7 +545,16 @@ private fun CustomRepeatDialog(initial: RecurrenceRule, start: LocalDate, allDay
     var days by remember { mutableStateOf(initial.byDay.map { it.day }.toSet().ifEmpty { setOf(start.dayOfWeek) }) }
     var end by remember { mutableStateOf(when { initial.count != null -> "count"; initial.until != null -> "until"; else -> "never" }) }
     var count by remember { mutableStateOf((initial.count ?: 10).toString()) }
-    var until by remember { mutableStateOf(start.plusMonths(3)) }
+    var until by remember {
+        mutableStateOf(
+            when (val u = initial.until) {
+                is Until.OnDate -> u.date
+                is Until.Floating -> u.dateTime.toLocalDate()
+                is Until.AtInstant -> u.instant.atZone(zone ?: ZoneId.systemDefault()).toLocalDate()
+                null -> start.plusMonths(3)
+            },
+        )
+    }
     var pickUntil by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { onDone(null) },
@@ -542,14 +608,21 @@ private fun CustomRepeatDialog(initial: RecurrenceRule, start: LocalDate, allDay
                     zone == null -> Until.Floating(until.atTime(23, 59, 59))
                     else -> Until.AtInstant(until.atTime(23, 59, 59).atZone(zone).toInstant())
                 }
+                val countValue = if (end == "count") count.toIntOrNull()?.coerceAtLeast(1) ?: 1 else null
+                val weekly = days.sortedBy { (it.value + 6) % 7 }.map { WeekdayNum(0, it) }
                 onDone(
-                    RecurrenceRule(
-                        freq = freq, interval = n,
-                        count = if (end == "count") count.toIntOrNull()?.coerceAtLeast(1) ?: 1 else null,
-                        until = untilValue,
-                        byDay = if (freq == Freq.WEEKLY) days.sortedBy { (it.value + 6) % 7 }.map { WeekdayNum(0, it) } else emptyList(),
-                        wkst = initial.wkst,
-                    ),
+                    // Same frequency: keep what this dialog cannot show (the last Friday, BYMONTHDAY, BYSETPOS...).
+                    if (freq == initial.freq) {
+                        initial.copy(interval = n, count = countValue, until = untilValue, byDay = if (freq == Freq.WEEKLY) weekly else initial.byDay)
+                    } else {
+                        RecurrenceRule(
+                            freq = freq, interval = n,
+                            count = countValue,
+                            until = untilValue,
+                            byDay = if (freq == Freq.WEEKLY) weekly else emptyList(),
+                            wkst = initial.wkst,
+                        )
+                    },
                 )
             }) { Text(stringResource(R.string.save)) }
         },

@@ -41,6 +41,20 @@ object Files {
         }
     }.getOrNull() ?: uri.lastPathSegment
 
+    /**
+     * [bytes] as text. Calendar files are UTF-8, but files saved on Windows often start with a byte
+     * order mark, and some are UTF-16: read as plain UTF-8 their first line is not BEGIN:VCALENDAR.
+     */
+    fun text(bytes: ByteArray): String {
+        fun at(i: Int) = bytes[i].toInt() and 0xFF
+        return when {
+            bytes.size >= 3 && at(0) == 0xEF && at(1) == 0xBB && at(2) == 0xBF -> String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            bytes.size >= 2 && at(0) == 0xFF && at(1) == 0xFE -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            bytes.size >= 2 && at(0) == 0xFE && at(1) == 0xFF -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            else -> String(bytes, Charsets.UTF_8)
+        }
+    }
+
     fun isZip(bytes: ByteArray) = bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
 
     /** Shares one event (with its changed occurrences) as an .ics file other calendars can add. */

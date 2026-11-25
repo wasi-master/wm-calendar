@@ -40,10 +40,11 @@ class DeviceMirror(private val context: Context, private val store: CalendarStor
         mutex.withLock { runLocked() }
     }
 
-    private suspend fun runLocked(): Outcome {
+    private suspend fun runLocked(): Outcome? {
         val started = Instant.now()
         val zone = ZoneId.systemDefault()
-        val cals = DeviceCalendars.calendars(cr).filter { it.readable }
+        // Unreachable provider: nothing is known, so nothing here is removed.
+        val cals = (DeviceCalendars.calendars(cr) ?: return null).filter { it.readable }
         val byRemote = matchCalendars(cals)
         val pushed = if (DeviceCalendars.canWrite(context)) push(zone) else 0
         var added = 0

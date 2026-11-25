@@ -61,6 +61,8 @@ import java.util.Locale
 fun WeekdayHeader(firstDay: DayOfWeek, weekend: Set<DayOfWeek>, gutter: Boolean, modifier: Modifier = Modifier, narrow: Boolean = false, highlight: DayOfWeek? = null) {
     val locale = Locale.getDefault()
     val cal = LocalCalendarColors.current
+    // Left to right always, as the drawn grids under it are: in a right-to-left language the names would sit over the wrong days.
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
     Row(modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp)) {
         if (gutter) Box(Modifier.padding(start = 26.dp))
         for (i in 0 until 7) {
@@ -77,6 +79,7 @@ fun WeekdayHeader(firstDay: DayOfWeek, weekend: Set<DayOfWeek>, gutter: Boolean,
                 },
             )
         }
+    }
     }
 }
 
@@ -196,7 +199,7 @@ fun MonthPage(
                         val row = g.row(o.y) ?: return null
                         val col = g.col(o.x) ?: return null
                         val lane = g.lane(row, o.y)
-                        val bar = if (lane != null && lane < g.lanes) bs[row].firstOrNull { it.lane == lane && col in it.firstCol..it.lastCol } else null
+                        val bar = if (lane != null && lane < g.lanes) shownBars(bs[row], g.lanes).firstOrNull { it.lane == lane && col in it.firstCol..it.lastCol } else null
                         return ws[row].plusDays(col.toLong()) to bar?.instance
                     }
                     // Mouse only: a hand over events, and a menu on the right button.
@@ -225,7 +228,8 @@ fun MonthPage(
                     val col = g.col(o.x) ?: return null
                     val date = ws[row].plusDays(col.toLong())
                     val lane = g.lane(row, o.y)
-                    val bar = if (lane != null && lane < g.lanes) bs[row].firstOrNull { it.lane == lane && col in it.firstCol..it.lastCol } else null
+                    // Only a bar that is drawn: a tap on "+N" opens the day, not an event folded into it.
+                    val bar = if (lane != null && lane < g.lanes) shownBars(bs[row], g.lanes).firstOrNull { it.lane == lane && col in it.firstCol..it.lastCol } else null
                     return date to bar?.instance
                 }
                 detectTapGestures(
@@ -245,7 +249,8 @@ fun MonthPage(
         }
         // One node per day for TalkBack and switch access; taps still land on the canvas. Built only while a
         // service that reads them is on, so a page turn composes nothing it does not need.
-        if (rememberAccessibilityOn()) Column(Modifier.fillMaxSize().padding(start = if (gutter) 26.dp else 0.dp)) {
+        // Left to right, as the canvas draws the days.
+        if (rememberAccessibilityOn()) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) { Column(Modifier.fillMaxSize().padding(start = if (gutter) 26.dp else 0.dp)) {
             weeks.forEach { ws ->
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     for (c in 0 until 7) {
@@ -258,23 +263,29 @@ fun MonthPage(
                     }
                 }
             }
-        }
+        } }
     }
 }
 
 /** The chips a week row shows, with their rects on the page: what [drawWeek] draws, for the morph. */
 internal fun monthChipRects(g: MonthGeometry, r: Int, bars: List<SpanBar>): List<Pair<SpanBar, androidx.compose.ui.geometry.Rect>> {
-    val shownLanes = g.lanes
-    val needed = IntArray(7)
-    for (b in bars) for (c in b.firstCol..b.lastCol) needed[c] = maxOf(needed[c], b.lane + 1)
-    val limit = IntArray(7) { if (needed[it] > shownLanes) shownLanes - 1 else shownLanes }
-    return bars.mapNotNull { b ->
-        if ((b.firstCol..b.lastCol).any { b.lane >= limit[it] }) return@mapNotNull null
+    return shownBars(bars, g.lanes).map { b ->
         val left = g.gutter + b.firstCol * g.cellW + if (b.startsBefore) 0f else g.inset
         val right = g.gutter + (b.lastCol + 1) * g.cellW - if (b.endsAfter) 0f else g.inset
         val y = g.laneTop(r, b.lane)
         b to androidx.compose.ui.geometry.Rect(left, y, right, y + g.laneH)
     }
+}
+
+/**
+ * The bars of a week row that get a chip of their own in [lanes] lanes. A day whose events need
+ * more keeps its last lane for "+N", and a bar that would cross that lane folds into it.
+ */
+internal fun shownBars(bars: List<SpanBar>, lanes: Int): List<SpanBar> {
+    val needed = IntArray(7)
+    for (b in bars) for (c in b.firstCol..b.lastCol) needed[c] = maxOf(needed[c], b.lane + 1)
+    val limit = IntArray(7) { if (needed[it] > lanes) lanes - 1 else lanes }
+    return bars.filter { b -> (b.firstCol..b.lastCol).none { b.lane >= limit[it] } }
 }
 
 /** Where everything on a month page sits, shared by drawing and tapping. */
@@ -409,7 +420,8 @@ private fun DrawScope.drawWeek(
             for (c in b.firstCol..b.lastCol) hiddenPerCol[c]++
             continue
         }
-        val past = b.instance.endLocal.toLocalDate() < today
+        // The last day it touches: an all-day event ends at the next midnight, which is not a day it covers.
+        val past = b.instance.endDay < today
         val paint = chipPaint(b.instance, style.chipStyle, surface, onSurface, past, style.dimPast)
         val left = g.gutter + b.firstCol * g.cellW + if (b.startsBefore) 0f else g.inset
         val right = g.gutter + (b.lastCol + 1) * g.cellW - if (b.endsAfter) 0f else g.inset

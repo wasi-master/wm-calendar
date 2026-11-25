@@ -40,17 +40,18 @@ object Expansion {
         val (winStart, winEnd) = window.instants(viewZone)
         val out = ArrayList<Instance>()
         if (!master.isRecurring) {
-            build(master, master, master.start, master.end, master.start.local, collection, viewZone, mine)?.let { if (it.start < winEnd && it.end > winStart) out += it }
+            build(master, master, master.start, master.end, master.start.local, collection, viewZone, mine)?.let { if (touches(it, window, winStart, winEnd)) out += it }
             return out
         }
         // The window, in the series' own wall time, widened by one occurrence's length so one
-        // that began before the window and runs into it is found.
+        // that began before the window and runs into it is found, and by a day either side, as
+        // wall time and instants part ways around a clock change.
         val zone = seriesZone(master)
         val from: LocalDateTime
         val to: LocalDateTime
         if (zone != null) {
-            from = winStart.atZone(zone).toLocalDateTime().minus(duration)
-            to = winEnd.atZone(zone).toLocalDateTime()
+            from = winStart.atZone(zone).toLocalDateTime().minus(duration).minusDays(1)
+            to = winEnd.atZone(zone).toLocalDateTime().plusDays(1)
         } else {
             from = window.first.atStartOfDay().minus(duration).minusDays(1)
             to = window.last.plusDays(2).atStartOfDay()
@@ -59,14 +60,22 @@ object Expansion {
             if (t in byRid) continue
             val s = master.start.withLocal(t)
             val e = s.plus(duration)
-            build(master, master, s, e, t, collection, viewZone, mine)?.let { if (it.start < winEnd && it.end > winStart) out += it }
+            build(master, master, s, e, t, collection, viewZone, mine)?.let { if (touches(it, window, winStart, winEnd)) out += it }
         }
         for ((rid, o) in byRid) {
             if (o.status == Status.CANCELLED) continue
-            build(master, o, o.start, o.end, rid, collection, viewZone, mine)?.let { if (it.start < winEnd && it.end > winStart) out += it }
+            build(master, o, o.start, o.end, rid, collection, viewZone, mine)?.let { if (touches(it, window, winStart, winEnd)) out += it }
         }
         return out
     }
+
+    /**
+     * Whether [i] is on a day of [window]: a whole-day one by its dates, which never pass through
+     * an instant; a timed one by its instants, where one of no length counts at its start, so one
+     * at midnight is on the day it begins.
+     */
+    private fun touches(i: Instance, window: DayRange, winStart: java.time.Instant, winEnd: java.time.Instant): Boolean =
+        if (i.allDay) i.days.overlaps(window) else i.start < winEnd && (i.end > winStart || (i.end == i.start && i.start >= winStart))
 
     private fun build(master: Item, item: Item, start: TimeSpec, end: TimeSpec, occurrence: LocalDateTime, collection: Collection, viewZone: ZoneId, mine: Set<String>): Instance? {
         // A task with no date is in the task list only, not on any day.

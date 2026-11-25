@@ -23,6 +23,7 @@ import com.wasimaster.wmsuite.calendar.Freq
 import com.wasimaster.wmsuite.calendar.RecurrenceRule
 import com.wasimaster.wmsuite.calendar.Until
 import com.wasimaster.wmsuite.calendar.WeekdayNum
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -40,6 +41,7 @@ import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -49,16 +51,17 @@ object GraphRecurrence {
     private val index = listOf("first" to 1, "second" to 2, "third" to 3, "fourth" to 4, "last" to -1).toMap()
 
     fun rule(r: JsonObject): RecurrenceRule? {
-        val p = r["pattern"]?.jsonObject ?: return null
-        val range = r["range"]?.jsonObject
+        val p = r["pattern"] as? JsonObject ?: return null
+        val range = r["range"] as? JsonObject
         fun s(o: JsonObject?, k: String) = (o?.get(k) as? JsonPrimitive)?.contentOrNull
-        val interval = p["interval"]?.jsonPrimitive?.intOrNull?.coerceAtLeast(1) ?: 1
-        val dow = p["daysOfWeek"]?.jsonArray?.mapNotNull { days[it.jsonPrimitive.content.lowercase()] }.orEmpty()
+        fun i(o: JsonObject?, k: String) = (o?.get(k) as? JsonPrimitive)?.intOrNull
+        val interval = i(p, "interval")?.coerceAtLeast(1) ?: 1
+        val dow = (p["daysOfWeek"] as? JsonArray)?.mapNotNull { d -> (d as? JsonPrimitive)?.contentOrNull?.let { days[it.lowercase()] } }.orEmpty()
         val idx = index[s(p, "index") ?: "first"] ?: 1
-        val until = when (s(range, "type")) { "endDate" -> s(range, "endDate")?.let { Until.OnDate(LocalDate.parse(it)) } else -> null }
-        val count = if (s(range, "type") == "numbered") range?.get("numberOfOccurrences")?.jsonPrimitive?.intOrNull?.takeIf { it > 0 } else null
-        val month = p["month"]?.jsonPrimitive?.intOrNull?.takeIf { it in 1..12 }
-        val dom = p["dayOfMonth"]?.jsonPrimitive?.intOrNull?.takeIf { it in 1..31 }
+        val until = when (s(range, "type")) { "endDate" -> s(range, "endDate")?.let { runCatching { Until.OnDate(LocalDate.parse(it)) }.getOrNull() } else -> null }
+        val count = if (s(range, "type") == "numbered") i(range, "numberOfOccurrences")?.takeIf { it > 0 } else null
+        val month = i(p, "month")?.takeIf { it in 1..12 }
+        val dom = i(p, "dayOfMonth")?.takeIf { it in 1..31 }
         return when (s(p, "type")) {
             "daily" -> RecurrenceRule(Freq.DAILY, interval, count, until)
             "weekly" -> RecurrenceRule(Freq.WEEKLY, interval, count, until, byDay = dow.map { WeekdayNum(0, it) },
@@ -72,7 +75,14 @@ object GraphRecurrence {
     }
 
     fun json(rule: RecurrenceRule, start: LocalDate, zone: String): JsonObject? {
-        if (rule.byHour.isNotEmpty() || rule.byMinute.isNotEmpty() || rule.bySetPos.isNotEmpty() || rule.byYearDay.isNotEmpty() || rule.byWeekNo.isNotEmpty()) return null
+        if (rule.byHour.isNotEmpty() || rule.byMinute.isNotEmpty() || rule.bySecond.isNotEmpty() || rule.bySetPos.isNotEmpty() || rule.byYearDay.isNotEmpty() || rule.byWeekNo.isNotEmpty() || rule.usesRscale) return null
+        // A pattern holds one day of the month, counted from the start, and one month; anything more would be cut down to another rule.
+        if (rule.byMonthDay.size > 1 || rule.byMonthDay.any { it < 1 } || rule.byMonth.size > 1) return null
+        if (rule.byDay.isNotEmpty() && rule.byMonthDay.isNotEmpty()) return null
+        if (rule.freq != Freq.YEARLY && rule.byMonth.isNotEmpty()) return null
+        if ((rule.freq == Freq.DAILY || rule.freq == Freq.WEEKLY) && rule.byMonthDay.isNotEmpty()) return null
+        // "Every weekday" (DAILY;BYDAY=MO,..,FR) is a weekly pattern; with an interval it has none.
+        if (rule.freq == Freq.DAILY && rule.byDay.isNotEmpty() && rule.interval != 1) return null
         val ords = rule.byDay.map { it.ordinal }.distinct()
         if (ords.size > 1) return null
         val ord = ords.firstOrNull() ?: 0
@@ -80,7 +90,11 @@ object GraphRecurrence {
         val pattern = buildJsonObject {
             put("interval", rule.interval)
             when (rule.freq) {
-                Freq.DAILY -> put("type", "daily")
+                Freq.DAILY -> if (dayNames.isEmpty()) put("type", "daily") else {
+                    put("type", "weekly")
+                    put("daysOfWeek", buildJsonArray { dayNames.forEach { add(JsonPrimitive(it)) } })
+                    put("firstDayOfWeek", (rule.wkst ?: DayOfWeek.MONDAY).name.lowercase())
+                }
                 Freq.WEEKLY -> {
                     put("type", "weekly")
                     put("daysOfWeek", buildJsonArray { (dayNames.ifEmpty { listOf(start.dayOfWeek.name.lowercase()) }).forEach { add(JsonPrimitive(it)) } })
@@ -128,19 +142,24 @@ class GraphApi(private val rest: RestJson) {
 
     private fun pages(first: String): List<JsonObject> {
         val out = ArrayList<JsonObject>()
+        val seen = HashSet<String>()
         var url: String? = first
         while (url != null) {
             val r = rest.call("GET", url, headers = utc)
             if (r.code == 404) throw SyncProblem("This calendar is no longer on the Microsoft account", SyncProblem.Kind.NOT_FOUND)
+            // An error, even with a JSON body, is not an empty page: read as one, it would empty the calendar.
+            if (r.code !in 200..299) throw SyncProblem("Microsoft answered ${r.code}", SyncProblem.Kind.SERVER)
             val b = r.body ?: throw SyncProblem("Microsoft answered ${r.code}", SyncProblem.Kind.SERVER)
-            b["value"]?.jsonArray?.forEach { out += it.jsonObject }
+            (b["value"] as? JsonArray)?.forEach { (it as? JsonObject)?.let(out::add) }
             url = b.str("@odata.nextLink")
+            // The token goes to Graph and nowhere else, and a link that comes round again would page for ever.
+            if (url != null && (!url.startsWith("$base/") || !seen.add(url))) throw SyncProblem("Microsoft sent a page link that cannot be followed", SyncProblem.Kind.SERVER)
         }
         return out
     }
 
-    fun calendars(): List<GraphCalendar> = pages("$base/me/calendars?\$top=100").map {
-        GraphCalendar(it.str("id")!!, it.str("name").orEmpty(), it.str("hexColor")?.takeIf { c -> c.length >= 7 }?.let(IcsCodec::parseColor), it["canEdit"]?.jsonPrimitive?.booleanOrNull != false, it["isDefaultCalendar"]?.jsonPrimitive?.booleanOrNull == true)
+    fun calendars(): List<GraphCalendar> = pages("$base/me/calendars?\$top=100").mapNotNull {
+        GraphCalendar(it.str("id") ?: return@mapNotNull null, it.str("name").orEmpty(), it.str("hexColor")?.takeIf { c -> c.length >= 7 }?.let { c -> runCatching { IcsCodec.parseColor(c) }.getOrNull() }, it["canEdit"]?.jsonPrimitive?.booleanOrNull != false, it["isDefaultCalendar"]?.jsonPrimitive?.booleanOrNull == true)
     }
 
     fun events(calendarId: String): List<JsonObject> = pages("$base/me/calendars/${enc(calendarId)}/events?\$top=200")
@@ -172,35 +191,40 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
 
     private fun time(o: JsonObject?, allDay: Boolean, z: ZoneId): TimeSpec? {
         val dt = o?.str("dateTime") ?: return null
-        val utc = LocalDateTime.parse(dt.take(19))
-        return if (allDay) TimeSpec.AllDay(utc.toLocalDate()) else TimeSpec.Zoned(utc.atZone(ZoneOffset.UTC).withZoneSameInstant(z).toLocalDateTime(), z)
+        val utc = runCatching { LocalDateTime.parse(dt.take(19)) }.getOrNull() ?: return null
+        if (!allDay) return TimeSpec.Zoned(utc.atZone(ZoneOffset.UTC).withZoneSameInstant(z).toLocalDateTime(), z)
+        // A whole day is midnight to midnight; if it came moved into UTC, it is midnight again in the event's own zone.
+        return TimeSpec.AllDay(if (utc.toLocalTime() == LocalTime.MIDNIGHT) utc.toLocalDate() else utc.atZone(ZoneOffset.UTC).withZoneSameInstant(z).toLocalDate())
     }
 
+    private fun JsonObject.bool(k: String) = (this[k] as? JsonPrimitive)?.booleanOrNull
+
     fun item(e: JsonObject, collectionId: Long): Item? {
-        val allDay = e["isAllDay"]?.jsonPrimitive?.booleanOrNull == true
+        val id = e.str("id") ?: return null
+        val allDay = e.bool("isAllDay") == true
         val z = zoneOf(e.str("originalStartTimeZone"))
         val start = time(e.obj("start"), allDay, z) ?: return null
         val end = time(e.obj("end"), allDay, zoneOf(e.str("originalEndTimeZone")).takeIf { !allDay } ?: z) ?: start.plus(Duration.ofHours(1))
         val body = e.obj("body")
         val text = body?.str("content").orEmpty().let { if (body?.str("contentType") == "html") it.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim() else it }
         return Item(
-            collectionId = collectionId, uid = e.str("iCalUId") ?: e.str("id")!!, title = e.str("subject").orEmpty(), description = text,
+            collectionId = collectionId, uid = e.str("iCalUId") ?: id, title = e.str("subject").orEmpty(), description = text,
             location = e.obj("location")?.str("displayName").orEmpty(), start = start, end = end,
             rules = e.obj("recurrence")?.let { GraphRecurrence.rule(it) }?.let { listOf(it) }.orEmpty(),
-            recurrenceId = e.str("originalStart")?.let { s -> LocalDateTime.parse(s.take(19)).let { u -> if (allDay) TimeSpec.AllDay(u.toLocalDate()) else TimeSpec.Zoned(u.atZone(ZoneOffset.UTC).withZoneSameInstant(z).toLocalDateTime(), z) } },
-            status = if (e["isCancelled"]?.jsonPrimitive?.booleanOrNull == true) Status.CANCELLED else if (e.str("showAs") == "tentative") Status.TENTATIVE else Status.CONFIRMED,
+            recurrenceId = e.str("originalStart")?.let { s -> runCatching { LocalDateTime.parse(s.take(19)) }.getOrNull() }?.let { u -> if (allDay) TimeSpec.AllDay(u.toLocalDate()) else TimeSpec.Zoned(u.atZone(ZoneOffset.UTC).withZoneSameInstant(z).toLocalDateTime(), z) },
+            status = if (e.bool("isCancelled") == true) Status.CANCELLED else if (e.str("showAs") == "tentative") Status.TENTATIVE else Status.CONFIRMED,
             busy = e.str("showAs") != "free",
             privacy = when (e.str("sensitivity")) { "private" -> Privacy.PRIVATE; "confidential" -> Privacy.CONFIDENTIAL; else -> Privacy.PUBLIC },
-            alarms = if (e["isReminderOn"]?.jsonPrimitive?.booleanOrNull == true) listOf(Alarm(minutesBefore = e["reminderMinutesBeforeStart"]?.jsonPrimitive?.intOrNull ?: 15)) else emptyList(),
-            attendees = e["attendees"]?.jsonArray?.map { a ->
-                val o = a.jsonObject
+            alarms = if (e.bool("isReminderOn") == true) listOf(Alarm(minutesBefore = (e["reminderMinutesBeforeStart"] as? JsonPrimitive)?.intOrNull ?: 15)) else emptyList(),
+            attendees = (e["attendees"] as? JsonArray)?.mapNotNull { a ->
+                val o = a as? JsonObject ?: return@mapNotNull null
                 val addr = o.obj("emailAddress")
                 Attendee(addr?.str("address").orEmpty(), addr?.str("name").orEmpty(), when (o.obj("status")?.str("response")) {
                     "accepted" -> Partstat.ACCEPTED; "declined" -> Partstat.DECLINED; "tentativelyAccepted" -> Partstat.TENTATIVE; else -> Partstat.NEEDS_ACTION
                 }, o.str("type") == "optional")
             }.orEmpty(),
             organizer = e.obj("organizer")?.obj("emailAddress")?.str("address"),
-            extra = buildMap { put(ID, e.str("id")!!); e.str("changeKey")?.let { put(CHANGE, it) } },
+            extra = buildMap { put(ID, id); e.str("changeKey")?.let { put(CHANGE, it) } },
         )
     }
 
@@ -251,7 +275,7 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
             // Changed and cancelled occurrences, which the series' own row does not carry.
             val inst = runCatching { api.instances(e.str("id")!!, window.first, window.last.plusDays(1)) }.getOrDefault(emptyList())
             val overrides = inst.filter { it.str("type") == "exception" }.mapNotNull { item(it, c.id)?.copy(uid = m.uid) }
-            val seen = inst.mapNotNull { it.str("originalStart")?.let { s -> LocalDateTime.parse(s.take(19)) } }.toSet()
+            val seen = inst.mapNotNull { it.str("originalStart")?.let { s -> runCatching { LocalDateTime.parse(s.take(19)) }.getOrNull() } }.toSet()
             val expected = Expansion.occurrences(m.copy(id = 1), emptyList(), window, ZoneOffset.UTC, c).map { it.start.atZone(ZoneOffset.UTC).toLocalDateTime() }
             val missing = if (inst.isEmpty()) emptyList() else expected.filter { it !in seen }.map { t ->
                 if (m.isAllDay) TimeSpec.AllDay(t.toLocalDate()) else m.start.withLocal(t.atZone(ZoneOffset.UTC).withZoneSameInstant((m.start as? TimeSpec.Zoned)?.zone ?: zone).toLocalDateTime())

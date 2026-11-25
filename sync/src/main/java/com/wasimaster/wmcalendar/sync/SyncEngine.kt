@@ -39,9 +39,10 @@ class SyncEngine(
     /** When [account] should next be synced. */
     fun nextDue(account: Account): Instant {
         val extra = store.accountStore.extra(account.id)
-        val refresh = Duration.ofMinutes((extra[IcsSubscriptions.REFRESH]?.toLongOrNull() ?: IcsSubscriptions.DEFAULT_REFRESH.toLong()).coerceAtLeast(15))
+        // Kept values are read within bounds: a year at most, and a fail count that cannot shift the backoff past its range.
+        val refresh = Duration.ofMinutes((extra[IcsSubscriptions.REFRESH]?.toLongOrNull() ?: IcsSubscriptions.DEFAULT_REFRESH.toLong()).coerceIn(15, 366L * 24 * 60))
         val lastTry = extra[IcsSubscriptions.LAST_TRY]?.toLongOrNull()?.let(Instant::ofEpochMilli) ?: return Instant.EPOCH
-        val fails = extra[IcsSubscriptions.FAILS]?.toIntOrNull() ?: 0
+        val fails = (extra[IcsSubscriptions.FAILS]?.toIntOrNull() ?: 0).coerceAtLeast(0)
         val wait = if (fails == 0) refresh else minOf(refresh, Duration.ofMinutes(15L shl (fails - 1).coerceAtMost(8)))
         return lastTry.plus(wait)
     }
@@ -79,6 +80,9 @@ class SyncEngine(
                 }
                 store.accountStore.setExtra(accountId, mapOf(IcsSubscriptions.FAILS to null))
                 SyncRun(accountId, started, true, if (r.unchanged) "unchanged" else null, r.added, r.updated, r.removed, Duration.between(started, clock()).toMillis())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Stopped, not failed: nothing is logged and the caller learns of it.
+                throw e
             } catch (e: SyncProblem) {
                 failed(accountId, started, e.message)
             } catch (e: Exception) {

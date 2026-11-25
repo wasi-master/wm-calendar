@@ -52,7 +52,14 @@ object ItemCodec {
 
     fun encode(item: Item): String = toJson(item).toString()
 
-    fun decode(text: String): Item = fromJson(json.parseToJsonElement(text).jsonObject)
+    /** Throws [IllegalArgumentException] when [text] is not an item. */
+    fun decode(text: String): Item = try {
+        fromJson(json.parseToJsonElement(text).jsonObject)
+    } catch (e: IllegalArgumentException) {
+        throw e
+    } catch (e: RuntimeException) {
+        throw IllegalArgumentException("Not an item: ${e.message}", e)
+    }
 
     fun toJson(i: Item): JsonObject = buildJsonObject {
         put("id", i.id)

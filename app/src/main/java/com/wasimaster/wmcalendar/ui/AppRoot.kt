@@ -210,7 +210,7 @@ private fun Graph() {
                 EditorScreen(target, onDone = { nav.popBackStack() })
             }
             page("welcome") {
-                WelcomeScreen(onDone = { nav.navigate("calendar") { popUpTo("welcome") { inclusive = true } } })
+                WelcomeScreen(onDone = { nav.navigate("calendar") { popUpTo("welcome") { inclusive = true }; launchSingleTop = true } })
             }
             page("tasks") { com.wasimaster.wmcalendar.ui.tasks.TasksScreen(onBack = { nav.popBackStack() }, open = { nav.navigate(it) }) }
             page("planner?task={task}", arguments = listOf(navArgument("task") { type = NavType.LongType; defaultValue = 0L })) { e ->

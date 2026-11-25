@@ -19,6 +19,8 @@
     <!-- A calendar's reminders are what exact alarms are for; Play's policy allows a calendar this. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <!-- The full-screen reminder level: without it Android 10+ drops the full-screen intent silently. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>

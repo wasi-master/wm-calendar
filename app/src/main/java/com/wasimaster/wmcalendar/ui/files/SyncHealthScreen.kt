@@ -116,7 +116,7 @@ fun SyncHealthScreen(onBack: () -> Unit, onSubscribe: () -> Unit) {
                     WmRow(
                         title = stringResource(R.string.sync_next),
                         subtitle = remember(a, tick) { engine.nextDue(a) }.let { if (it <= Instant.now()) stringResource(R.string.sync_due_now) else at(it) } +
-                            (extra[IcsSubscriptions.COUNT]?.let { " · " + context.resources.getQuantityString(R.plurals.import_events, it.toInt(), it.toInt()) } ?: ""),
+                            (extra[IcsSubscriptions.COUNT]?.toIntOrNull()?.let { " · " + context.resources.getQuantityString(R.plurals.import_events, it, it) } ?: ""),
                     )
                 }
                 item {

@@ -11,8 +11,12 @@ data class Prop(val name: String, val params: List<Pair<String, String>>, val va
     /** The line as it would be written, unfolded. */
     fun line(): String = buildString {
         append(name)
-        for ((k, v) in params) {
+        for ((k, v0) in params) {
             append(';').append(k).append('=')
+            // A parameter value cannot hold a quote or a line break: RFC 6868 writes them as ^' and ^n.
+            val v = if (v0.any { it == '"' || it == '\n' || it == '\r' || it == '^' }) {
+                v0.replace("\r\n", "\n").replace("^", "^^").replace("\"", "^'").replace("\n", "^n").replace("\r", "^n")
+            } else v0
             append(if (v.any { it == ':' || it == ';' || it == ',' }) "\"$v\"" else v)
         }
         append(':').append(value)
@@ -24,7 +28,8 @@ data class Prop(val name: String, val params: List<Pair<String, String>>, val va
             var i = 0
             val n = line.length
             while (i < n && line[i] != ';' && line[i] != ':') i++
-            if (i == 0 || i >= n) return null
+            // A name starting with a space (a fold after a blank line) would be written as a fold.
+            if (i == 0 || i >= n || line[0] == ' ' || line[0] == '\t') return null
             val name = line.substring(0, i).uppercase()
             val params = ArrayList<Pair<String, String>>()
             while (i < n && line[i] == ';') {
@@ -50,13 +55,54 @@ data class Prop(val name: String, val params: List<Pair<String, String>>, val va
                             v.append(','); i++
                         } else break
                     }
-                    params += key to v.toString()
+                    params += key to caret(v.toString())
                 } else if (key.isNotEmpty()) {
                     params += key to ""
                 }
             }
             if (i >= n || line[i] != ':') return null
             return Prop(name, params, line.substring(i + 1))
+        }
+
+        /** [params] as [line] writes them, without the name: `K=V;K2="V;2"`. */
+        fun paramsText(params: List<Pair<String, String>>): String = Prop("X", params, "").line().removePrefix("X;").removeSuffix(":")
+
+        /** Reads [paramsText] back, and the older form with nothing quoted (`SENT-BY=mailto:a@b.c`). */
+        fun parseParams(text: String): List<Pair<String, String>> {
+            val out = ArrayList<Pair<String, String>>()
+            val cur = StringBuilder()
+            var quoted = false
+            fun flush() {
+                val kv = cur.toString()
+                cur.setLength(0)
+                if (kv.isNotEmpty()) out += kv.substringBefore('=') to caret(kv.substringAfter('=', "").removeSurrounding("\""))
+            }
+            for (c in text) {
+                if (c == '"') quoted = !quoted
+                if (c == ';' && !quoted) flush() else cur.append(c)
+            }
+            flush()
+            return out
+        }
+
+        /** RFC 6868: ^n is a line break, ^' a quote, ^^ a caret; any other caret stays. */
+        private fun caret(s: String): String {
+            if ('^' !in s) return s
+            val out = StringBuilder(s.length)
+            var i = 0
+            while (i < s.length) {
+                val next = if (s[i] == '^' && i + 1 < s.length) s[i + 1] else null
+                when (next) {
+                    'n' -> out.append('\n')
+                    '\'' -> out.append('"')
+                    '^' -> out.append('^')
+                    else -> {
+                        out.append(s[i]); i++; continue
+                    }
+                }
+                i += 2
+            }
+            return out.toString()
         }
     }
 }
@@ -86,7 +132,13 @@ class Comp(val name: String) {
 }
 
 object ContentLines {
-    /** Joins folded lines: a line starting with a space or tab continues the one before. */
+    /** The components a VCALENDAR holds directly. */
+    private val CALENDAR_PARTS = setOf("VEVENT", "VTODO", "VJOURNAL", "VFREEBUSY", "VTIMEZONE")
+
+    /**
+     * Joins folded lines: a line starting with a space or tab continues the one before. Lines
+     * may end in CRLF, LF or a lone CR (old Mac files).
+     */
     fun unfold(text: String): List<String> {
         val out = ArrayList<String>()
         val src = text.removePrefix("﻿")
@@ -94,9 +146,10 @@ object ContentLines {
         val cur = StringBuilder()
         var has = false
         while (i <= src.length) {
-            val end = src.indexOf('\n', i).let { if (it < 0) src.length else it }
-            var line = src.substring(i, end)
-            if (line.endsWith('\r')) line = line.dropLast(1)
+            var end = i
+            while (end < src.length && src[end] != '\n' && src[end] != '\r') end++
+            val line = src.substring(i, end)
+            if (end + 1 < src.length && src[end] == '\r' && src[end + 1] == '\n') end++
             if (line.isNotEmpty() && (line[0] == ' ' || line[0] == '\t') && has) {
                 cur.append(line, 1, line.length)
             } else {
@@ -120,6 +173,9 @@ object ContentLines {
             when (p.name) {
                 "BEGIN" -> {
                     val c = Comp(p.value.trim().uppercase())
+                    // These never sit inside one another: one opening here means the last lost its END.
+                    if (c.name == "VCALENDAR") stack.clear()
+                    else if (c.name in CALENDAR_PARTS) while (stack.isNotEmpty() && stack.last().name != "VCALENDAR") stack.removeLast()
                     if (stack.isEmpty()) roots += c else stack.last().children += c
                     stack.addLast(c)
                 }
@@ -134,9 +190,13 @@ object ContentLines {
         return roots
     }
 
-    /** Folds at 75 octets, never inside a UTF-8 sequence, and ends every line with CRLF. */
+    /**
+     * Folds at 75 octets, never inside a UTF-8 sequence, and ends every line with CRLF. A raw
+     * line break inside a line (a URL or UID typed with one) is dropped: it would start a new line.
+     */
     fun write(lines: List<String>): String = buildString {
-        for (line in lines) {
+        for (line0 in lines) {
+            val line = if ('\n' in line0 || '\r' in line0) line0.filter { it != '\n' && it != '\r' } else line0
             var octets = 0
             var limit = 75
             var i = 0
@@ -165,13 +225,14 @@ object ContentLines {
     }
 
     /** TEXT values: backslash, semicolon, comma and newline escaped. */
-    fun escape(s: String): String = buildString {
+    fun escape(s0: String): String = buildString {
+        // CRLF and a lone CR are line breaks too.
+        val s = if ('\r' in s0) s0.replace("\r\n", "\n").replace('\r', '\n') else s0
         for (c in s) when (c) {
             '\\' -> append("\\\\")
             ';' -> append("\\;")
             ',' -> append("\\,")
             '\n' -> append("\\n")
-            '\r' -> Unit
             else -> append(c)
         }
     }

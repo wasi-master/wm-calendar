@@ -97,17 +97,21 @@ fun TaskSheet(target: TaskTarget, onDismiss: () -> Unit, onOpenSubtask: (TaskTar
             existing?.let { t ->
                 val w = Tasks.whenOf(t)
                 TaskDraft(t.title, t.description, w?.date, w?.takeIf { !it.isAllDay }?.local?.toLocalTime(), t.priority, t.rules.firstOrNull()?.freq, t.collectionId, t.alarms.isNotEmpty())
-            } ?: (target as TaskTarget.New).let { n -> TaskDraft("", "", n.day, null, 0, null, n.listId ?: lists.firstOrNull()?.id ?: 0, host.prefs[com.wasimaster.wmcalendar.settings.S.taskRemind]) },
+            // An Edit whose task has just gone (deleted here or by a sync) lands here too: no cast to New, or it crashes.
+            } ?: (target as? TaskTarget.New).let { n -> TaskDraft("", "", n?.day, null, 0, null, n?.listId ?: lists.firstOrNull()?.id ?: 0, host.prefs[com.wasimaster.wmcalendar.settings.S.taskRemind]) },
         )
     }
     var pickDate by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
     var listMenu by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
     val use24 = Looks.use24h(context, host.prefs)
 
     fun save(close: Boolean = true) {
         val d = draft
         if (d.title.isBlank() && existing == null) { if (close) onDismiss(); return }
+        // Save, Done and the sheet's own dismissal can all land before the first save ends: add the task once.
+        if (existing == null) { if (creating) return; creating = true }
         scope.launch {
             val listId = TaskLists.target(host, d.listId.takeIf { it != 0L })
             val zone: ZoneId? = host.zone

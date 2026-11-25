@@ -164,6 +164,8 @@ fun TimeGrid(
         val gutter = with(density) { (if (secondZone != null) 88.dp else 52.dp).toPx() }
         val headerH = with(density) { 58.dp.toPx() }
         val laneH = with(density) { 27.dp.toPx() }
+        // Where the first lane of the all-day strip starts, as the bars are drawn.
+        val laneTop = headerH + with(density) { 4.dp.toPx() }
         // All-day strip: the lanes the visible days need, at most three before it scrolls into "+N".
         // Derived, so a swipe recomposes only when a day enters or leaves, not every frame.
         val visible by remember(state) { derivedStateOf { state.visible } }
@@ -196,7 +198,7 @@ fun TimeGrid(
 
         val geo = GridGeo(w, gutter, headerH, allDayH, bodyTop, hourPx, style.firstHour, state)
         // What a tap reads when it lands: the gesture loop outlives this composition, so it must not keep these from the first one.
-        val live by rememberUpdatedState(GridLive(geo, spanBars, bodyTop, canFold, moreTop, lanes, visible.first) { d: LocalDate -> placed(d) })
+        val live by rememberUpdatedState(GridLive(geo, spanBars, bodyTop, canFold, moreTop, lanes, visible.first, bodyH, hours) { d: LocalDate -> placed(d) })
         // Where the grid's events are now, asked for only when the view is about to change: for the morph.
         val registry = LocalMorph.current
         val placedAt = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
@@ -223,7 +225,7 @@ fun TimeGrid(
                         val x1 = g.xOf(lv.first.plusDays(b.lastCol.toLong() + 1)) - two
                         val y = headerH + 2 * two + b.lane * laneH
                         val p = chipPaint(b.instance, if (st.chipStyle == ChipStyle.DOT) ChipStyle.TINTED else st.chipStyle, tile, ink, false, st.dimPast)
-                        val r = androidx.compose.ui.geometry.Rect(maxOf(x0, gutter), y, x1, y + laneH - 1.5f * two)
+                        val r = androidx.compose.ui.geometry.Rect(maxOf(x0, g.gutter), y, x1, y + laneH - 1.5f * two)
                         if (r.width > 0f) registry.toContainer(coords, r)?.let { out.putIfAbsent(morphKey(b.instance), MorphItem(it, p.fill, p.text, chipTitle(b.instance, ""), corner, barSp)) }
                     }
                     val firstDay = floor(state.position.value).toLong()
@@ -237,10 +239,10 @@ fun TimeGrid(
                             val right = x0 + (pl.left + pl.width) * g.colW - gap * 2
                             val top = maxOf(g.yOf(pl.startMin) + gap / 2, lv.bodyTop)
                             val bottom = minOf(g.yOf(pl.endMin) - gap / 2, coords.size.height.toFloat())
-                            if (bottom <= top || right <= maxOf(left, gutter)) continue
+                            if (bottom <= top || right <= maxOf(left, g.gutter)) continue
                             val p = chipPaint(pl.instance, st.chipStyle, tile, ink, false, st.dimPast)
                             val fill = if (p.fill.alpha < 0.1f) p.stripe.copy(alpha = 0.3f) else p.fill
-                            registry.toContainer(coords, androidx.compose.ui.geometry.Rect(maxOf(left, gutter), top, right, bottom))?.let {
+                            registry.toContainer(coords, androidx.compose.ui.geometry.Rect(maxOf(left, g.gutter), top, right, bottom))?.let {
                                 out.putIfAbsent(morphKey(pl.instance), MorphItem(it, fill, p.text, chipTitle(pl.instance, ""), corner, blockSp))
                             }
                         }
@@ -254,7 +256,7 @@ fun TimeGrid(
         val mouseHit by rememberUpdatedState { p: Offset ->
             when {
                 p.y < headerH -> null
-                p.y < bodyTop -> geo.barAt(p, spanBars, laneH)
+                p.y < bodyTop -> geo.barAt(p, spanBars, laneH, visible.first, lanes, laneTop)
                 else -> geo.dayAt(p.x)?.let { d -> geo.blockAt(p, d, placed(d))?.instance }
             }
         }
@@ -319,8 +321,11 @@ fun TimeGrid(
                 .pointerInput(state) {
                 val slop = viewConfiguration.touchSlop
                 val longPress = viewConfiguration.longPressTimeoutMillis
+                // The vertical fling still running, stopped by the next touch so it does not fight the finger.
+                var fling: kotlinx.coroutines.Job? = null
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    fling?.cancel()
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, down.position)
                     var pastSlop = false
@@ -330,6 +335,10 @@ fun TimeGrid(
                     var pinchStartHour = 0f
                     var lifted = false
                     var grabOffsetMin = 0
+                    // Days between a lifted all-day bar's first day and the day it was picked up on.
+                    var grabDays = 0L
+                    // What was lifted, so a drop where it was picked up changes nothing.
+                    var liftedFrom: GridDrag? = null
                     val startPos = down.position
                     val startPosition = state.position.targetValue
                     val (insts, st, locked) = latest
@@ -355,8 +364,8 @@ fun TimeGrid(
                             when {
                                 p.y < headerH -> geo.dayAt(p.x)?.let { cbHeader(it) }
                                 p.y < lv.bodyTop -> {
-                                    if (lv.canFold && (p.y >= lv.moreTop || p.x < gutter)) { allDayOpen = !allDayOpen; haptics.click(); return@awaitEachGesture }
-                                    val bar = geo.barAt(p, lv.spanBars, laneH)
+                                    if (lv.canFold && (p.y >= lv.moreTop || p.x < geo.gutter)) { allDayOpen = !allDayOpen; haptics.click(); return@awaitEachGesture }
+                                    val bar = geo.barAt(p, lv.spanBars, laneH, lv.first, lv.lanes, laneTop)
                                     if (bar != null) cbTap(bar) else geo.dayAt(p.x)?.let { cbHeader(it) }
                                 }
                                 else -> {
@@ -365,7 +374,8 @@ fun TimeGrid(
                                         cbTap(hit.instance)
                                     } else {
                                         val d = geo.dayAt(p.x) ?: return@awaitEachGesture
-                                        val m = TimelineLayout.snap(geo.minuteAt(p.y), st.snapMinutes)
+                                        // Never 24:00, which is the next day.
+                                        val m = TimelineLayout.snap(geo.minuteAt(p.y), st.snapMinutes).coerceIn(0, 24 * 60 - st.snapMinutes)
                                         if (tapEmptyCreates && !locked) cbCreate(d, m, m + defaultLength, false)
                                         else cbSlot(d.atTime(LocalTime.MIN).plusMinutes(m.toLong()))
                                     }
@@ -377,27 +387,37 @@ fun TimeGrid(
                         "move" -> pastSlop = true
                         null -> {
                             // Long press: lift an event, or start drawing a new one.
-                            if (locked || startPos.y < bodyTop && startPos.y < headerH) return@awaitEachGesture
+                            // Read fresh: this gesture loop outlives the composition that started it.
+                            val lv = live
+                            val geo = lv.geo
+                            if (locked || startPos.y < headerH) return@awaitEachGesture
                             val d = geo.dayAt(startPos.x) ?: return@awaitEachGesture
-                            val hit = if (startPos.y >= bodyTop) geo.blockAt(startPos, d, placed(d)) else null
-                            val bar = if (startPos.y in headerH..bodyTop) geo.barAt(startPos, spanBars, laneH) else null
+                            val hit = if (startPos.y >= lv.bodyTop) geo.blockAt(startPos, d, lv.placed(d)) else null
+                            val bar = if (startPos.y in headerH..lv.bodyTop) geo.barAt(startPos, lv.spanBars, laneH, lv.first, lv.lanes, laneTop) else null
                             val m = geo.minuteAt(startPos.y)
                             when {
+                                // A "+N" block stands for several events: there is no one event to lift.
+                                hit != null && hit.hidden.isNotEmpty() -> return@awaitEachGesture
                                 hit != null && !hit.instance.readOnly -> {
                                     val nearBottom = geo.yOf(hit.endMin) - startPos.y < with(density) { 14.dp.toPx() }
                                     drag = if (nearBottom) {
                                         GridDrag(GridDrag.Kind.RESIZE, hit.instance, d, hit.startMin, hit.endMin)
                                     } else {
-                                        grabOffsetMin = m - hit.startMin
-                                        GridDrag(GridDrag.Kind.MOVE, hit.instance, d, hit.startMin, hit.endMin)
+                                        // A piece of an event that runs over midnight carries the whole event, from its real start.
+                                        val dayStart = d.atStartOfDay()
+                                        val s0 = if (hit.continuesBefore) java.time.temporal.ChronoUnit.MINUTES.between(dayStart, hit.instance.startLocal).toInt() else hit.startMin
+                                        val e0 = if (hit.continuesBefore || hit.continuesAfter) maxOf(s0, java.time.temporal.ChronoUnit.MINUTES.between(dayStart, hit.instance.endLocal).toInt()) else hit.endMin
+                                        grabOffsetMin = m - s0
+                                        GridDrag(GridDrag.Kind.MOVE, hit.instance, d, s0, e0)
                                     }
                                     haptics.lift()
                                 }
                                 bar != null && !bar.readOnly -> {
+                                    grabDays = java.time.temporal.ChronoUnit.DAYS.between(bar.startDay, d).coerceAtLeast(0)
                                     drag = GridDrag(GridDrag.Kind.MOVE, bar, d, 0, 0, allDay = true)
                                     haptics.lift()
                                 }
-                                hit == null && startPos.y >= bodyTop -> {
+                                hit == null && startPos.y >= lv.bodyTop -> {
                                     val s = TimelineLayout.snap(m, st.snapMinutes).coerceIn(0, 24 * 60 - st.snapMinutes)
                                     drag = GridDrag(GridDrag.Kind.CREATE, null, d, s, (s + defaultLength).coerceAtMost(24 * 60))
                                     haptics.lift()
@@ -405,6 +425,7 @@ fun TimeGrid(
                                 else -> return@awaitEachGesture
                             }
                             lifted = true
+                            liftedFrom = drag
                             pointer = startPos
                             state.interacting = true
                         }
@@ -429,13 +450,17 @@ fun TimeGrid(
                                     pinchStartHour = state.hourHeightDp
                                 }
                                 val focusY = (a.y + b.y) / 2f
-                                val minute = geo.minuteAtRaw(focusY)
+                                // From the hour height now, not the one this loop started with: the grid may not have recomposed since the last step.
+                                val lv = live
+                                val g0 = lv.geo
+                                val curPx = with(density) { state.hourHeightDp.dp.toPx() }
+                                val minute = (focusY - g0.bodyTop + state.scrollY) / curPx * 60f + g0.firstHour * 60
                                 val next = (pinchStartHour * span / pinchStartSpan).coerceIn(MIN_HOUR_DP, MAX_HOUR_DP)
                                 if (next != state.hourHeightDp) {
                                     state.hourHeightDp = next
                                     val newPx = with(density) { next.dp.toPx() }
-                                    val newMax = (hours * newPx - bodyH).coerceAtLeast(0f)
-                                    state.scrollY = ((minute - style.firstHour * 60) / 60f * newPx - (focusY - bodyTop)).coerceIn(0f, newMax)
+                                    val newMax = (lv.hours * newPx - lv.bodyH).coerceAtLeast(0f)
+                                    state.scrollY = ((minute - g0.firstHour * 60) / 60f * newPx - (focusY - g0.bodyTop)).coerceIn(0f, newMax)
                                 }
                                 ev.changes.forEach { it.consume() }
                                 continue
@@ -450,23 +475,29 @@ fun TimeGrid(
                             if (lifted) {
                                 pointer = c.position
                                 val cur = drag ?: break
+                                val lv = live
+                                val geo = lv.geo
                                 val day = geo.dayAt(c.position.x) ?: cur.day
                                 val m = geo.minuteAt(c.position.y)
                                 val step = st.snapMinutes
                                 drag = when (cur.kind) {
                                     GridDrag.Kind.CREATE -> {
-                                        val anchor = cur.startMin
+                                        // The slot first pressed stays one end, wherever the finger goes and comes back.
+                                        val first = liftedFrom ?: cur
+                                        val anchor = first.startMin
                                         val sm = TimelineLayout.snap(m, step)
-                                        if (sm >= anchor) cur.copy(endMin = maxOf(anchor + step, sm).coerceAtMost(24 * 60))
-                                        else cur.copy(startMin = sm.coerceAtLeast(0), endMin = maxOf(cur.endMin, anchor + step))
+                                        if (sm >= anchor) cur.copy(startMin = anchor, endMin = maxOf(anchor + step, sm).coerceAtMost(24 * 60))
+                                        else cur.copy(startMin = sm.coerceAtLeast(0), endMin = maxOf(first.endMin, anchor + step))
                                     }
                                     GridDrag.Kind.RESIZE -> cur.copy(day = cur.day, endMin = maxOf(cur.startMin + step, TimelineLayout.snap(m, step)).coerceAtMost(24 * 60))
                                     GridDrag.Kind.MOVE -> {
-                                        val toAllDay = c.position.y in headerH..bodyTop
+                                        val toAllDay = c.position.y in headerH..lv.bodyTop
                                         if (toAllDay) cur.copy(day = day, allDay = true)
                                         else {
-                                            val len = if (cur.instance?.allDay == true) defaultLength else cur.endMin - cur.startMin
-                                            val s = TimelineLayout.snap(m - grabOffsetMin, step).coerceIn(0, 24 * 60 - step)
+                                            // A bar from the all-day strip has no length of its own here: it gets the default one.
+                                            val len = if (cur.instance?.allDay == true) defaultLength else (cur.endMin - cur.startMin).takeIf { it > 0 } ?: defaultLength
+                                            // An event carried from before midnight may still start the day before.
+                                            val s = TimelineLayout.snap(m - grabOffsetMin, step).coerceIn(minOf(0, step - len), 24 * 60 - step)
                                             cur.copy(day = day, startMin = s, endMin = s + len, allDay = false)
                                         }
                                     }
@@ -489,7 +520,7 @@ fun TimeGrid(
                                 lastStep = 0
                             }
                             if (horizontal) {
-                                val colW = geo.colW
+                                val colW = live.geo.colW
                                 scope.launch { state.position.snapTo(state.position.value - delta.x / colW) }
                             } else {
                                 state.scrollY = (state.scrollY - delta.y).coerceIn(0f, state.maxScrollY)
@@ -502,29 +533,36 @@ fun TimeGrid(
                     // Released.
                     val v = tracker.calculateVelocity()
                     val finished = drag
-                    if (lifted && finished != null) {
+                    if (lifted && finished != null && finished.kind != GridDrag.Kind.CREATE && finished == liftedFrom) {
+                        // Put down where it was picked up: nothing moved, so nothing is proposed.
                         drag = null
                         pointer = null
+                    } else if (lifted && finished != null) {
+                        drag = null
+                        pointer = null
+                        // A bar picked up by a later day keeps that grip: its first day moves by as much as the day under the finger.
+                        val dropDay = if (finished.allDay && liftedFrom?.allDay == true) finished.day.minusDays(grabDays) else finished.day
                         when (finished.kind) {
                             GridDrag.Kind.CREATE -> cbCreate(finished.day, finished.startMin, finished.endMin, false)
                             GridDrag.Kind.RESIZE -> finished.instance?.let { cbResize(it, finished.day, finished.endMin) }
                             GridDrag.Kind.MOVE -> finished.instance?.let {
                                 val copy = cbCopy
                                 val shift = cbShift
-                                if (ctrlHeld && copy != null) copy(it, finished.day, finished.startMin, finished.allDay)
-                                else if (shiftHeld && shift != null) shift(it, finished.day, finished.startMin, finished.allDay)
-                                else cbMove(it, finished.day, finished.startMin, finished.allDay)
+                                if (ctrlHeld && copy != null) copy(it, dropDay, finished.startMin, finished.allDay)
+                                else if (shiftHeld && shift != null) shift(it, dropDay, finished.startMin, finished.allDay)
+                                else cbMove(it, dropDay, finished.startMin, finished.allDay)
                             }
                         }
                         haptics.confirm()
                     } else if (pastSlop && !pinching) {
                         if (horizontal) {
+                            val colW = live.geo.colW
                             val from = state.position.value
-                            val projected = from - v.x / geo.colW * 0.18f
+                            val projected = from - v.x / colW * 0.18f
                             val target = state.settle(projected, startPosition)
-                            scope.launch { state.position.animateTo(target, motion.glide(), initialVelocity = -v.x / geo.colW) }
+                            scope.launch { state.position.animateTo(target, motion.glide(), initialVelocity = -v.x / colW) }
                         } else {
-                            scope.launch {
+                            fling = scope.launch {
                                 val a = Animatable(state.scrollY)
                                 a.updateBounds(0f, state.maxScrollY)
                                 a.animateDecay(-v.y, exponentialDecay()) { state.scrollY = value }
@@ -635,7 +673,8 @@ fun TimeGrid(
                     val colRight = if (secondZone != null) g.gutter / 2f else g.gutter
                     drawText(t, topLeft = Offset(colRight - t.size.width - 6.dp.toPx(), y - t.size.height / 2f))
                     secondZone?.let { z ->
-                        val there = today.atTime(hr, 0).atZone(z.home).withZoneSameInstant(z.zone).toLocalTime()
+                        // From midnight, as the last line is hour 24, which atTime() refuses.
+                        val there = today.atStartOfDay().plusHours(hr.toLong()).atZone(z.home).withZoneSameInstant(z.zone).toLocalTime()
                         val t2 = measurer.measure(clock(there.hour * 60 + there.minute, style.use24h), label.copy(color = colors.onSurfaceVariant.copy(alpha = 0.65f)))
                         drawText(t2, topLeft = Offset(g.gutter - t2.size.width - 6.dp.toPx(), y - t2.size.height / 2f))
                     }
@@ -701,8 +740,10 @@ const val MAX_HOUR_DP = 240f
 
 /** "9 AM", "21:00", or "9:30 AM" for a minute of the day. */
 fun clock(minute: Int, use24h: Boolean): String {
-    val h = (minute / 60) % 24
-    val m = minute % 60
+    // Wrapped into one day, so 24:00 reads as midnight and a minute before it (the day before) as 23:xx.
+    val wrapped = Math.floorMod(minute, 24 * 60)
+    val h = wrapped / 60
+    val m = wrapped % 60
     return if (use24h) "%02d:%02d".format(h, m) else {
         val hh = if (h % 12 == 0) 12 else h % 12
         val suffix = if (h < 12) "AM" else "PM"
@@ -721,7 +762,8 @@ internal class GridGeo(
     val firstHour: Int,
     val state: TimeGridState,
 ) {
-    val colW: Float get() = (width - gutter) / state.daysVisible.value.coerceAtLeast(0.5f)
+    // At least a pixel: a window narrower than the gutter would otherwise divide by zero and land on day ±infinity.
+    val colW: Float get() = (width - gutter).coerceAtLeast(1f) / state.daysVisible.value.coerceAtLeast(0.5f)
     fun xOf(d: LocalDate): Float = gutter + (d.toEpochDay() - state.position.value) * colW
     fun dayAt(x: Float): LocalDate? = if (x < gutter) null else LocalDate.ofEpochDay(floor(state.position.value + (x - gutter) / colW).toLong())
     fun yOf(minute: Int): Float = bodyTop + (minute - firstHour * 60) / 60f * hourPx - state.scrollY
@@ -738,9 +780,13 @@ internal class GridGeo(
         }
     }
 
-    fun barAt(p: Offset, bars: List<SpanBar>, laneH: Float): Instance? {
-        val first = state.visible.first
-        val lane = ((p.y - headerH) / laneH).toInt()
+    /**
+     * The bar under [p] in the all-day strip. [first] is the day [bars] were laid out from, [lanes]
+     * how many lanes are showing (a folded strip hides the rest) and [top] where the first lane starts.
+     */
+    fun barAt(p: Offset, bars: List<SpanBar>, laneH: Float, first: LocalDate, lanes: Int, top: Float = headerH): Instance? {
+        val lane = ((p.y - top) / laneH).toInt()
+        if (lane >= lanes) return null
         val col = (dayAt(p.x)?.toEpochDay() ?: return null) - first.toEpochDay()
         return bars.firstOrNull { it.lane == lane && col in it.firstCol..it.lastCol }?.instance
     }
@@ -868,7 +914,18 @@ private fun DrawScope.drawHeader(
 }
 
 /** The layout a tap needs, read fresh when it lands. */
-internal class GridLive(val geo: GridGeo, val spanBars: List<SpanBar>, val bodyTop: Float, val canFold: Boolean, val moreTop: Float, val lanes: Int, val first: LocalDate, val placed: (LocalDate) -> List<Placed>)
+internal class GridLive(
+    val geo: GridGeo,
+    val spanBars: List<SpanBar>,
+    val bodyTop: Float,
+    val canFold: Boolean,
+    val moreTop: Float,
+    val lanes: Int,
+    val first: LocalDate,
+    val bodyH: Float,
+    val hours: Int,
+    val placed: (LocalDate) -> List<Placed>,
+)
 
 /** Where an event was before a sync or an invitation moved it: drawn as a dashed outline. */
 data class GhostBlock(val day: LocalDate, val startMin: Int, val endMin: Int, val color: Int)

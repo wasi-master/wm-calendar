@@ -249,7 +249,9 @@ private fun AboutRows() {
     val context = LocalContext.current
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        context.contentResolver.openOutputStream(uri)?.use { it.write(p.exportJson().toString().toByteArray()) }
+        // A provider can refuse the file (a cloud folder offline, storage full): say so rather than crash.
+        runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(p.exportJson().toString().toByteArray()) } }
+            .onFailure { host.say(it.message ?: it.javaClass.simpleName) }
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -273,7 +275,8 @@ fun SettingsSearchScreen(open: (String) -> Unit, onBack: () -> Unit) {
     val p = LocalHost.current.prefs
     var q by remember { mutableStateOf("") }
     val index = remember {
-        S.all.filter { it.control !is Control.Custom || it.key in SHOWN_CUSTOM }.map { s ->
+        // Only settings that live on a page: a result opens that page.
+        S.all.filter { (it.control !is Control.Custom || it.key in SHOWN_CUSTOM) && Page.of(it.page) != null }.map { s ->
             val words = buildList {
                 add(context.getString(s.title))
                 if (s.summary != 0) add(context.getString(s.summary))

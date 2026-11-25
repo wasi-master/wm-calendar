@@ -42,7 +42,8 @@ object Insights {
         for (i in instances) {
             if (!seen.add(i.key) || !counts(i)) continue
             val s = maxOf(i.startLocal, from)
-            val e = minOf(i.endLocal, to)
+            // Its real length from the start: across a clock going back, the wall end comes before the start.
+            val e = minOf(maxOf(i.endLocal, i.startLocal.plus(Duration.between(i.start, i.end))), to)
             if (!e.isAfter(s)) continue
             events++
             if (i.attendeeCount > 0) guests++

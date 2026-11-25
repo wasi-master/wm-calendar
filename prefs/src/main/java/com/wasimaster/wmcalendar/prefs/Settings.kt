@@ -160,7 +160,9 @@ class PrefStore(context: Context, val registry: SettingsRegistry, name: String =
     }
 
     private fun <T> load(s: Setting<T>) {
-        values[s.key] = s.codec.read(sp, s.key, s.default)
+        // A key kept as another type by an older version (an Int that became a String) throws
+        // ClassCastException, which here would stop the app from starting at all.
+        values[s.key] = runCatching { s.codec.read(sp, s.key, s.default) }.getOrDefault(s.default)
     }
 
     @Suppress("UNCHECKED_CAST")

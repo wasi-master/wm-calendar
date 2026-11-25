@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -79,15 +80,16 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
     val accounts by host.store.accounts.collectAsState()
     var editing by remember { mutableStateOf<Collection?>(null) }
     var menu by remember { mutableStateOf(false) }
-    var exporting by remember { mutableStateOf<Collection?>(null) }
+    // By id and saved: the system's file picker can outlive this activity, and the export must still know its calendar.
+    var exportingId by rememberSaveable { mutableStateOf<Long?>(null) }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         // The root sees it and opens the import screen.
         Wiring.pendingImport.value = uri
     }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
-        val c = exporting ?: return@rememberLauncherForActivityResult
-        exporting = null
+        val c = calendars.firstOrNull { it.id == exportingId } ?: return@rememberLauncherForActivityResult
+        exportingId = null
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             val r = runCatching {
@@ -287,7 +289,7 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
             },
             onExport = {
                 editing = null
-                exporting = c
+                exportingId = c.id
                 export.launch(c.title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifEmpty { "calendar" } + ".ics")
             },
             onSync = { editing = null; open("sync") },

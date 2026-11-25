@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,7 +72,8 @@ private sealed interface Loaded {
 fun ImportScreen(onBack: () -> Unit) {
     val host = LocalHost.current
     val context = LocalContext.current
-    val uri: Uri? = remember { Wiring.pendingImport.value.also { Wiring.pendingImport.value = null } }
+    // Saved, not just remembered: the hand-over is taken once, so after a rotation it would be gone.
+    val uri: Uri? = rememberSaveable { mutableStateOf(Wiring.pendingImport.value.also { Wiring.pendingImport.value = null }) }.value
     var loaded by remember { mutableStateOf<Loaded>(Loaded.Loading) }
     LaunchedEffect(uri) {
         if (uri == null) {
@@ -83,7 +85,7 @@ fun ImportScreen(onBack: () -> Unit) {
                 val name = Files.name(context, uri)
                 if (Files.isZip(bytes)) Backups.read(bytes)?.let { Loaded.Backup(name, it) } ?: Loaded.Failed(context.getString(R.string.import_not_backup))
                 else {
-                    val text = String(bytes, Charsets.UTF_8)
+                    val text = Files.text(bytes)
                     // An invitation (not a published calendar): answered rather than imported.
                     val invite = com.wasimaster.wmcalendar.engine.ics.Itip.read(text, host.zone)?.takeIf { it.method != com.wasimaster.wmcalendar.engine.ics.ItipMethod.PUBLISH }
                     val cal = IcsCodec.decode(text, host.zone)

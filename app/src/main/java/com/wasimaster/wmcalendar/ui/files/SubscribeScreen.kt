@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -60,7 +61,8 @@ fun SubscribeScreen(onBack: () -> Unit) {
     val host = LocalHost.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var url by remember { mutableStateOf(Wiring.pendingSubscribe.value.orEmpty().also { Wiring.pendingSubscribe.value = null }) }
+    // Saved: the hand-over is taken once, so a rotation would otherwise empty the field.
+    var url by rememberSaveable { mutableStateOf(Wiring.pendingSubscribe.value.orEmpty().also { Wiring.pendingSubscribe.value = null }) }
     var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var probe by remember { mutableStateOf<IcsSubscriptions.Probe?>(null) }
@@ -81,7 +83,7 @@ fun SubscribeScreen(onBack: () -> Unit) {
             checking = false
             r.onSuccess {
                 probe = it
-                name = it.calendar.name?.trim()?.ifEmpty { null } ?: java.net.URI(it.url).host.orEmpty().removePrefix("www.")
+                name = it.calendar.name?.trim()?.ifEmpty { null } ?: (runCatching { java.net.URI(it.url).host }.getOrNull() ?: "").removePrefix("www.")
                 it.calendar.color?.let { c -> color = c }
             }.onFailure { error = it.message ?: it.javaClass.simpleName }
         }

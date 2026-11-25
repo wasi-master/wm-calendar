@@ -27,9 +27,11 @@ object Countdowns {
     /** The date counted to from [now]: a yearly one rolls to its next anniversary. */
     fun next(c: Countdown, now: LocalDateTime): LocalDateTime {
         if (!c.yearly) return c.target
-        var t = c.target
         val passed = { x: LocalDateTime -> if (c.allDay) x.toLocalDate().isBefore(now.toLocalDate()) else x.isBefore(now) }
-        while (passed(t)) t = t.plusYears(1)
+        // Counted from the target each time, so a 29 February comes back on leap years.
+        var years = 0L
+        var t = c.target
+        while (passed(t)) t = c.target.plusYears(++years)
         return t
     }
 

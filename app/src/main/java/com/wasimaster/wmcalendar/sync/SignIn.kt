@@ -134,10 +134,12 @@ object SignIn {
     /** The redirect the browser came back with. */
     fun deliver(context: Context, url: String) {
         val p = pending ?: restore(context) ?: return
+        val q = OAuthClient.parseRedirect(url)
+        // Anything can open wmcalendar://oauth (a web page, another app) or reach the loopback port:
+        // a redirect for another request is ignored, so it cannot cancel the sign-in under way.
+        if (q["state"] != p.pkce.state) return
         pending = null
         file(context).delete()
-        val q = OAuthClient.parseRedirect(url)
-        if (q["state"] != p.pkce.state) { _result.value = Result.Failed("The sign-in came back for another request"); return }
         q["error"]?.let { _result.value = if (it == "access_denied") Result.Cancelled else Result.Failed(q["error_description"] ?: it); return }
         val code = q["code"] ?: run { _result.value = Result.Cancelled; return }
         scope.launch {

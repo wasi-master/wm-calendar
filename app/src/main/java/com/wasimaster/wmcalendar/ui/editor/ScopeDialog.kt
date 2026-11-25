@@ -48,9 +48,12 @@ fun ScopeDialog(masterId: Long, occurrence: LocalDateTime, edited: Item?, deleti
     val motion = LocalMotion.current
     var pick by remember { mutableStateOf(EditScope.THIS) }
     val previews by produceState<Map<EditScope, EditPreview>>(emptyMap(), masterId, occurrence, edited) {
-        value = EditScope.entries.associateWith { s ->
-            if (deleting || edited == null) host.store.previewDelete(masterId, occurrence, s) else host.store.previewEdit(masterId, occurrence, edited, s)
-        }
+        // The store throws when the event has gone meanwhile (a sync removed it): show no counts rather than crash.
+        value = EditScope.entries.mapNotNull { s ->
+            runCatching {
+                if (deleting || edited == null) host.store.previewDelete(masterId, occurrence, s) else host.store.previewEdit(masterId, occurrence, edited, s)
+            }.getOrNull()?.let { s to it }
+        }.toMap()
     }
     AlertDialog(
         onDismissRequest = onCancel,

@@ -81,7 +81,8 @@ class ReminderLedger(private val sql: Sql, private val store: CalendarStore, pri
         val r = record(key) ?: return@transaction false
         val due = r.snoozeUntil ?: r.fireAt
         if (r.state !in setOf(ReminderState.PENDING, ReminderState.ARMED, ReminderState.SNOOZED)) return@transaction false
-        if (r.state == ReminderState.SNOOZED && clock() < due.minusSeconds(5)) return@transaction false
+        // Not yet due: snoozed, or an alarm set for an earlier time before the event moved later.
+        if (clock() < due.minusSeconds(5)) return@transaction false
         val now = clock()
         sql.exec(
             "UPDATE reminder SET state = 'FIRED', fired_at = ?, latency_ms = ? WHERE rkey = ? AND state IN ('PENDING', 'ARMED', 'SNOOZED')",

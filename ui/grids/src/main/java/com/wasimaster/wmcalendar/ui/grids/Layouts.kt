@@ -160,7 +160,8 @@ object WeekSpanLayout {
         val out = ArrayList<SpanBar>()
         fun place(i: Instance) {
             val a = (maxOf(i.startDay, weekStart).toEpochDay() - weekStart.toEpochDay()).toInt()
-            val b = (minOf(i.endDay, weekEnd).toEpochDay() - weekStart.toEpochDay()).toInt()
+            // Never before [a]: an end before the start (a wall clock turned back an hour) still gets one cell.
+            val b = maxOf(a, (minOf(i.endDay, weekEnd).toEpochDay() - weekStart.toEpochDay()).toInt())
             var lane = lanes.indexOfFirst { row -> (a..b).none { row[it] } }
             if (lane < 0) {
                 lanes += BooleanArray(days)

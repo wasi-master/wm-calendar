@@ -1,6 +1,7 @@
 package com.wasimaster.wmcalendar.engine
 
 import com.wasimaster.wmcalendar.engine.ics.IcsCodec
+import com.wasimaster.wmsuite.calendar.RecurrenceExpander
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -44,11 +45,18 @@ object Tasks {
             val next = Expansion.recurrenceSet(task).occurrences(task.start.local.plusSeconds(1)).firstOrNull()
             if (next != null) {
                 val shift = Duration.between(task.start.local, next)
-                val rules = task.rules.map { r -> r.count?.let { r.copy(count = (it - 1).coerceAtLeast(1)) } ?: r }
+                // COUNT counts the rule's own dates, skipped ones too, so it goes down by every one passed.
+                val rules = task.rules.map { r ->
+                    r.count?.let { c ->
+                        val passed = RecurrenceExpander.expand(r, task.start.local, Expansion.seriesZone(task)).takeWhile { it < next }.count()
+                        r.copy(count = (c - passed).coerceAtLeast(1))
+                    } ?: r
+                }
                 val last = task.rules.any { it.count == 1 }
                 if (!last) return task.copy(
                     start = task.start.withLocal(next), end = task.end.plus(shift), due = task.due?.plus(shift),
-                    rules = rules, status = Status.NEEDS_ACTION, percent = 0, completedAt = null,
+                    rules = rules, rdates = task.rdates.filter { Expansion.wallInSeries(task, it) >= next },
+                    status = Status.NEEDS_ACTION, percent = 0, completedAt = null,
                     extra = task.extra + ("X-WM-LAST-DONE" to now.toString()),
                 )
             }

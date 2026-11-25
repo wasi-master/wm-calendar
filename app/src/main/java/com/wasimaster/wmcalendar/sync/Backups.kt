@@ -134,10 +134,17 @@ object Backups {
             while (true) {
                 val e = zip.nextEntry ?: break
                 if (e.isDirectory) continue
-                val data = zip.readBytes()
-                total += data.size
-                require(total < 200L * 1024 * 1024) { "Too large" }
-                files[e.name] = data
+                // Counted while reading: readBytes() would inflate a zip bomb's entry whole first.
+                val entry = ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = zip.read(buf)
+                    if (n < 0) break
+                    total += n
+                    require(total < 200L * 1024 * 1024) { "Too large" }
+                    entry.write(buf, 0, n)
+                }
+                files[e.name] = entry.toByteArray()
             }
         }
         val manifest = Json.parseToJsonElement(String(files["manifest.json"] ?: return null)).jsonObject

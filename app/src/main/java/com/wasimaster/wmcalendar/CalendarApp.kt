@@ -1,7 +1,12 @@
 package com.wasimaster.wmcalendar
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.UserManager
+import androidx.core.content.ContextCompat
 import com.wasimaster.wmcalendar.data.CalendarStore
 import com.wasimaster.wmcalendar.engine.AlertLevel
 import com.wasimaster.wmcalendar.platform.CalendarDb
@@ -30,9 +35,26 @@ import java.time.LocalDateTime
 class CalendarApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    @OptIn(FlowPreview::class)
     override fun onCreate() {
         super.onCreate()
+        // A reboot's reminders ring before the first unlock (the reminder receivers are direct-boot
+        // aware), when the settings and the database in credential storage cannot be opened:
+        // getSharedPreferences throws, and the process died before anything could ring.
+        // The rest waits for the unlock.
+        if (getSystemService(UserManager::class.java)?.isUserUnlocked == false) {
+            ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    runCatching { unregisterReceiver(this) }
+                    start()
+                }
+            }, IntentFilter(Intent.ACTION_USER_UNLOCKED), ContextCompat.RECEIVER_NOT_EXPORTED)
+            return
+        }
+        start()
+    }
+
+    @OptIn(FlowPreview::class)
+    private fun start() {
         val prefs = Wiring.prefs(this)
         Reminders.config = {
             ReminderConfig(

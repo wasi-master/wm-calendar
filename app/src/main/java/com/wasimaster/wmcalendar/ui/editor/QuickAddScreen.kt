@@ -150,6 +150,7 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
     var ai by remember { mutableStateOf<AiEvent?>(null) }
     var useAi by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf<(() -> Unit)?>(null) }
     val use24 = Looks.use24h(context, p)
     val now = host.now
@@ -192,7 +193,7 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
     }.collectAsState(initial = emptyList())
 
     // Free stretches for an event with no time yet.
-    val free by remember(reading.start?.toLocalDate(), parsed.time, lengthFrom, parsed.duration) {
+    val free by remember(reading.start?.toLocalDate(), parsed.time, lengthFrom, parsed.duration, pickedStart) {
         kotlinx.coroutines.flow.flow {
             if (!p[S.quickFreeTime] || parsed.time != null || pickedStart != null || parsed.allDay && parsed.date != null && parsed.endDate != null) { emit(emptyList()); return@flow }
             val len = Duration.ofMinutes((lengthFrom ?: parsed.duration?.toMinutes()?.toInt() ?: p[S.defaultLength]).toLong())
@@ -257,11 +258,12 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
     fun item(): Item? {
         val r = reading
         val start = r.start ?: return null
-        val coll = writable.firstOrNull { it.id == calendarId } ?: return null
+        // The calendars may still have been loading when the screen opened and calendarId was picked.
+        val coll = writable.firstOrNull { it.id == calendarId } ?: writable.firstOrNull { it.id.toString() == p[S.defaultCalendar] } ?: writable.firstOrNull() ?: return null
         val zone = host.zone
         val s: TimeSpec = if (r.allDay) TimeSpec.AllDay(start.toLocalDate()) else TimeSpec.Zoned(start, zone)
         val e: TimeSpec = if (r.allDay) TimeSpec.AllDay((r.end ?: start.plusDays(1)).toLocalDate().let { if (!it.isAfter(start.toLocalDate())) start.toLocalDate().plusDays(1) else it })
-        else TimeSpec.Zoned(r.end ?: start.plus(defaultLength), zone)
+        else TimeSpec.Zoned(r.end?.takeIf { it.isAfter(start) } ?: start.plus(defaultLength), zone)
         val alarms = r.reminders.ifEmpty { if (r.allDay) coll.defaultAllDayAlarms else coll.defaultAlarms }.map { Alarm(it) }
         return Item(
             collectionId = coll.id, uid = "", title = r.title.ifBlank { context.getString(R.string.no_title) },
@@ -271,8 +273,11 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
     }
 
     fun save() {
+        // The Done key and the Save button both land here; a second press must not add the event twice.
+        if (saving) return
         val it = item() ?: run { host.say(context.getString(R.string.quick_no_when)); return }
         p[S.defaultCalendar] = it.collectionId.toString()
+        saving = true
         scope.launch {
             val (_, token) = host.store.create(it, "you")
             host.offerUndo(token)
@@ -344,7 +349,7 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
                     if (r.reminders.isNotEmpty()) Text(r.reminders.joinToString(", ") { alarmLabel(context, it, r.allDay) }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     r.location?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     Box(Modifier.padding(top = 8.dp)) {
-                        val c = writable.firstOrNull { it.id == calendarId }
+                        val c = writable.firstOrNull { it.id == calendarId } ?: writable.firstOrNull { it.id.toString() == p[S.defaultCalendar] } ?: writable.firstOrNull()
                         if (c != null) AssistChip(onClick = { calMenu = true }, label = { Text(c.title) }, leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(Color(c.shownColor))) })
                         DropdownMenu(calMenu, { calMenu = false }) {
                             for (w in writable) DropdownMenuItem(text = { Text(w.title) }, onClick = { calendarId = w.id; calMenu = false },

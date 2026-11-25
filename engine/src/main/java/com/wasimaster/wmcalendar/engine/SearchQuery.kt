@@ -80,7 +80,9 @@ object SearchQuery {
                         return DayRange(LocalDate.of(y, 1, 1), LocalDate.of(y, 12, 31))
                     }
                     "weekend" -> {
-                        val sat = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY)).plusWeeks(if (rel < 0) -1L else rel.toLong())
+                        // On a Sunday, this weekend is the one under way.
+                        val thisSat = if (today.dayOfWeek == DayOfWeek.SUNDAY) today.minusDays(1) else today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+                        val sat = thisSat.plusWeeks(rel.toLong())
                         return DayRange(sat, sat.plusDays(1))
                     }
                 }
@@ -98,11 +100,14 @@ object SearchQuery {
         }
         // "last 3 weeks", "next 10 days", "past two months"
         val rel = when (first) { "next", "coming" -> 1; "last", "past", "previous" -> -1; else -> return null }
-        val n = second.toIntOrNull() ?: NUMBERS[second] ?: return null
+        val n = (second.toIntOrNull() ?: NUMBERS[second])?.takeIf { it > 0 } ?: return null
         val unit = UNITS[w[2]] ?: return null
-        val days = (n * unit).toLong()
+        // Long, and kept to a few centuries: "next 999999999 years" is no date at all.
+        val days = (n.toLong() * unit).coerceAtMost(MAX_DAYS)
         return if (rel > 0) DayRange(today, today.plusDays(days)) else DayRange(today.minusDays(days), today)
     }
+
+    private const val MAX_DAYS = 100_000L
 
     private val NUMBERS = mapOf("two" to 2, "three" to 3, "four" to 4, "five" to 5, "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10, "twelve" to 12)
 

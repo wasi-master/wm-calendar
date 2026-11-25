@@ -9,7 +9,7 @@ package com.wasimaster.wmcalendar.engine
  * tells the organiser.
  */
 object Invites {
-    fun norm(email: String): String = email.trim().removePrefix("mailto:").removePrefix("MAILTO:").trim().lowercase()
+    fun norm(email: String): String = email.trim().lowercase().removePrefix("mailto:").trim()
 
     /** The person's own line on the guest list, if they are on it. */
     fun self(item: Item, mine: Set<String>): Attendee? =
