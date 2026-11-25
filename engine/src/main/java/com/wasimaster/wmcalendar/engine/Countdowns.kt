@@ -3,6 +3,7 @@ package com.wasimaster.wmcalendar.engine
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 data class Countdown(
@@ -35,16 +36,25 @@ object Countdowns {
         return t
     }
 
-    fun remaining(c: Countdown, now: LocalDateTime): Remaining {
+    /** [zone] is the clock [now] and the target are read on: hours count real time, so a clock change between is not an hour off. */
+    fun remaining(c: Countdown, now: LocalDateTime, zone: ZoneId = ZoneId.systemDefault()): Remaining {
         val t = next(c, now)
         if (c.allDay) {
             val days = ChronoUnit.DAYS.between(now.toLocalDate(), t.toLocalDate())
             val a = minOf(now.toLocalDate(), t.toLocalDate()); val b = maxOf(now.toLocalDate(), t.toLocalDate())
             return Remaining(days < 0, kotlin.math.abs(days), 0, 0, kotlin.math.abs(days) / 7, ChronoUnit.MONTHS.between(a, b))
         }
-        val d = Duration.between(now, t)
-        val abs = d.abs()
-        return Remaining(d.isNegative, abs.toDays(), abs.toHours() % 24, abs.toMinutes() % 60, abs.toDays() / 7, ChronoUnit.MONTHS.between(minOf(now, t), maxOf(now, t)))
+        // Whole days by the calendar (three days to go is three, clock change or not), and what
+        // is left in real time: by wall time the night the clocks change was an hour off.
+        val a = minOf(now, t)
+        val b = maxOf(now, t)
+        var days = ChronoUnit.DAYS.between(a, b)
+        fun rest() = Duration.between(a.plusDays(days).atZone(zone).toInstant(), b.atZone(zone).toInstant())
+        var rest = rest()
+        while (rest.isNegative && days > 0) { days--; rest = rest() }
+        rest = rest.coerceAtLeast(Duration.ZERO)
+        days += rest.toDays()
+        return Remaining(t.isBefore(now), days, rest.toHours() % 24, rest.toMinutes() % 60, days / 7, ChronoUnit.MONTHS.between(a, b))
     }
 
     /** Which of yearly countdown's years this is: 30 for a 30th birthday. Null when not yearly. */

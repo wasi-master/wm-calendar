@@ -60,6 +60,9 @@ object IcsCodec {
     /** The organiser's parameters as the file gave them (CN, SENT-BY…), by address, so they survive a round trip. */
     const val EXTRA_ORGANIZER = "ics:org:"
 
+    /** A changed occurrence written with RECURRENCE-ID;RANGE=THISANDFUTURE: it changes every later one too. */
+    const val EXTRA_RANGE = "ics:range"
+
     /** The PARTSTAT and ROLE values the model holds; any other (CHAIR, COMPLETED, an X- value) is kept as written. */
     private val PARTSTATS = Partstat.entries.map { it.name.replace('_', '-') }.toSet()
     private val ROLES = setOf("REQ-PARTICIPANT", "OPT-PARTICIPANT")
@@ -198,6 +201,9 @@ object IcsCodec {
         if (extraProps.isNotEmpty()) extra[EXTRA_PROPS] = extraProps.joinToString("\n")
         if (comps.isNotEmpty()) extra[EXTRA_COMPS] = comps.joinToString("\n")
         if (noStart) extra[EXTRA_NO_START] = "1"
+        val ridProp = c.first("RECURRENCE-ID")
+        val rid = ridProp?.let { time(it, ctx) }
+        if (rid != null) ridProp.param("RANGE")?.trim()?.uppercase()?.takeIf { it == "THISANDFUTURE" }?.let { extra[EXTRA_RANGE] = it }
 
         val organizerProp = c.first("ORGANIZER")
         val organizer = organizerProp?.let { email(it.value) }
@@ -216,7 +222,7 @@ object IcsCodec {
             rules = rules,
             rdates = c.all("RDATE").flatMap { times(it, ctx) },
             exdates = c.all("EXDATE").flatMap { times(it, ctx) },
-            recurrenceId = c.first("RECURRENCE-ID")?.let { time(it, ctx) },
+            recurrenceId = rid,
             status = when (c.value("STATUS")?.trim()?.uppercase()) {
                 "CONFIRMED" -> Status.CONFIRMED; "TENTATIVE" -> Status.TENTATIVE; "CANCELLED" -> Status.CANCELLED
                 "NEEDS-ACTION" -> Status.NEEDS_ACTION; "IN-PROCESS" -> Status.IN_PROCESS; "COMPLETED" -> Status.COMPLETED
@@ -272,8 +278,10 @@ object IcsCodec {
     private fun alarm(c: Comp, ctx: Ctx): Alarm? {
         val action = c.value("ACTION")?.trim()?.uppercase() ?: "DISPLAY"
         if (action != "DISPLAY" && action != "AUDIO") return null
-        // Only what the model holds fully; anything more (repeats, attachments) stays as written.
-        if (c.props.any { it.name !in setOf("ACTION", "TRIGGER", "DESCRIPTION", "SUMMARY", "X-WM-LEVEL", "UID", "X-WR-ALARMUID") }) return null
+        // Only what the model holds fully; anything more (repeats, attachments, a link to another
+        // alarm) stays as written. A client's own bookkeeping (when it was dismissed or snoozed,
+        // its ids) changes nothing about when it rings: the reminder is read, the bookkeeping let go.
+        if (c.props.any { it.name !in ALARM_PROPS && it.name !in ALARM_BOOKKEEPING && !it.name.startsWith("X-MOZ-SNOOZE-TIME") }) return null
         if (c.children.isNotEmpty()) return null
         val trig = c.first("TRIGGER") ?: return null
         val level = c.value("X-WM-LEVEL")?.let { runCatching { AlertLevel.valueOf(it.trim()) }.getOrNull() }
@@ -287,6 +295,19 @@ object IcsCodec {
         if (kotlin.math.abs(d.toMinutes()) > Int.MAX_VALUE) return null
         return Alarm(minutesBefore = (-d.toMinutes()).toInt(), fromEnd = trig.param("RELATED")?.uppercase() == "END", level = level)
     }
+
+    /** What an alarm the model holds is made of. */
+    private val ALARM_PROPS = setOf("ACTION", "TRIGGER", "DESCRIPTION", "SUMMARY", "X-WM-LEVEL")
+
+    /**
+     * Alarm properties that only record a client's state or ids: Apple's ACKNOWLEDGED and default
+     * mark, Thunderbird's last dismissal and snoozes (X-MOZ-SNOOZE-TIME and its per-occurrence
+     * X-MOZ-SNOOZE-TIME-…), Evolution's and others' alarm ids.
+     */
+    private val ALARM_BOOKKEEPING = setOf(
+        "UID", "X-WR-ALARMUID", "ACKNOWLEDGED", "X-APPLE-DEFAULT-ALARM", "X-APPLE-LOCAL-DEFAULT-ALARM",
+        "X-MOZ-LASTACK", "X-EVOLUTION-ALARM-UID", "X-LIC-ERROR",
+    )
 
     private fun attendee(p: Prop): Attendee? {
         val email = email(p.value) ?: return null
@@ -464,6 +485,7 @@ object IcsCodec {
             }
         }
         i.recurrenceId?.let { put("RECURRENCE-ID", it) }
+        i.extra[EXTRA_RANGE]?.takeIf { i.recurrenceId != null }?.let { r -> c.props[c.props.lastIndex] = c.props.last().let { it.copy(params = it.params + ("RANGE" to r)) } }
         if (i.extra[EXTRA_NO_START] == null) put("DTSTART", i.start)
         if (i.isTask) i.due?.let { put("DUE", it) } else put("DTEND", i.end)
         if (i.recurrenceId == null) {

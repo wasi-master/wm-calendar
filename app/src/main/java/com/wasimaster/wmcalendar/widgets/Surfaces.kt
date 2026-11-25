@@ -1,5 +1,6 @@
 package com.wasimaster.wmcalendar.widgets
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -17,7 +18,10 @@ import com.wasimaster.wmcalendar.MainActivity
 import com.wasimaster.wmcalendar.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
@@ -48,6 +52,37 @@ object WidgetClock {
     }
 
     const val MIDNIGHT = "com.wasimaster.wmcalendar.widgets.MIDNIGHT"
+    const val NEXT = "com.wasimaster.wmcalendar.widgets.NEXT"
+
+    /**
+     * When what the next-event widget says changes next: "Now" at the event's start, the event
+     * after it at its end. Nothing else redrew it there, so "In 12 min" stayed up to a quarter
+     * hour after the start. Null with nothing to show.
+     */
+    internal fun boundary(start: Instant?, end: Instant?, now: Instant): Instant? = when {
+        start == null || end == null -> null
+        start > now -> start
+        end > now -> end
+        else -> null
+    }
+
+    /**
+     * One alarm at [at] to redraw the widgets, replacing the one before. Not a wake-up: with the
+     * screen off nobody sees the widget, and it goes off as the screen comes on. Exact when
+     * allowed; otherwise a short window, which needs no permission.
+     */
+    @SuppressLint("MissingPermission")
+    fun armNext(context: Context, at: Instant?) {
+        val am = context.getSystemService(AlarmManager::class.java) ?: return
+        val pi = PendingIntent.getBroadcast(context, 42, Intent(context, WidgetTicker::class.java).setAction(NEXT), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        if (at == null) { am.cancel(pi); return }
+        // A second past the moment, so the redraw reads the new state, not the last instant of the old.
+        val t = at.toEpochMilli() + 1000
+        runCatching {
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExact(AlarmManager.RTC, t, pi)
+            else am.setWindow(AlarmManager.RTC, t, 60_000, pi)
+        }
+    }
 }
 
 class WidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -90,24 +125,43 @@ class NewEventTile : TileService() {
 
 /** Quick Settings: the next event and how long until it; a tap opens it. */
 class NextEventTile : TileService() {
+    private var ticking: Job? = null
+
+    /**
+     * Drawn when the panel opens, and again at every minute while it stays open: "In 12 min"
+     * drawn once would still say so a quarter hour later, past the event's start.
+     */
     override fun onStartListening() {
-        val tile = qsTile ?: return
-        CoroutineScope(Dispatchers.IO).launch {
-            val now = Instant.now()
-            val next = runCatching { WidgetKit.upcoming(applicationContext, LocalDate.now(), 7).firstOrNull { !it.allDay && it.end > now } }.getOrNull()
-            tile.state = if (next != null) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            tile.label = next?.title?.ifBlank { getString(R.string.no_title) } ?: getString(R.string.tile_next)
-            if (Build.VERSION.SDK_INT >= 29) tile.subtitle = next?.let {
-                val m = Duration.between(now, it.start).toMinutes()
-                when {
-                    m <= 0 -> getString(R.string.widget_now)
-                    m < 60 -> getString(R.string.widget_in_min, m)
-                    m < 1440 -> getString(R.string.widget_in_h, m / 60, m % 60)
-                    else -> it.startDay.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())
-                }
-            } ?: getString(R.string.widget_nothing)
-            tile.updateTile()
+        ticking?.cancel()
+        ticking = CoroutineScope(Dispatchers.IO).launch {
+            while (isActive) {
+                val tile = qsTile ?: return@launch
+                draw(tile)
+                delay(60_000 - System.currentTimeMillis() % 60_000 + 500)
+            }
         }
+    }
+
+    override fun onStopListening() {
+        ticking?.cancel()
+        ticking = null
+    }
+
+    private fun draw(tile: Tile) {
+        val now = Instant.now()
+        val next = runCatching { WidgetKit.upcoming(applicationContext, LocalDate.now(), 7).firstOrNull { !it.allDay && it.end > now } }.getOrNull()
+        tile.state = if (next != null) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.label = next?.title?.ifBlank { getString(R.string.no_title) } ?: getString(R.string.tile_next)
+        if (Build.VERSION.SDK_INT >= 29) tile.subtitle = next?.let {
+            val m = Duration.between(now, it.start).toMinutes()
+            when {
+                m <= 0 -> getString(R.string.widget_now)
+                m < 60 -> getString(R.string.widget_in_min, m)
+                m < 1440 -> getString(R.string.widget_in_h, m / 60, m % 60)
+                else -> it.startDay.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, locale(this@NextEventTile))
+            }
+        } ?: getString(R.string.widget_nothing)
+        runCatching { tile.updateTile() }
     }
 
     override fun onClick() {
@@ -116,6 +170,15 @@ class NextEventTile : TileService() {
 }
 
 private fun launch(service: TileService, intent: Intent) {
+    // On the lock screen the app would open behind the keyguard, unseen: unlock first.
+    if (service.isLocked) {
+        service.unlockAndRun { open(service, intent) }
+        return
+    }
+    open(service, intent)
+}
+
+private fun open(service: TileService, intent: Intent) {
     if (Build.VERSION.SDK_INT >= 34) {
         service.startActivityAndCollapse(PendingIntent.getActivity(service, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
     } else {

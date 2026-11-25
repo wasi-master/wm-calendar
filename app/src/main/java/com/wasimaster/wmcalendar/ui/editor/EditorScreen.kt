@@ -216,7 +216,10 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
                 Draft(
                     title = item.title, allDay = item.isAllDay, start = item.start.local,
                     // A whole-day event read from a file with DTEND equal to DTSTART (or none) is one day long, not an error to fix.
-                    end = item.end.local.let { if (item.isAllDay && !it.isAfter(item.start.local)) item.start.local.plusDays(1) else it },
+                    // An end kept in another zone than the start (a flight) is read in the start's: the draft has one zone, and saving
+                    // the end's own wall time in it would move the landing by the difference between the two.
+                    end = (if (item.start is TimeSpec.Zoned && item.end is TimeSpec.Zoned) item.end.localIn((item.start as TimeSpec.Zoned).zone) else item.end.local)
+                        .let { if (item.isAllDay && !it.isAfter(item.start.local)) item.start.local.plusDays(1) else it },
                     // A whole day has no zone of its own; turned into a timed event it should keep to the phone's, not float.
                     zone = when (val st = item.start) { is TimeSpec.Zoned -> st.zone; is TimeSpec.AllDay -> host.zone; else -> null }, rules = m.rules, alarms = item.alarms.map { it.minutesBefore },
                     collectionId = item.collectionId, color = item.color, location = item.location, notes = item.description, busy = item.busy,

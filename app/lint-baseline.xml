@@ -1530,38 +1530,7 @@
             column="84"/>
     </issue>
 
-    <issue
-        id="StateFlowValueCalledInComposition"
-        message="StateFlow.value should not be called within composition"
-        errorLine1="                val elsewhere = host.store.collections.value.firstOrNull { it.key == key &amp;&amp; it.route == Route.ACTIVE }"
-        errorLine2="                                                       ~~~~~">
-        <location
-            file="src/main/java/com/wasimaster/wmcalendar/ui/files/CalDavScreen.kt"
-            line="117"
-            column="56"/>
-    </issue>
 
-    <issue
-        id="StateFlowValueCalledInComposition"
-        message="StateFlow.value should not be called within composition"
-        errorLine1="    val subs = host.store.accounts.value.count { it.kind == SourceKind.ICS_URL }"
-        errorLine2="                                   ~~~~~">
-        <location
-            file="src/main/java/com/wasimaster/wmcalendar/ui/files/FileRows.kt"
-            line="111"
-            column="36"/>
-    </issue>
-
-    <issue
-        id="StateFlowValueCalledInComposition"
-        message="StateFlow.value should not be called within composition"
-        errorLine1="        val colls = host.store.collections.value"
-        errorLine2="                                           ~~~~~">
-        <location
-            file="src/main/java/com/wasimaster/wmcalendar/ui/files/OnlineScreen.kt"
-            line="168"
-            column="44"/>
-    </issue>
 
     <issue
         id="PluralsCandidate"

@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -227,14 +228,23 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
     val density = LocalDensity.current
     val calendars by host.store.collections.collectAsState()
     val coll = calendars.firstOrNull { it.id == i.collectionId }
-    val item by produceState<Item?>(null, i.itemId, host.store.changes.collectAsState().value) { value = host.store.item(i.itemId) }
-    val master by produceState<Item?>(null, i.masterId, host.store.changes.collectAsState().value) { value = host.store.item(i.masterId) }
+    // Read off the main thread; another event shown in the same sheet clears the last one's details first,
+    // rather than showing its place, notes and guests under the new title until the read is done.
+    val changed = host.store.changes.collectAsState().value
+    val item by produceState<Item?>(null, i.itemId, changed) {
+        if (value?.id != i.itemId) value = null
+        value = host.store.item(i.itemId)
+    }
+    val master by produceState<Item?>(null, i.masterId, changed) {
+        if (value?.id != i.masterId) value = null
+        value = host.store.item(i.masterId)
+    }
     val drag = remember { Animatable(0f) }
     var deleting by remember { mutableStateOf(false) }
     var moveMenu by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    var taskSheet by remember { mutableStateOf(false) }
+    var taskSheet by rememberSaveable { mutableStateOf(false) }
     var removing by remember(i.key) { mutableStateOf(false) }
     val use24 = Looks.use24h(context, host.prefs)
     val color = Color(i.color)
@@ -321,14 +331,17 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                         DropdownMenuItem(text = { Text(stringResource(R.string.countdown_to_this)) }, leadingIcon = { Icon(Icons.Outlined.HourglassEmpty, null) }, onClick = {
                             more = false
                             val m = master
-                            host.store.countdowns.save(
-                                com.wasimaster.wmcalendar.engine.Countdown(
-                                    title = i.title.ifBlank { context.getString(R.string.no_title) }, target = i.startLocal, allDay = i.allDay, color = i.color,
-                                    icon = i.icon, yearly = m?.rules?.firstOrNull()?.freq == com.wasimaster.wmsuite.calendar.Freq.YEARLY, itemUid = m?.uid,
-                                ),
+                            val countdown = com.wasimaster.wmcalendar.engine.Countdown(
+                                title = i.title.ifBlank { context.getString(R.string.no_title) }, target = i.startLocal, allDay = i.allDay, color = i.color,
+                                icon = i.icon, yearly = m?.rules?.firstOrNull()?.freq == com.wasimaster.wmsuite.calendar.Freq.YEARLY, itemUid = m?.uid,
                             )
-                            com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context)
-                            host.say(context.getString(R.string.countdown_added))
+                            // A database write: off the main thread, and on the app's scope so closing the sheet does not cut it short.
+                            host.scope.launch {
+                                val saved = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.countdowns.save(countdown) } }.isSuccess
+                                if (!saved) return@launch
+                                com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context)
+                                host.say(context.getString(R.string.countdown_added))
+                            }
                         })
                         DropdownMenuItem(text = { Text(stringResource(R.string.history)) }, leadingIcon = { Icon(Icons.Outlined.History, null) }, onClick = {
                             more = false

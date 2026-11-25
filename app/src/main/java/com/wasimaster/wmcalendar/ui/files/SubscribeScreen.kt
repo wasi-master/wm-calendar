@@ -134,9 +134,12 @@ fun SubscribeScreen(onBack: () -> Unit) {
         }
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
             Button(enabled = name.isNotBlank() && !adding, onClick = {
+                // A second tap before the button greys out would subscribe twice.
+                if (adding) return@Button
                 adding = true
                 scope.launch {
-                    runCatching { IcsSubscriptions.add(host.store, p, name.trim(), color, refresh, remind) }
+                    // Off the main thread: the account, its calendar and every event go in here.
+                    runCatching { withContext(Dispatchers.IO) { IcsSubscriptions.add(host.store, p, name.trim(), color, refresh, remind) } }
                         .onSuccess { host.say(context.getString(R.string.subscribed, name.trim())); onBack() }
                         .onFailure { error = it.message; adding = false }
                 }

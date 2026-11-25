@@ -42,6 +42,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +63,7 @@ import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.ui.LocalHost
 import com.wasimaster.wmcalendar.ui.common.CALENDAR_COLORS
 import com.wasimaster.wmcalendar.ui.common.ColorPicker
+import com.wasimaster.wmcalendar.ui.common.orNull
 import com.wasimaster.wmkeyboard.core.icons.symbols.automirrored.outlined.ArrowBack
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
 import java.time.Instant
@@ -86,13 +89,24 @@ fun remainingText(r: Remaining, allDay: Boolean, unit: String): Pair<String, Str
 internal fun iconText(typed: String): String? =
     typed.take(4).let { if (it.isNotEmpty() && it.last().isHighSurrogate()) it.dropLast(1) else it }.ifBlank { null }
 
+/** A countdown field by field, so an open dialog and what was typed in it survive a rotation or the app being killed. */
+internal val CountdownSaver = listSaver<Countdown, Any?>(
+    save = { listOf(it.id, it.title, it.target.toString(), it.allDay, it.color, it.icon, it.yearly, it.itemUid, it.order, it.showOnWidget) },
+    restore = {
+        Countdown(
+            it[0] as Long, it[1] as String, LocalDateTime.parse(it[2] as String), it[3] as Boolean, it[4] as Int,
+            it[5] as String?, it[6] as Boolean, it[7] as String?, it[8] as Int, it[9] as Boolean,
+        )
+    },
+)
+
 /** Countdowns to dates: trips, deadlines, birthdays that come round every year. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CountdownsScreen(onBack: () -> Unit) {
     val host = LocalHost.current
     val all by host.store.countdowns.all.collectAsState()
-    var editing by remember { mutableStateOf<Countdown?>(null) }
+    var editing by rememberSaveable(stateSaver = CountdownSaver.orNull()) { mutableStateOf<Countdown?>(null) }
     val now = host.now
     val unit = host.prefs[S.countdownUnit]
     val showPast = host.prefs[S.countdownPast]
@@ -146,9 +160,9 @@ fun CountdownsScreen(onBack: () -> Unit) {
 fun CountdownDialog(start: Countdown, onDismiss: () -> Unit) {
     val host = LocalHost.current
     val context = LocalContext.current
-    var c by remember { mutableStateOf(start) }
-    var pickDate by remember { mutableStateOf(false) }
-    var pickTime by remember { mutableStateOf(false) }
+    var c by rememberSaveable(stateSaver = CountdownSaver) { mutableStateOf(start) }
+    var pickDate by rememberSaveable { mutableStateOf(false) }
+    var pickTime by rememberSaveable { mutableStateOf(false) }
     // Save and Delete act once: a second tap before the dialog closes would add the countdown twice.
     var done by remember { mutableStateOf(false) }
     val use24 = Looks.use24h(context, host.prefs)
@@ -182,9 +196,13 @@ fun CountdownDialog(start: Countdown, onDismiss: () -> Unit) {
                 if (start.id != 0L) TextButton(onClick = {
                     if (done) return@TextButton
                     done = true
-                    val undo = host.store.countdowns.delete(start.id)
-                    com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context)
-                    host.sayUndo(context.getString(R.string.countdown_deleted, start.title), undo)
+                    val store = host.store.countdowns
+                    host.write({ store.delete(start.id) }) { undo ->
+                        com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context)
+                        host.sayUndo(context.getString(R.string.countdown_deleted, start.title)) {
+                            host.write({ undo() }) { com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context) }
+                        }
+                    }
                     onDismiss()
                 }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             }
@@ -193,8 +211,9 @@ fun CountdownDialog(start: Countdown, onDismiss: () -> Unit) {
             TextButton(enabled = c.title.isNotBlank() && !done, onClick = {
                 if (done) return@TextButton
                 done = true
-                host.store.countdowns.save(c.copy(title = c.title.trim()))
-                com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context)
+                val next = c.copy(title = c.title.trim())
+                val store = host.store.countdowns
+                host.write({ store.save(next) }) { com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context) }
                 onDismiss()
             }) { Text(stringResource(R.string.save)) }
         },

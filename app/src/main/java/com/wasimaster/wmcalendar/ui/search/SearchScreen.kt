@@ -77,10 +77,16 @@ fun SearchScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit) {
         }
     }
     val changed = host.store.changes.collectAsState().value
-    val results by androidx.compose.runtime.produceState(emptyList<Instance>(), read, host.zone, changed) {
-        value = if (read.range == null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.runSearch(read.words, host.zone) }
-        else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.runSearch(read, host.zone) }
+    // Held with the search they answer: "nothing found" is said only once this search has come back,
+    // not while it is still running over the last one's empty list.
+    val answer by androidx.compose.runtime.produceState<Pair<com.wasimaster.wmcalendar.engine.SearchQuery.Read, List<Instance>>?>(null, read, host.zone, changed) {
+        value = read to kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            (if (read.range == null) host.store.runSearch(read.words, host.zone) else host.store.runSearch(read, host.zone))
+                // One row an occurrence: the list is keyed by it, and a key twice would throw.
+                .distinctBy { it.key }
+        }
     }
+    val results = answer?.second.orEmpty()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -99,7 +105,7 @@ fun SearchScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit) {
             val words = if (r.first == r.last) r.first.format(fmt) else r.first.format(fmt) + " – " + r.last.format(fmt)
             androidx.compose.material3.AssistChip(onClick = {}, label = { Text(stringResource(R.string.search_in, words)) }, modifier = Modifier.padding(horizontal = 20.dp))
         }
-        if (settled.isNotBlank() && results.isEmpty()) {
+        if (settled.isNotBlank() && answer?.first == read && results.isEmpty()) {
             Text(stringResource(R.string.search_none, settled), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LazyColumn(Modifier.fillMaxSize()) {

@@ -3,6 +3,7 @@ package com.wasimaster.wmcalendar.data
 import com.wasimaster.wmcalendar.engine.AccountState
 import com.wasimaster.wmcalendar.engine.Collection
 import com.wasimaster.wmcalendar.engine.SourceKind
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -69,14 +70,14 @@ class AccountStore(private val sql: Sql, private val store: CalendarStore, priva
      * Adds an account and its one calendar together. If either cannot be written, neither is:
      * a failed setup leaves nothing behind.
      */
-    suspend fun addWithCalendar(kind: SourceKind, label: String, baseUrl: String, extra: Map<String, String>, calendar: (Long) -> Collection): Pair<Long, Long> {
+    suspend fun addWithCalendar(kind: SourceKind, label: String, baseUrl: String, extra: Map<String, String>, calendar: (Long) -> Collection): Pair<Long, Long> = withContext(store.io) {
         val accountId = sql.transaction {
             sql.insert(
                 "INSERT INTO account(kind, label, base_url, state, extra) VALUES(?, ?, ?, 'SETUP', ?)",
                 kind.name, label, baseUrl, JsonObject(extra.mapValues { JsonPrimitive(it.value) }).toString(),
             )
         }
-        return try {
+        try {
             val cid = store.saveCollection(calendar(accountId), actor = CalendarStore.SETUP)
             sql.exec("UPDATE account SET state = 'OK' WHERE id = ?", accountId)
             store.reloadAccounts()
@@ -88,7 +89,7 @@ class AccountStore(private val sql: Sql, private val store: CalendarStore, priva
     }
 
     /** An account and several calendars together; nothing is left if any of it fails. */
-    suspend fun addWithCalendars(kind: SourceKind, label: String, baseUrl: String, user: String, extra: Map<String, String>, calendars: (Long) -> List<Collection>): Long {
+    suspend fun addWithCalendars(kind: SourceKind, label: String, baseUrl: String, user: String, extra: Map<String, String>, calendars: (Long) -> List<Collection>): Long = withContext(store.io) {
         val accountId = sql.transaction {
             sql.insert(
                 "INSERT INTO account(kind, label, user, base_url, state, extra) VALUES(?, ?, ?, ?, 'SETUP', ?)",
@@ -103,7 +104,7 @@ class AccountStore(private val sql: Sql, private val store: CalendarStore, priva
             remove(accountId)
             throw t
         }
-        return accountId
+        accountId
     }
 
     /** The account of [kind] with [label] and [baseUrl], made if there is none. For sources that need no setup. */
@@ -116,8 +117,8 @@ class AccountStore(private val sql: Sql, private val store: CalendarStore, priva
         return id
     }
 
-    /** Removes an account, its calendars and their events, and its log. */
-    suspend fun remove(accountId: Long) {
+    /** Removes an account, its calendars and their events, and its log. Off the caller's thread, like every suspending store call. */
+    suspend fun remove(accountId: Long): Unit = withContext(store.io) {
         for (c in store.collections.value.filter { it.accountId == accountId }) store.deleteCollection(c.id, actor = CalendarStore.SETUP)
         sql.transaction {
             sql.exec("DELETE FROM sync_log WHERE account_id = ?", accountId)
@@ -127,7 +128,7 @@ class AccountStore(private val sql: Sql, private val store: CalendarStore, priva
     }
 
     /** Accounts left half made by a setup that never finished (the app was killed mid-way). */
-    suspend fun sweepUnfinished() {
+    suspend fun sweepUnfinished(): Unit = withContext(store.io) {
         sql.query("SELECT id FROM account WHERE state = 'SETUP'") { it.long(0) }.forEach { remove(it) }
     }
 }

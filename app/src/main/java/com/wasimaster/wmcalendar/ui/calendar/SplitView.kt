@@ -150,9 +150,9 @@ internal fun MiniMonth(
     val colors = MaterialTheme.colorScheme
     val today = LocalHost.current.today
     val number = MaterialTheme.typography.bodyMedium
-    val byDay = remember(list) {
+    val byDay = remember(list, weeks) {
         val m = HashMap<LocalDate, MutableList<Instance>>()
-        list.forEach { i -> for (d in i.days) m.getOrPut(d) { ArrayList() } += i }
+        list.forEach { i -> com.wasimaster.wmcalendar.ui.grids.daysWithin(i, weeks.first(), weeks.last().plusDays(6))?.forEach { d -> m.getOrPut(d) { ArrayList() } += i } }
         m
     }
     // Distinct colours, so three events of one calendar read as one dot, not three.
@@ -275,6 +275,8 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
     val measurer = com.wasimaster.wmcalendar.ui.grids.rememberLastingMeasurer("split", 512)
     val past = LocalPast.current
     val cal = LocalCalendarColors.current
+    // Read from the configuration, so a change of language names the months again.
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     Column(Modifier.fillMaxWidth().background(cal.page)) {
         if (!stripOnly) WeekdayHeader(style.firstDay, style.weekend, gutter = false, narrow = true, highlight = if (monthAt(pager.currentPage) == YearMonth.from(host.today)) host.today.dayOfWeek else null)
         if (!stripOnly) HorizontalPager(pager, Modifier.fillMaxWidth().height(36.dp * 6), beyondViewportPageCount = 1) { index ->
@@ -336,7 +338,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
             items(49) { i ->
                 val m = base.plusMonths((i - 12).toLong())
                 val on = m == shown
-                val label = if (m.monthValue == 1 && !on) m.year.toString() else m.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())
+                val label = if (m.monthValue == 1 && !on) m.year.toString() else m.month.getDisplayName(java.time.format.TextStyle.SHORT, locale)
                 val ink by androidx.compose.animation.animateColorAsState(if (on) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface, motion.tween(220), label = "month")
                 Box(
                     Modifier.onGloballyPositioned { chips[m] = it }

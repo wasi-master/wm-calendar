@@ -101,12 +101,15 @@ fun InsightsScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit = {}) {
     val range = rangeOf(period, back, host.today, Looks.firstDay(p))
     val calendars by host.store.collections.collectAsState()
     val changes = host.store.changes.collectAsState().value
-    val reports by produceState<Pair<Insights.Report, Insights.Report>?>(null, range, changes, host.zone) {
-        value = withContext(Dispatchers.IO) {
+    // Held with the stretch they are for: while a new stretch is read (a year takes a while),
+    // the last one's numbers are not shown under its dates.
+    val loaded by produceState<Pair<DayRange, Pair<Insights.Report, Insights.Report>>?>(null, range, changes, host.zone) {
+        value = range to withContext(Dispatchers.IO) {
             val prev = Insights.previous(range)
             Insights.report(host.store.queryInstances(range, host.zone), range) to Insights.report(host.store.queryInstances(prev, host.zone), prev)
         }
     }
+    val reports = loaded?.takeIf { it.first == range }?.second
     val fmt = remember { DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()) }
     WmScreen(title = stringResource(R.string.insights_title), onBack = onBack, route = "insights", icon = { Icon(Icons.Outlined.QueryStats, null) }) {
         SettingsGroup(range.first.format(fmt) + " – " + range.last.format(fmt)) {

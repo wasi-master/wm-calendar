@@ -102,7 +102,9 @@ class EditPlannerPropertyTest {
                 val rid = Expansion.wallInSeries(tail, op.item.recurrenceId!!)
                 assertEquals("case $n: ${op.item.recurrenceId} not in tail ${tail.start} ${tail.rules}", rid, Expansion.recurrenceSet(tail).occurrences(rid).firstOrNull())
             }
-            assertEquals(overrides.count { Expansion.wallInSeries(master, it.recurrenceId!!) >= k }, plan.ops.count { it is ItemOp.Reparent })
+            // The one at the split point is the edit itself, so it goes rather than moving over.
+            assertEquals(overrides.count { Expansion.wallInSeries(master, it.recurrenceId!!) > k }, plan.ops.count { it is ItemOp.Reparent })
+            overrides.filter { Expansion.wallInSeries(master, it.recurrenceId!!) == k }.forEach { assertTrue(ItemOp.Delete(it.id) in plan.ops) }
         }
     }
 

@@ -189,7 +189,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     /** The new-item menu the add button opens: event, task, quick add. */
     // Kept as a state object and read only inside the button and the menu, so opening it recomposes neither the screen nor the view.
     val dialState = remember { mutableStateOf(false) }
-    var newTask by remember { mutableStateOf<LocalDate?>(null) }
+    // Saved: a task being typed in the sheet would otherwise go on rotation (LocalDate is Serializable).
+    var newTask by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     val cal = com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors.current
     // Where the last finger came down, over the whole screen and over the view: what opens next grows out of there.
     // Plain arrays, not state: a tap must not recompose anything.
@@ -366,7 +367,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             KeyAction.NEW_EVENT -> newEvent()
             KeyAction.QUICK_ADD -> open("quickadd")
             KeyAction.SEARCH -> open("search")
-            KeyAction.UNDO -> scope.launch { host.store.lastUndoable()?.let { host.store.undo(it) } }
+            // Refused undos (a read-only calendar, a full disk) must not end the app: these coroutines have no handler.
+            KeyAction.UNDO -> scope.launch { runCatching { host.store.lastUndoable()?.let { host.store.undo(it) } }.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it else host.say(it.message ?: it.javaClass.simpleName) } }
             KeyAction.TASKS -> open("tasks")
             KeyAction.INVITES -> open("invites")
             KeyAction.SETTINGS -> open("settings")

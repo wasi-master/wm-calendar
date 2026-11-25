@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -27,6 +29,32 @@ object Jobs {
                 PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES).setConstraints(Constraints.Builder().setRequiredNetworkType(net).build()).build(),
             )
         }
+        scheduleBackup(context, wm, p)
+    }
+
+    /**
+     * A server that answered a failed run with Retry-After (1 s to 1 h, as the engine keeps it)
+     * is asked again then, once, not at the periodic look up to 30 minutes later. One retry per
+     * account: a newer answer replaces the waiting one. The retry runs [SyncWorker], which syncs
+     * whatever is due by then, and sets another only if the server asks again.
+     */
+    fun retryLater(context: Context, engine: SyncEngine, runs: List<com.wasimaster.wmcalendar.data.SyncRun>) {
+        if (BuildConfig.OFFLINE) return
+        val wm = WorkManager.getInstance(context)
+        val net = if (Wiring.prefs(context)[S.syncWifiOnly]) NetworkType.UNMETERED else NetworkType.CONNECTED
+        val now = java.time.Instant.now()
+        for (run in runs.filter { !it.ok }) {
+            val a = engine.accounts().firstOrNull { it.id == run.accountId } ?: continue
+            if (engine.retryAfter(a) == null) continue
+            val wait = java.time.Duration.between(now, engine.nextDue(a)).coerceIn(java.time.Duration.ofSeconds(1), java.time.Duration.ofHours(1))
+            wm.enqueueUniqueWork(
+                "sync-retry:${a.id}", ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<SyncWorker>().setInitialDelay(wait).setConstraints(Constraints.Builder().setRequiredNetworkType(net).build()).build(),
+            )
+        }
+    }
+
+    private fun scheduleBackup(context: Context, wm: WorkManager, p: com.wasimaster.wmcalendar.prefs.PrefStore) {
         val every = when (p[S.backupAuto]) {
             "daily" -> 1L
             "weekly" -> 7L
@@ -42,10 +70,13 @@ object Jobs {
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val runs = Wiring.sync(applicationContext).syncAll()
+        val engine = Wiring.sync(applicationContext)
+        val runs = engine.syncAll()
         // New holidays move the events that skip them.
         if (runs.any { it.ok && (it.added + it.updated + it.removed) > 0 }) runCatching { WorkdayRules.applyAll(applicationContext) }
         com.wasimaster.wmcalendar.weather.Weather.refreshIfStale(applicationContext)
+        // Last: REPLACE below may stop this very worker when it is the retry being re-set.
+        runCatching { Jobs.retryLater(applicationContext, engine, runs) }
         return Result.success()
     }
 }

@@ -1,5 +1,6 @@
 package com.wasimaster.wmcalendar.reminders
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -110,6 +111,7 @@ object Reminders {
             setAlarm(app, am, at, fireIntent(app, r.key, requestCode(r.key)), level == AlertLevel.ALARM || level == AlertLevel.FULLSCREEN || cfg.alarmClockForAll)
         }
         ledger.markArmed(next.map { it.key })
+        cancelDropped(app, am, ledger, next.map { it.key }.toSet())
         // Wake again when the armed batch runs out, or in six hours, to plan the next ones.
         val wake = (next.lastOrNull()?.let { (it.snoozeUntil ?: it.fireAt).plusSeconds(1) } ?: now.plus(Duration.ofHours(6))).coerceAtMost(now.plus(Duration.ofHours(6)))
         setAlarm(app, am, wake.toEpochMilli(), PendingIntent.getBroadcast(app, 1, Intent(app, ReminderReceiver::class.java).setAction(ACTION_WAKE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT), alarmClock = false, inexact = true)
@@ -117,6 +119,27 @@ object Reminders {
         ledger.prune()
         meta(app).edit().putLong("last_rearm", now.toEpochMilli()).putString("last_reason", reason).apply()
     }
+
+    /**
+     * Cancels the alarms of reminders armed earlier that left the plan since (the event deleted
+     * or moved, the alarm removed). Left set, they went off only to find nothing to ring, and a
+     * feed that renews its events' ids each refresh piled them up towards Android's 500-alarm cap.
+     * Ones still waiting (pushed out of the armed batch by earlier ones) stay set.
+     */
+    private fun cancelDropped(context: Context, am: AlarmManager, ledger: com.wasimaster.wmcalendar.data.ReminderLedger, armed: Set<String>) {
+        val m = meta(context)
+        val waiting = setOf(com.wasimaster.wmcalendar.engine.ReminderState.PENDING, com.wasimaster.wmcalendar.engine.ReminderState.ARMED, com.wasimaster.wmcalendar.engine.ReminderState.SNOOZED)
+        val keep = HashSet(armed)
+        for (k in m.getStringSet(ARMED_KEYS, emptySet()).orEmpty()) {
+            if (k in armed) continue
+            val r = ledger.record(k)
+            if (r != null && r.state in waiting) keep += k
+            else if (r == null) am.cancel(fireIntent(context, k, requestCode(k)))
+        }
+        m.edit().putStringSet(ARMED_KEYS, keep).apply()
+    }
+
+    private const val ARMED_KEYS = "armed_keys"
 
     fun lastRearm(context: Context): Pair<Instant?, String?> = meta(context).let { m ->
         m.getLong("last_rearm", 0).takeIf { it > 0 }?.let(Instant::ofEpochMilli) to m.getString("last_reason", null)
@@ -131,15 +154,26 @@ object Reminders {
     fun fireIntent(context: Context, key: String, code: Int, title: String? = null, at: Long = 0): PendingIntent =
         PendingIntent.getBroadcast(
             context, code,
-            Intent(context, ReminderReceiver::class.java).setAction(ACTION_FIRE).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_AT, at),
+            Intent(context, ReminderReceiver::class.java).setAction(ACTION_FIRE).setData(keyUri(key)).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_AT, at),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+
+    /**
+     * The key as the intent's data. PendingIntents differ only by request code and the intent's
+     * action, data and component, never by extras: two keys whose hashes met (or a snooze code
+     * one key's hash + 1 meeting another's) were one PendingIntent, and the second alarm or button
+     * replaced the first one's key.
+     */
+    internal fun keyUri(key: String): android.net.Uri = android.net.Uri.fromParts("wmreminder", key, null)
 
     /**
      * Sets one alarm the most exact way allowed. An alarm clock is exempt from Doze and shows the
      * alarm icon; an exact while-idle alarm is next; with neither allowed, an inexact one, which
      * Reminder Health reports.
      */
+    // Exact kinds only when canScheduleExactAlarms() allows them, and a SecurityException falls back
+    // to inexact: lint does not follow the check through exactAllowed.
+    @SuppressLint("MissingPermission")
     fun setAlarm(context: Context, am: AlarmManager, at: Long, pi: PendingIntent, alarmClock: Boolean, inexact: Boolean = false) {
         val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
         try {
@@ -150,7 +184,11 @@ object Reminders {
                 else -> am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
             }
         } catch (_: SecurityException) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            // The exact-alarm permission taken back between the check and the call.
+            runCatching { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) }
+        } catch (_: IllegalStateException) {
+            // Android allows 500 alarms an app at once: past that it throws, and an uncaught throw
+            // here left every later reminder of this round unset. Stale ones are cancelled in rearm.
         }
     }
 
@@ -372,7 +410,7 @@ internal object Notifier {
 
     private fun action(context: Context, action: String, key: String, code: Int, minutes: Int, title: String? = null): PendingIntent = PendingIntent.getBroadcast(
         context, code,
-        Intent(context, ReminderReceiver::class.java).setAction(action).putExtra(Reminders.EXTRA_KEY, key).putExtra(Reminders.EXTRA_MINUTES, minutes).putExtra(Reminders.EXTRA_TITLE, title),
+        Intent(context, ReminderReceiver::class.java).setAction(action).setData(Reminders.keyUri(key)).putExtra(Reminders.EXTRA_KEY, key).putExtra(Reminders.EXTRA_MINUTES, minutes).putExtra(Reminders.EXTRA_TITLE, title),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 }

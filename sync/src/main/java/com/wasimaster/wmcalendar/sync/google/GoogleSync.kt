@@ -10,6 +10,7 @@ import com.wasimaster.wmcalendar.engine.Tasks
 import com.wasimaster.wmcalendar.engine.TimeSpec
 import com.wasimaster.wmcalendar.engine.ics.ImportResult
 import com.wasimaster.wmcalendar.engine.ics.IcsSeries
+import com.wasimaster.wmcalendar.sync.Plain
 import com.wasimaster.wmcalendar.sync.SyncProblem
 import com.wasimaster.wmcalendar.sync.oauth.RestJson
 import kotlinx.serialization.json.JsonArray
@@ -115,6 +116,11 @@ class GoogleApi(private val rest: RestJson) {
         write(rest.call("PATCH", "$cal/calendars/${enc(calendarId)}/events/${enc(id)}", body, etag?.let { mapOf("If-Match" to it) } ?: emptyMap()))
     fun delete(calendarId: String, id: String) = rest.call("DELETE", "$cal/calendars/${enc(calendarId)}/events/${enc(id)}").code.let { it in 200..299 || it == 404 || it == 410 }
     fun event(calendarId: String, id: String) = rest.get("$cal/calendars/${enc(calendarId)}/events/${enc(id)}").body
+
+    /** The ids of the events (not deleted) with iCalUID [uid] in calendar [calendarId]. */
+    fun byUid(calendarId: String, uid: String): List<String> =
+        rest.get("$cal/calendars/${enc(calendarId)}/events?iCalUID=" + enc(uid)).takeIf { it.code in 200..299 }?.body?.get("items")?.jsonArray
+            ?.mapNotNull { (it as? JsonObject)?.takeIf { o -> o.str("status") != "cancelled" }?.str("id") }.orEmpty()
     /** The instance of a series at [original], so one changed occurrence can be written. */
     fun instanceId(calendarId: String, seriesId: String, original: String): String? =
         rest.get("$cal/calendars/${enc(calendarId)}/events/${enc(seriesId)}/instances?originalStart=" + enc(original) + "&showDeleted=true").body
@@ -185,7 +191,9 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
             }
         }
         val full = api.events(calId, null) ?: throw SyncProblem("Google could not list this calendar", SyncProblem.Kind.SERVER)
-        val r = store.replaceContents(c.id, GoogleCodec.series(full.events, c.id, calZone, defaults), "Google calendar “${c.title}”", actor = "sync", localSince = mark)
+        val here = store.exportSeries(listOf(c.id)).associateBy { it.master.uid }
+        val series = GoogleCodec.series(full.events, c.id, calZone, defaults).map { GoogleCodec.carry(it, here[it.uid], zone) }
+        val r = store.replaceContents(c.id, series, "Google calendar “${c.title}”", actor = "sync", localSince = mark)
         store.accountStore.setExtra(accountId, mapOf(key to full.syncToken))
         return r
     }
@@ -216,7 +224,8 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
                 if (ch.str("status") == "cancelled") { overrides = overrides - rid.local; exdates = (exdates + rid).distinct() }
                 else GoogleCodec.item(ch, c.id, calZone, defaults)?.let { overrides = overrides + (rid.local to it.copy(uid = master.uid)); exdates = exdates - rid }
             }
-            upserts += IcsSeries(master.copy(id = 0, exdates = exdates), overrides.values.map { it.copy(id = 0, masterId = null) })
+            val read = IcsSeries(master.copy(id = 0, exdates = exdates), overrides.values.map { it.copy(id = 0, masterId = null) })
+            upserts += GoogleCodec.carry(read, existing?.let { IcsSeries(it.first, it.second) }, zone)
         }
         return store.applyRemote(c.id, upserts, deleted, GoogleCodec.ID, "Google calendar “${c.title}” changed", actor = "sync", localSince = mark)
     }
@@ -261,6 +270,8 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
         val byId = colls.associateBy { it.id }
         var pushed = 0
         val done = HashSet<Long>()
+        // Each task's Google id by UID, for writing a subtask under its parent: read once a round, not once a task.
+        val taskIds by lazy { HashMap(store.tasks(all = true).mapNotNull { t -> t.extra[GoogleCodec.ID]?.let { t.uid to it } }.toMap()) }
         // What was changed here: only those parts of a series are written, so a change made on Google to the rest stays.
         val changed = rows.filter { it.actor != "sync" }.map { it.itemId }.toSet()
         // How far the push got: a failure part way keeps what went up, so it is not sent again over a change made there since.
@@ -271,7 +282,7 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
                 mark = at
                 at = j.id
                 val before = j.before
-                val now = store.itemNow(j.itemId)
+                val now = com.wasimaster.wmcalendar.sync.Moves.backHome(store, before, store.itemNow(j.itemId), GoogleCodec.ID, "google:")
                 // Left one of this account's calendars (deleted or moved away).
                 if (before != null && before.collectionId in byId && (now == null || now.collectionId != before.collectionId)) {
                     val c = byId.getValue(before.collectionId)
@@ -281,7 +292,10 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
                         else if (before.masterId == null) api.delete(c.remoteId!!, gid)
                         else store.itemNow(before.masterId!!)?.let { m ->
                             // One occurrence taken away: the series is written again with it skipped.
-                            if (m.collectionId == before.collectionId) { if (done.add(m.id)) pushed += putSeries(c, m.id, changed) }
+                            if (m.collectionId == before.collectionId) {
+                                if (done.add(m.id)) pushed += putSeries(c, m.id, changed, byId.values)
+                                pushed += restore(c, m, before)
+                            }
                         }
                         pushed++
                     }
@@ -291,7 +305,7 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
                 if (c.readOnly) continue
                 val masterId = now.masterId ?: now.id
                 if (!done.add(masterId)) continue
-                pushed += if (c.source == SourceKind.GOOGLE_TASKS) putTask(c, masterId) else putSeries(c, masterId, changed)
+                pushed += if (c.source == SourceKind.GOOGLE_TASKS) putTask(c, masterId, taskIds) else putSeries(c, masterId, changed, byId.values)
             }
         } catch (e: Exception) {
             if (mark > since) store.accountStore.setExtra(account.id, mapOf(key to mark.toString()))
@@ -301,23 +315,59 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
         return pushed
     }
 
-    private suspend fun putTask(c: Collection, id: Long): Int {
-        val t = store.itemNow(id) ?: return 0
-        val gid = t.extra[GoogleCodec.ID]
-        val parent = t.parentUid?.let { pu -> store.tasks(all = true).firstOrNull { it.uid == pu }?.extra?.get(GoogleCodec.ID) }
-        val w = if (gid == null) api.insertTask(c.remoteId!!, taskJson(t), parent) else api.patchTask(c.remoteId!!, gid, taskJson(t))
-        if (w is GoogleApi.Write.Ok && w.id.isNotEmpty() && w.id != gid) store.annotate(t.id, mapOf(GoogleCodec.ID to w.id))
+    /**
+     * A changed occurrence taken away here (its change undone) while the series still has that
+     * day: Google keeps the instance as it was changed, so it is written back to the series' own fields.
+     */
+    private suspend fun restore(c: Collection, m: Item, gone: Item): Int {
+        val seriesId = m.extra[GoogleCodec.ID] ?: return 0
+        // One that never reached Google as an instance of its own has nothing there to put back.
+        val iid = gone.extra[GoogleCodec.ID]?.takeIf { it != seriesId } ?: return 0
+        val plain = Plain.occurrence(m, gone, store.series(m.id)?.second.orEmpty()) ?: return 0
+        val w = api.patch(c.remoteId!!, iid, GoogleCodec.json(plain, zone, recurringEventId = seriesId), null)
         return if (w is GoogleApi.Write.Ok) 1 else 0
     }
 
-    private suspend fun putSeries(c: Collection, masterId: Long, changed: Set<Long>): Int {
+    private suspend fun putTask(c: Collection, id: Long, taskIds: MutableMap<String, String>): Int {
+        val t = store.itemNow(id) ?: return 0
+        val gid = t.extra[GoogleCodec.ID]
+        val parent = t.parentUid?.let { taskIds[it] }
+        val w = if (gid == null) api.insertTask(c.remoteId!!, taskJson(t), parent) else api.patchTask(c.remoteId!!, gid, taskJson(t))
+        if (w is GoogleApi.Write.Ok && w.id.isNotEmpty() && w.id != gid) {
+            store.annotate(t.id, mapOf(GoogleCodec.ID to w.id))
+            // A subtask written later this round goes under it.
+            taskIds[t.uid] = w.id
+        }
+        return if (w is GoogleApi.Write.Ok) 1 else 0
+    }
+
+    private suspend fun putSeries(c: Collection, masterId: Long, changed: Set<Long>, colls: kotlin.collections.Collection<Collection>): Int {
         val (m, overrides) = store.series(masterId) ?: return 0
         val calId = c.remoteId!!
         var gid = m.extra[GoogleCodec.ID]
         var n = 0
+        // Whether the copy at [id] was deleted on Google. Written over, it would come back with every occurrence deleted
+        // with it still deleted; a new event is written instead.
+        fun dead(id: String) = (api.event(calId, id)?.get("status") as? JsonPrimitive)?.contentOrNull == "cancelled"
+        // Refused as the calendar already has an event with this UID (under an id not known here): that one takes the change.
+        fun adopt(): GoogleApi.Write = api.byUid(calId, m.uid).firstOrNull()?.let { api.patch(calId, it, GoogleCodec.json(m, zone), null) } ?: GoogleApi.Write.Conflict
+        // A new id for each calendar and each copy it replaces, the same when sent again after a lost answer (then
+        // found there alive and written over); one taken by another copy deleted there is passed over for the next.
+        fun anew(): GoogleApi.Write {
+            for (k in 0 until 4) {
+                val id = GoogleCodec.idFor("${m.uid}/$calId/${m.extra[GoogleCodec.ID]}/${clock().toEpochMilli()}/$k")
+                val w = api.insert(calId, GoogleCodec.json(m, zone, newId = id))
+                if (w != GoogleApi.Write.Conflict) return w
+                if (!dead(id)) return api.patch(calId, id, GoogleCodec.json(m, zone), null).let { if (it == GoogleApi.Write.Gone) adopt() else it }
+            }
+            return adopt()
+        }
         val res = if (gid == null) {
             gid = GoogleCodec.idFor(m.uid)
-            api.insert(calId, GoogleCodec.json(m, zone, newId = gid)).let { if (it == GoogleApi.Write.Conflict) api.patch(calId, gid, GoogleCodec.json(m, zone), null) else it }
+            // Already there: this same create, its answer lost, is written over; an old copy deleted there is not.
+            api.insert(calId, GoogleCodec.json(m, zone, newId = gid)).let {
+                if (it != GoogleApi.Write.Conflict) it else if (dead(gid)) anew() else api.patch(calId, gid, GoogleCodec.json(m, zone), null).let { w -> if (w == GoogleApi.Write.Gone) adopt() else w }
+            }
         } else if (m.id !in changed) {
             // Only an occurrence changed: the series as Google has it is left alone.
             GoogleApi.Write.Ok(gid, m.extra[GoogleCodec.ETAG])
@@ -326,16 +376,26 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
             api.patch(calId, gid, GoogleCodec.answer(m, zone), null)
         } else when (val w = api.patch(calId, gid, GoogleCodec.json(m, zone), m.extra[GoogleCodec.ETAG])) {
             // Changed on Google too: the edit made here is written over it.
-            GoogleApi.Write.Conflict -> api.patch(calId, gid, GoogleCodec.json(m, zone), null)
+            GoogleApi.Write.Conflict -> if (!dead(gid)) api.patch(calId, gid, GoogleCodec.json(m, zone), null) else {
+                // Deleted here on Google, or moved to another of the account's calendars: then the change follows it there
+                // (the next read moves it here too), as written back here it would be in both.
+                val moved = colls.filter { it.id != c.id && it.source == SourceKind.GOOGLE && !it.readOnly }
+                    .firstNotNullOfOrNull { o -> api.byUid(o.remoteId ?: return@firstNotNullOfOrNull null, m.uid).firstOrNull()?.let { o.remoteId!! to it } }
+                if (moved != null) return if (api.patch(moved.first, moved.second, GoogleCodec.json(m, zone), null) is GoogleApi.Write.Ok) 1 else 0
+                anew()
+            }
             // Gone from Google meanwhile: written again.
-            GoogleApi.Write.Gone -> api.insert(calId, GoogleCodec.json(m, zone, newId = GoogleCodec.idFor(m.uid + clock().toEpochMilli())))
+            GoogleApi.Write.Gone -> anew()
             else -> w
         }
         if (res is GoogleApi.Write.Ok) {
             val seriesId = res.id.ifEmpty { gid }
             // Written anew: every occurrence goes again, and the ids they had belong to the old event.
             val fresh = seriesId != m.extra[GoogleCodec.ID]
-            if (fresh || m.id in changed) { store.annotate(m.id, mapOf(GoogleCodec.ID to seriesId, GoogleCodec.ETAG to res.etag)); n++ }
+            // A series written anew keeps its old id here until its occurrences have gone too: cut short, the next push
+            // finds it new again (by the same id) and sends them, where with the new id kept it would think them sent.
+            if (fresh || m.id in changed) n++
+            if (!fresh && m.id in changed) store.annotate(m.id, mapOf(GoogleCodec.ID to seriesId, GoogleCodec.ETAG to res.etag))
             for (o in overrides) {
                 if (!fresh && o.id !in changed) continue
                 val rid = o.recurrenceId ?: continue
@@ -349,6 +409,7 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
                 val w = api.patch(calId, iid, if (com.wasimaster.wmcalendar.engine.Invites.isInvite(o, emptySet())) GoogleCodec.answer(o, zone) else GoogleCodec.json(o, zone, recurringEventId = seriesId), null)
                 if (w is GoogleApi.Write.Ok) { store.annotate(o.id, mapOf(GoogleCodec.ID to iid, GoogleCodec.ETAG to w.etag)); n++ }
             }
+            if (fresh) store.annotate(m.id, mapOf(GoogleCodec.ID to seriesId, GoogleCodec.ETAG to res.etag))
         }
         return n
     }

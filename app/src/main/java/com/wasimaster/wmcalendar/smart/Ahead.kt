@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.wasimaster.wmcalendar.BuildConfig
@@ -66,15 +67,30 @@ object Ahead {
         return !BuildConfig.OFFLINE && (p[S.venueWeather] || (p[S.leaveBy] && p[S.placeLookup]))
     }
 
-    /** Asks for a look ahead soon; repeated asks while one waits are folded into it. */
+    /**
+     * Asks for a look ahead soon; repeated asks while one waits are folded into it. Called off the
+     * main thread: it reads WorkManager's state.
+     */
+    @Synchronized
     fun soon(context: Context) {
         if (!wanted(context)) return
         val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            "ahead", ExistingWorkPolicy.KEEP,
+        val wm = WorkManager.getInstance(context)
+        val states = runCatching { wm.getWorkInfosForUniqueWork("ahead").get(5, TimeUnit.SECONDS).map { it.state } }.getOrDefault(emptyList())
+        wm.enqueueUniqueWork(
+            "ahead", policy(states),
             OneTimeWorkRequestBuilder<AheadWorker>().setInitialDelay(20, TimeUnit.SECONDS).setConstraints(net).build(),
         )
     }
+
+    /**
+     * KEEP alone missed a change made while a look was running (it had read the events already)
+     * until the next ask. So a running look gets one more after it; one already waiting, to run
+     * or after a running one, takes every later ask in, and repeated asks never chain more.
+     */
+    internal fun policy(states: List<WorkInfo.State>): ExistingWorkPolicy =
+        if (WorkInfo.State.RUNNING in states && states.none { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED }) ExistingWorkPolicy.APPEND_OR_REPLACE
+        else ExistingWorkPolicy.KEEP
 
     /** The next two days' timed events that have a place. */
     fun upcoming(context: Context, zone: ZoneId = ZoneId.systemDefault()): List<Instance> {
@@ -160,7 +176,8 @@ object Ahead {
 
 class AheadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        Ahead.run(applicationContext)
+        // A failure would fail the look queued after this one (APPEND) with it.
+        runCatching { Ahead.run(applicationContext) }.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
         return Result.success()
     }
 }

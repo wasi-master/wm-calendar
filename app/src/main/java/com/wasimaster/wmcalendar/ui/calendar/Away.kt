@@ -36,6 +36,7 @@ import com.wasimaster.wmcalendar.settings.Looks
 import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.ui.LocalHost
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
@@ -54,17 +55,25 @@ private fun actorName(context: android.content.Context, actor: String): String =
  * One line at the top: what syncs, imports and invitations changed since the person last
  * looked. Tapping it lists the changes; Seen puts the line away until something else changes.
  */
+/** The time in a stored "time" or "time:journal id" seen value. */
+private fun seenAt(stored: String): Long? = stored.substringBefore(':').toLongOrNull()
+
 @Composable
 fun AwayStrip(onOpen: (Instance) -> Unit) {
     val host = LocalHost.current
     val p = host.prefs
     if (!p[S.awayStrip]) return
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // "time:journal id". The id decides what is new when there is one: the clock can go back.
+    fun markSeen() = scope.launch { p[S.awaySeen] = withContext(Dispatchers.IO) { "${System.currentTimeMillis()}:${host.store.changesMark()}" } }
     // A first run starts the clock: everything before it is not news.
-    androidx.compose.runtime.LaunchedEffect(Unit) { if (p[S.awaySeen].toLongOrNull() == null) p[S.awaySeen] = System.currentTimeMillis().toString() }
-    val seen = p[S.awaySeen].toLongOrNull() ?: return
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (seenAt(p[S.awaySeen]) == null) markSeen() }
+    val stored = p[S.awaySeen]
+    val seen = seenAt(stored) ?: return
+    val mark = stored.substringAfter(':', "").toLongOrNull()
     val changed = host.store.changes.collectAsState().value
-    val list by produceState(emptyList<Changes.Change>(), seen, changed) {
-        value = withContext(Dispatchers.IO) { Changes.summarize(host.store.changesSince(Instant.ofEpochMilli(seen))) }
+    val list by produceState(emptyList<Changes.Change>(), stored, changed) {
+        value = withContext(Dispatchers.IO) { Changes.summarize(host.store.changesSince(Instant.ofEpochMilli(seen), afterMark = mark)) }
     }
     if (list.isEmpty()) return
     var open by remember { mutableStateOf(false) }
@@ -83,7 +92,7 @@ fun AwayStrip(onOpen: (Instance) -> Unit) {
                 Modifier.weight(1f).padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            TextButton(onClick = { p[S.awaySeen] = System.currentTimeMillis().toString() }) { Text(stringResource(R.string.away_seen)) }
+            TextButton(onClick = { markSeen() }) { Text(stringResource(R.string.away_seen)) }
         }
     }
     if (open) AwayDialog(list, onOpen = { c ->
@@ -92,10 +101,16 @@ fun AwayStrip(onOpen: (Instance) -> Unit) {
         val zone = host.zone
         val day = item.start.localIn(zone).toLocalDate()
         val master = item.masterId ?: item.id
-        host.store.queryInstances(DayRange.of(day), zone).firstOrNull { it.itemId == item.id || (it.masterId == master && it.startLocal == item.start.localIn(zone)) }?.let(onOpen)
+        // Found off the main thread: expanding a day's series is database work.
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                host.store.queryInstances(DayRange.of(day), zone).firstOrNull { it.itemId == item.id || (it.masterId == master && it.startLocal == item.start.localIn(zone)) }
+            }
+            found?.let(onOpen)
+        }
     }, onSeen = {
         open = false
-        p[S.awaySeen] = System.currentTimeMillis().toString()
+        markSeen()
     }, onDismiss = { open = false })
 }
 

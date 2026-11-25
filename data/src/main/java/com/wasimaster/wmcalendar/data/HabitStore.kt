@@ -78,7 +78,11 @@ class HabitStore(private val sql: Sql) {
         val before = _log.value[habit]?.get(day) ?: 0
         if (count <= 0) sql.exec("DELETE FROM habit_log WHERE habit_id = ? AND day = ?", habit, day.toString())
         else sql.exec("INSERT OR REPLACE INTO habit_log(habit_id, day, count) VALUES(?, ?, ?)", habit, day.toString(), count)
-        reload()
+        // Only this habit's days change: re-reading years of every habit's check-ins made each tap slower.
+        val days = _log.value[habit].orEmpty().toMutableMap()
+        if (count <= 0) days.remove(day) else days[day] = count
+        // As [reload] reads it: a habit with no check-ins has no entry.
+        _log.value = if (days.isEmpty()) _log.value - habit else _log.value + (habit to days)
         return before
     }
 

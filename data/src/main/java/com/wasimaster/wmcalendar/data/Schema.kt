@@ -2,7 +2,13 @@ package com.wasimaster.wmcalendar.data
 
 /** The store's tables. Every version's steps are kept, so any old database climbs to the newest. */
 object Schema {
-    const val VERSION = 4
+    const val VERSION = 5
+
+    /**
+     * Index rows longer than this (a series held as one row, a trip of weeks) are kept apart, so a
+     * window reads the rest from a slice of the index bounded on both sides, not from the year dot.
+     */
+    const val SHORT_SPAN = 10L * 86_400_000
 
     private val V1 = listOf(
         """CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)""",
@@ -71,7 +77,19 @@ object Schema {
             icon TEXT, yearly INTEGER NOT NULL DEFAULT 0, item_uid TEXT, ord INTEGER NOT NULL DEFAULT 0, on_widget INTEGER NOT NULL DEFAULT 1)""",
     )
 
-    val steps: List<List<String>> = listOf(V1, V2, V3, V4)
+    // Scale: a UID looked up alone (every imported or synced series) was a full scan, so a big
+    // import was quadratic; a window read the index from its first row; a task list read every
+    // item; "while you were away" read the whole journal.
+    private val V5 = listOf(
+        """CREATE INDEX IF NOT EXISTS item_uid ON item(uid)""",
+        """CREATE INDEX IF NOT EXISTS item_task ON item(master_id) WHERE type = 'TASK'""",
+        """DROP INDEX IF EXISTS instance_t0""",
+        """CREATE INDEX IF NOT EXISTS instance_span ON instance(timed, t0, t1, master_id)""",
+        """CREATE INDEX IF NOT EXISTS instance_long ON instance(timed, t0, t1, master_id) WHERE t1 - t0 > $SHORT_SPAN""",
+        """CREATE INDEX IF NOT EXISTS journal_ts ON journal(ts)""",
+    )
+
+    val steps: List<List<String>> = listOf(V1, V2, V3, V4, V5)
 
     /** Brings [sql] up to [VERSION], one version at a time. */
     fun migrate(sql: Sql) {

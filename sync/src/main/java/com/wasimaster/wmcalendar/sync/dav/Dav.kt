@@ -37,7 +37,7 @@ class Dav(private val http: DavHttp) {
         return when (r.code) {
             in 200..299 -> PutResult.Ok(r.header("ETag"))
             412 -> PutResult.Conflict
-            else -> throw problem(r.code, url)
+            else -> throw problem(r, url)
         }
     }
 
@@ -51,13 +51,13 @@ class Dav(private val http: DavHttp) {
         return when (r.code) {
             in 200..299, 404, 410 -> true
             412 -> false
-            else -> throw problem(r.code, url)
+            else -> throw problem(r, url)
         }
     }
 
     fun get(url: String): Pair<String, String?> {
         val r = http.request("GET", url, emptyMap(), null, null)
-        if (r.code !in 200..299) throw problem(r.code, url)
+        if (r.code !in 200..299) throw problem(r, url)
         return String(r.body ?: ByteArray(0)) to r.header("ETag")
     }
 
@@ -66,16 +66,16 @@ class Dav(private val http: DavHttp) {
 
     private fun call(method: String, url: String, headers: Map<String, String>, xml: String): ByteArray {
         val r = http.request(method, url, headers, xml.toByteArray(), "application/xml; charset=utf-8")
-        if (r.code != 207 && r.code !in 200..299) throw problem(r.code, url)
+        if (r.code != 207 && r.code !in 200..299) throw problem(r, url)
         return r.body ?: ByteArray(0)
     }
 
-    private fun problem(code: Int, url: String) = when (code) {
-        401 -> SyncProblem("The server did not accept the user name or password", SyncProblem.Kind.AUTH)
-        403 -> SyncProblem("The server refused this ($code)", SyncProblem.Kind.AUTH)
-        404, 410 -> SyncProblem("Nothing at $url ($code)", SyncProblem.Kind.NOT_FOUND)
-        507 -> SyncProblem("The server is out of space", SyncProblem.Kind.SERVER)
-        else -> SyncProblem("The server answered $code", SyncProblem.Kind.SERVER)
+    private fun problem(r: com.wasimaster.wmcalendar.sync.HttpResponse, url: String) = when (val code = r.code) {
+        401 -> SyncProblem("The server did not accept the user name or password", SyncProblem.Kind.AUTH, code = code)
+        403 -> SyncProblem("The server refused this ($code)", SyncProblem.Kind.AUTH, code = code)
+        404, 410 -> SyncProblem("Nothing at $url ($code)", SyncProblem.Kind.NOT_FOUND, code = code)
+        507 -> SyncProblem("The server is out of space", SyncProblem.Kind.SERVER, code = code)
+        else -> SyncProblem("The server answered $code", SyncProblem.Kind.SERVER, com.wasimaster.wmcalendar.sync.IcsSubscriptions.retryAfterOf(r), code)
     }
 
     private fun multistatus(bytes: ByteArray, base: String): Multistatus {

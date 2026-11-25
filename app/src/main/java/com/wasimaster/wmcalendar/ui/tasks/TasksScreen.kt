@@ -42,7 +42,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +58,7 @@ import com.wasimaster.wmcalendar.engine.Status
 import com.wasimaster.wmcalendar.engine.Tasks
 import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.ui.LocalHost
+import com.wasimaster.wmcalendar.ui.common.orNull
 import com.wasimaster.wmkeyboard.core.icons.symbols.automirrored.outlined.ArrowBack
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ChevronRight
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Dashboard
@@ -66,7 +66,6 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ExpandLess
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ExpandMore
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Schedule
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewAgenda
-import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
 
@@ -80,11 +79,11 @@ fun TasksScreen(onBack: () -> Unit, open: (String) -> Unit) {
     val host = LocalHost.current
     val p = host.prefs
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val colls by host.store.collections.collectAsState()
     val all by remember { host.store.tasksFlow() }.collectAsState(initial = emptyList())
     val today = host.today
-    var sheet by remember { mutableStateOf<TaskTarget?>(null) }
+    // Saved, so the sheet open on a task, and what was typed on it, come back after a rotation.
+    var sheet by rememberSaveable(stateSaver = TaskTargetSaver.orNull()) { mutableStateOf<TaskTarget?>(null) }
     var menuFor by remember { mutableStateOf<Item?>(null) }
     var board by rememberSaveable { mutableStateOf(p[S.taskBoard]) }
     var showDone by rememberSaveable { mutableStateOf(false) }
@@ -119,10 +118,11 @@ fun TasksScreen(onBack: () -> Unit, open: (String) -> Unit) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             QuickAdd(onAdd = { title, day, priority ->
-                scope.launch {
-                    val list = TaskLists.target(host, listFilter)
-                    val (_, token) = host.store.create(Tasks.new(list, title, day, today = today, priority = priority), "you")
-                    host.offerUndo(token)
+                // Through change(): a refused write is said rather than ending the app.
+                val filter = listFilter
+                host.change {
+                    val list = TaskLists.target(host, filter)
+                    host.store.create(Tasks.new(list, title, day, today = today, priority = priority), "you").second
                 }
             })
             val lists = TaskLists.writable(colls) + colls.filter { it.holdsTasks && it.readOnly }

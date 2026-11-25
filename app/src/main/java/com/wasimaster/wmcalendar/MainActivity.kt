@@ -41,7 +41,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) takeSafely(intent)
+        // Reopened from Recents after Back closed it (Android 11 and older finish the root activity
+        // on Back), the activity gets the intent it first came with: the file it imported, the event
+        // another app added or the reminder tapped would all come again. Only a new intent counts.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) takeSafely(intent)
         setContent { AppRoot() }
     }
 

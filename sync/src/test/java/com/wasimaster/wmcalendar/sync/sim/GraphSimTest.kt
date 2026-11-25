@@ -70,6 +70,48 @@ class SimGraph(private val rnd: Random) : DavHttp, SimServer {
     private fun bump(cal: String, id: String) {
         val e = cals[cal]!![id] ?: return
         cals[cal]!![id] = JsonObject(e + ("changeKey" to JsonPrimitive("ck${++version}")))
+        touched[id] = ++tick
+    }
+
+    /** When each event (or one of a series' occurrences) last changed, and events deleted, for calendarView/delta. */
+    private var tick = 0
+    private val touched = HashMap<String, Int>()
+    private val gone = HashMap<String, Pair<String, Int>>()
+    /** Whether a changed or deleted occurrence also changes its series' own row (changeKey): Outlook does not always. */
+    var bumpsMaster: (Random) -> Boolean = { it.nextBoolean() }
+
+    /** One of series [mid]'s occurrences changed or went. */
+    private fun occurrenceChanged(cal: String, mid: String) {
+        touched[mid] = ++tick
+        if (bumpsMaster(rnd)) bump(cal, mid)
+    }
+
+    /** me/calendars/{cal}/calendarView/delta: what changed in [from, to) since tick [since] (everything when -1), paged, then a deltaLink. */
+    private fun delta(cal: String, url: String): HttpResponse {
+        val q = (URI(url).rawQuery ?: "").split("&").filter { "=" in it }.associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), "UTF-8") }
+        val (since, from, to) = q["\$deltatoken"]?.split("_")?.let { Triple(it[0].toInt(), LocalDate.parse(it[1]), LocalDate.parse(it[2])) }
+            ?: Triple(-1, LocalDate.parse(q["startDateTime"]!!.take(10)), LocalDate.parse(q["endDateTime"]!!.take(10)))
+        val events = cals[cal] ?: return error(404, "ErrorItemNotFound")
+        val items = ArrayList<JsonObject>()
+        for ((id, e) in events) {
+            if ((touched[id] ?: 0) <= since) continue
+            if (e.str("type") == "seriesMaster") {
+                items += instances(id, from, to)
+                // Its deleted occurrences, as removed.
+                for (t in cancelled[id].orEmpty()) if (t.toLocalDate() in from..to) items += buildJsonObject { put("id", instanceId(id, t)); put("@removed", buildJsonObject { put("reason", "deleted") }) }
+            }
+            else if (start(e).toLocalDate() in from..to) items += e
+        }
+        for ((id, at) in gone) if (at.first == cal && at.second > since) items += buildJsonObject { put("id", id); put("@removed", buildJsonObject { put("reason", "deleted") }) }
+        val now = q["t"]?.toInt() ?: tick
+        val skip = q["\$skiptoken"]?.toInt() ?: 0
+        val end = minOf(items.size, skip + 4)
+        val token = "${since}_${from}_$to"
+        return reply(200, buildJsonObject {
+            put("value", JsonArray(items.subList(skip, end)))
+            if (end < items.size) put("@odata.nextLink", "$base/me/calendars/$cal/calendarView/delta?\$deltatoken=$token&\$skiptoken=$end&t=$now")
+            else put("@odata.deltaLink", "$base/me/calendars/$cal/calendarView/delta?\$deltatoken=${now}_${from}_$to")
+        })
     }
 
     private fun utc(t: LocalDateTime) = t.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")) + ".0000000"
@@ -118,7 +160,13 @@ class SimGraph(private val rnd: Random) : DavHttp, SimServer {
         return mid to t
     }
 
+    /** Every request, for tests that count what a round asked for. */
+    val log = ArrayList<String>()
+    /** Run as a calendar's events are listed: for a change made here while a pull is under way. */
+    var onList: (() -> Unit)? = null
+
     override fun request(method: String, url: String, headers: Map<String, String>, body: ByteArray?, contentType: String?): HttpResponse {
+        log += "$method $url"
         failOn?.let { if (it(method, url)) throw SyncProblem("No connection", SyncProblem.Kind.NETWORK) }
         loseAnswerOn?.let { if (it(method, url)) { handle(method, url, headers, body); throw SyncProblem("Connection reset", SyncProblem.Kind.NETWORK) } }
         val token = url.startsWith("https://login.microsoftonline.com/")
@@ -158,8 +206,16 @@ class SimGraph(private val rnd: Random) : DavHttp, SimServer {
         val parts = u.rawPath.removePrefix("/v1.0/").split("/").map { URLDecoder.decode(it, "UTF-8") }
         val json = body?.let { Json.parseToJsonElement(String(it)).jsonObject }
         return when {
+            // me/calendars/{cal}/calendarView/delta
+            method == "GET" && parts.size == 5 && parts[3] == "calendarView" && parts[4] == "delta" -> delta(parts[2], url)
             // me/calendars/{cal}/events
-            method == "GET" && parts.size == 4 && parts[1] == "calendars" -> page(cals[parts[2]]?.values?.toList() ?: return error(404, "ErrorItemNotFound"), url, 3)
+            // me/calendars/{cal}/events?$filter=iCalUId eq '...'
+            method == "GET" && parts.size == 4 && parts[1] == "calendars" && "\$filter=" in (u.rawQuery ?: "") -> {
+                val q = URLDecoder.decode((u.rawQuery ?: "").substringAfter("\$filter=").substringBefore("&"), "UTF-8")
+                val uid = Regex("iCalUId eq '(.*)'").find(q)!!.groupValues[1].replace("''", "'")
+                page(cals[parts[2]]?.values?.filter { it.str("iCalUId") == uid } ?: return error(404, "ErrorItemNotFound"), url, 3)
+            }
+            method == "GET" && parts.size == 4 && parts[1] == "calendars" -> onList?.invoke().let { page(cals[parts[2]]?.values?.toList() ?: return error(404, "ErrorItemNotFound"), url, 3) }
             // me/events?$filter=iCalUId eq '...'
             method == "GET" && parts.size == 2 && parts[1] == "events" -> {
                 val q = URLDecoder.decode((u.rawQuery ?: "").substringAfter("\$filter=").substringBefore("&"), "UTF-8")
@@ -197,7 +253,7 @@ class SimGraph(private val rnd: Random) : DavHttp, SimServer {
                 val cur = exceptions[mid]?.get(t) ?: instances(mid, t.toLocalDate(), t.toLocalDate().plusDays(1)).first { it.str("id") == id }
                 val e = merged(cur, JsonObject(json!! - "recurrence")) + ("type" to JsonPrimitive("exception"))
                 exceptions.getOrPut(mid) { LinkedHashMap() }[t] = JsonObject(e)
-                bump(calOf(mid)!!, mid)
+                occurrenceChanged(calOf(mid)!!, mid)
                 reply(200, JsonObject(e))
             }
             method == "DELETE" && parts.size == 3 && parts[1] == "events" -> {
@@ -214,12 +270,19 @@ class SimGraph(private val rnd: Random) : DavHttp, SimServer {
 
     fun remove(cal: String, id: String) {
         cals[cal]!!.remove(id); exceptions.remove(id); cancelled.remove(id)
+        touched.remove(id); gone[id] = cal to ++tick
     }
 
     fun cancel(mid: String, t: LocalDateTime) {
         exceptions[mid]?.remove(t)
         cancelled.getOrPut(mid) { HashSet() } += t
-        bump(calOf(mid)!!, mid)
+        occurrenceChanged(calOf(mid)!!, mid)
+    }
+
+    /** Occurrence [t] of series [mid] changed on Outlook, as another device would. */
+    fun except(mid: String, t: LocalDateTime, e: JsonObject) {
+        exceptions.getOrPut(mid) { LinkedHashMap() }[t] = e
+        occurrenceChanged(calOf(mid)!!, mid)
     }
 
     private fun timed(day: LocalDate, h: Int) = buildJsonObject { put("dateTime", utc(day.atTime(h, 0).atZone(Sim.zone).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime())); put("timeZone", "UTC") }
@@ -253,10 +316,7 @@ class SimGraph(private val rnd: Random) : DavHttp, SimServer {
                 val i = occ[rnd.nextInt(occ.size)]
                 val t = LocalDateTime.parse(i.str("originalStart")!!.take(19))
                 if (rnd.nextInt(3) == 0) cancel(mid, t)
-                else {
-                    exceptions.getOrPut(mid) { LinkedHashMap() }[t] = JsonObject(i + mapOf("type" to JsonPrimitive("exception"), "subject" to JsonPrimitive(Sim.base(m.str("subject")!!) + " p$n")))
-                    bump(cal, mid)
-                }
+                else except(mid, t, JsonObject(i + mapOf("type" to JsonPrimitive("exception"), "subject" to JsonPrimitive(Sim.base(m.str("subject")!!) + " p$n"))))
             }
             8 -> pick?.takeIf { it.str("type") == "singleInstance" }?.let { e ->
                 // Moved to the other calendar: Outlook gives it a new id there.
@@ -267,6 +327,15 @@ class SimGraph(private val rnd: Random) : DavHttp, SimServer {
                 bump(other, id)
             }
         }
+    }
+
+    /** Calendar [cal]'s series as the app reads them: each master with its exceptions and its deleted days. */
+    fun series(cal: String): List<IcsSeries> = cals[cal]!!.values.mapNotNull { e ->
+        val m = reader.item(e, 0) ?: return@mapNotNull null
+        val id = e.str("id")!!
+        val z = (m.start as? TimeSpec.Zoned)?.zone ?: Sim.zone
+        val skipped = cancelled[id].orEmpty().map { if (m.isAllDay) TimeSpec.AllDay(it.toLocalDate()) else TimeSpec.Zoned(it.atZone(ZoneOffset.UTC).withZoneSameInstant(z).toLocalDateTime(), z) }
+        IcsSeries(m.copy(exdates = skipped), exceptions[id].orEmpty().values.mapNotNull { x -> reader.item(x, 0)?.copy(uid = m.uid) })
     }
 
     override fun view(): View {

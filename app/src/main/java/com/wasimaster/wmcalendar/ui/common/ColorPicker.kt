@@ -23,6 +23,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,7 +94,17 @@ private fun HueShade(selected: Int, onPick: (Int) -> Unit) {
     val hsv = remember(selected) { FloatArray(3).also { android.graphics.Color.colorToHSV(selected, it) } }
     var hue by remember { mutableFloatStateOf(hsv[0]) }
     // One slider from pale to deep: saturation rises, then value falls.
-    var shade by remember { mutableFloatStateOf(if (hsv[1] < 1f) hsv[1] / 2f else 0.5f + (1f - hsv[2]) / 1.2f) }
+    var shade by remember { mutableFloatStateOf(shadeOf(hsv)) }
+    // The colour these sliders last gave. Any other one came from outside (a swatch tapped
+    // while this is open) and the sliders move to it; their own is left alone, since read
+    // back through a whole-number colour it would nudge the thumbs under the finger.
+    var given by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(selected) {
+        if (selected != given) {
+            hue = hsv[0]
+            shade = shadeOf(hsv)
+        }
+    }
     fun colour(h: Float, s: Float): Int {
         val sat = if (s <= 0.5f) s * 2f else 1f
         val v = if (s <= 0.5f) 1f else 1f - (s - 0.5f) * 1.2f
@@ -105,11 +116,14 @@ private fun HueShade(selected: Int, onPick: (Int) -> Unit) {
             Text(stringResource(R.string.color_custom), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelLarge)
         }
         Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(10.dp).clip(RoundedCornerShape(5.dp)).background(Brush.horizontalGradient((0..6).map { Color.hsv(it * 60f % 360f, 0.8f, 0.9f) })))
-        Slider(hue, { hue = it; onPick(colour(hue, shade)) }, valueRange = 0f..359f, colors = SliderDefaults.colors(thumbColor = Color.hsv(hue, 0.8f, 0.9f)))
+        Slider(hue, { hue = it; colour(hue, shade).let { c -> given = c; onPick(c) } }, valueRange = 0f..359f, colors = SliderDefaults.colors(thumbColor = Color.hsv(hue, 0.8f, 0.9f)))
         Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Brush.horizontalGradient((0..4).map { Color(colour(hue, it / 4f)) })))
-        Slider(shade, { shade = it; onPick(colour(hue, shade)) }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = Color(colour(hue, shade))))
+        Slider(shade, { shade = it; colour(hue, shade).let { c -> given = c; onPick(c) } }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = Color(colour(hue, shade))))
     }
 }
+
+/** Where on the pale-to-deep slider a colour of this hue, saturation and value sits. */
+internal fun shadeOf(hsv: FloatArray): Float = if (hsv[1] < 1f) hsv[1] / 2f else 0.5f + (1f - hsv[2]) / 1.2f
 
 /** Opaque ARGB of a Compose colour. */
 fun Color.argb(): Int = toArgb() or (0xFF shl 24)

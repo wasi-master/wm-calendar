@@ -53,7 +53,8 @@ class ReminderLedger(private val sql: Sql, private val store: CalendarStore, pri
         sql.query("SELECT rkey FROM reminder WHERE state IN ('PENDING', 'ARMED') AND fire_at >= ?", from.toEpochMilli()) { it.string(0)!! }
             .filter { it !in keys }.forEach { sql.exec("DELETE FROM reminder WHERE rkey = ?", it) }
         // A snoozed reminder of an event since deleted must not ring again.
-        sql.exec("DELETE FROM reminder WHERE state = 'SNOOZED' AND item_id NOT IN (SELECT id FROM item WHERE deleted = 0)")
+        // Looked up by id for each snoozed one: "NOT IN (SELECT id FROM item)" read every event at every re-arm.
+        sql.exec("DELETE FROM reminder WHERE state = 'SNOOZED' AND NOT EXISTS (SELECT 1 FROM item WHERE item.id = reminder.item_id AND item.deleted = 0)")
         for (a in plan) {
             // No UPSERT: Android 8's SQLite is older than it.
             sql.exec("INSERT OR IGNORE INTO reminder(rkey, item_id, fire_at, state, title) VALUES(?, ?, ?, 'PENDING', ?)", a.key, a.itemId, a.fireAt.toEpochMilli(), a.title)

@@ -155,14 +155,16 @@ object SignIn {
                         c.soTimeout = READ_MS
                         val path = requestTarget(c.getInputStream()) ?: return@runCatching false
                         val ours = deliver(context, "http://127.0.0.1$path")
-                        val page = if (ours) "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><body style='font:18px sans-serif;padding:32px'>Signed in. You can go back to WM Calendar.</body>" else ""
+                        val page = if (ours) "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><body style='font:18px sans-serif;padding:32px'>Signed in. <a href='intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=${context.packageName};end'>Back to WM Calendar</a></body>" else ""
                         val status = if (ours) "200 OK" else "404 Not Found"
                         c.getOutputStream().write(("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.toByteArray().size}\r\nConnection: close\r\n\r\n$page").toByteArray())
                         ours
                     }.getOrDefault(false)
                 }
                 if (taken) {
-                    // Bring the app back over the browser.
+                    // Bring the app back over the browser. Android 10+ blocks this from the background
+                    // unless the app is in front anyway, so the page also has a link back: a tap on it is
+                    // the person's own, which Android lets through.
                     runCatching { context.startActivity(Intent(context, com.wasimaster.wmcalendar.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
                     break
                 }

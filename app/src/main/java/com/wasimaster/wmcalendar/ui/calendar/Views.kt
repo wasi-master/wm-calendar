@@ -90,6 +90,7 @@ import com.wasimaster.wmkeyboard.core.tools.AltCalendar
 import com.wasimaster.wmkeyboard.core.tools.AltCalendars
 import com.wasimaster.wmkeyboard.core.tools.MoonPhase
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.LocalDate
@@ -113,7 +114,7 @@ fun rememberMarks(range: DayRange): (LocalDate) -> DayMarks? {
     val weatherOn = p[S.weather]
     val fahrenheit = p[S.weatherUnit] == "F"
     val forecast by com.wasimaster.wmcalendar.weather.Weather.days.collectAsState()
-    val holidays by androidx.compose.runtime.produceState(emptySet<LocalDate>(), range, p[S.holidayDots], host.store.collections.collectAsState().value) {
+    val holidays by androidx.compose.runtime.produceState(emptySet<LocalDate>(), range, zone, p[S.holidayDots], host.store.collections.collectAsState().value) {
         value = if (!p[S.holidayDots]) emptySet() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.holidayDays(range, zone) }
     }
     return remember(range, alt, adjust, moon, zone, forecast, weatherOn, fahrenheit, holidays) {
@@ -327,7 +328,7 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
             val token = host.store.edit(change.instance.masterId, change.instance.key.occurrence, change.edited, scope_)
             if (after == null || after.second.isZero) host.offerUndo(token)
             else host.offer(context.getString(R.string.ripple_offer, after.first.size), context.getString(R.string.ripple_move)) {
-                host.store.shiftAll(after.first.map { it.masterId to it.key.occurrence }, after.second, context.getString(R.string.ripple_label, after.first.size))
+                host.store.shiftAll(after.first.map { it.masterId to it.key.occurrence }, after.second, context.getQuantityString(R.plurals.ripple_label, after.first.size, after.first.size))
             }
         }
     }
@@ -338,7 +339,7 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
             val master = host.store.item(i.masterId) ?: return@launch
             // The editor works on the occurrence: the item's fields at this occurrence's times.
             val occStart = if (item.isOverride) item.start else master.start.withLocal(i.key.occurrence)
-            val base = if (item.isOverride) item else master.copy(start = occStart, end = occStart.plus(master.duration))
+            val base = if (item.isOverride) item else master.copy(start = occStart, end = endAfter(occStart, master.duration, master.end))
             val change = PendingChange(i, edited(base))
             if (master.isRecurring) pending = change else apply(change, EditScope.ALL)
         }
@@ -367,7 +368,7 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
     fun ripple(i: Instance, day: LocalDate, startMin: Int, chain: List<Instance>) {
         val by = Duration.between(i.startLocal, day.atStartOfDay().plusMinutes(startMin.toLong()))
         scope.launch {
-            host.store.shiftAll((listOf(i) + chain).map { it.masterId to it.key.occurrence }, by, context.getString(R.string.ripple_label, chain.size + 1))?.let(host::offerUndo)
+            host.store.shiftAll((listOf(i) + chain).map { it.masterId to it.key.occurrence }, by, context.getQuantityString(R.plurals.ripple_label, chain.size + 1, chain.size + 1))?.let(host::offerUndo)
         }
     }
 
@@ -408,13 +409,14 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
                     val newStart = day.atStartOfDay().plusMinutes(startMin.toLong())
                     val length = if (item.isAllDay) Duration.ofMinutes(p[S.defaultLength].toLong()) else item.duration
                     val start = if (item.isAllDay) TimeSpec.Zoned(newStart, host.zone) else item.start.withLocal(newStart.let { local -> toSeriesWall(item.start, local, host.zone) })
-                    item.copy(start = start, end = start.plus(length))
+                    item.copy(start = start, end = if (item.isAllDay) start.plus(length) else endAfter(start, length, item.end))
                 }
             }
         },
         onResize = { i, day, endMin ->
             propose(i) { item ->
-                val end = toSeriesWall(item.start, day.atStartOfDay().plusMinutes(endMin.toLong()), host.zone)
+                // In the end's own clock: a flight that lands in another zone must not end at that wall time in the zone it left from.
+                val end = toSeriesWall(item.end, day.atStartOfDay().plusMinutes(endMin.toLong()), host.zone)
                 item.copy(end = item.end.withLocal(end))
             }
         },
@@ -464,6 +466,15 @@ private fun MoreDialog(day: LocalDate, list: List<Instance>, style: GridStyle, o
 fun toSeriesWall(spec: TimeSpec, local: LocalDateTime, viewZone: java.time.ZoneId): LocalDateTime =
     if (spec is TimeSpec.Zoned && spec.zone != viewZone) local.atZone(viewZone).withZoneSameInstant(spec.zone).toLocalDateTime() else local
 
+/**
+ * An end [length] after [start], kept in the clock [end] was in: a flight moved or resized still
+ * lands in its own zone. Lengths across two zones are real time, as [Item.duration] gives them.
+ */
+fun endAfter(start: TimeSpec, length: Duration, end: TimeSpec): TimeSpec =
+    if (start is TimeSpec.Zoned && end is TimeSpec.Zoned && start.zone != end.zone) {
+        TimeSpec.Zoned(LocalDateTime.ofInstant(start.instant(start.zone).plus(length), end.zone), end.zone)
+    } else start.plus(length)
+
 /** The schedule: day by day, from a little before [anchor] to months ahead. */
 @Composable
 fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (YearMonth) -> Unit) {
@@ -474,10 +485,12 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
     // A short first load, so the schedule is there quickly (and can answer a morph); then the months around it.
     var range by remember { mutableStateOf(DayRange(anchor.minusDays(3), anchor.plusDays(45))) }
     val past = LocalPast.current
-    val list by remember(range, host.zone, past) { instancesOf(host, range, past) }.collectAsState(initial = remember(range, host.zone, past) { peekInstances(host, range, past) })
+    // Which range the rows now on screen were loaded for: the range is only grown again once they have caught up with it.
+    var loadedFor by remember { mutableStateOf<DayRange?>(null) }
+    val list by remember(range, host.zone, past) { instancesOf(host, range, past).onEach { loadedFor = range } }.collectAsState(initial = remember(range, host.zone, past) { peekInstances(host, range, past) })
     val days = remember(list, p[S.agendaEmpty]) {
         val byDay = sortedMapOf<LocalDate, MutableList<Instance>>()
-        list.orEmpty().forEach { i -> for (d in i.days) if (d in range) byDay.getOrPut(d) { ArrayList() } += i }
+        list.orEmpty().forEach { i -> com.wasimaster.wmcalendar.ui.grids.daysWithin(i, range.first, range.last)?.forEach { d -> byDay.getOrPut(d) { ArrayList() } += i } }
         if (p[S.agendaEmpty]) range.forEach { byDay.getOrPut(it) { ArrayList() } }
         // Today always has a row, so there is somewhere to say where now is.
         if (list != null && host.today in range) byDay.getOrPut(host.today) { ArrayList() }
@@ -515,11 +528,12 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
     }
     // Further ahead only when a scroll nears the end. Asked again on every load, a schedule with few events (fewer
     // rows than the margin) would grow its range and load again without end, ever further into the future.
+    // Grown once per load: every scroll step before the longer load arrives would add another 90 days, and load all of them again.
     val rowsNow by androidx.compose.runtime.rememberUpdatedState(rows)
     LaunchedEffect(listState) {
         snapshotFlow { listState.firstVisibleItemIndex }.collect { idx ->
             val rs = rowsNow
-            if (idx > rs.size - 15 && rs.isNotEmpty()) range = DayRange(range.first, range.last.plusDays(90))
+            if (idx > rs.size - 15 && rs.isNotEmpty() && loadedFor == range) range = DayRange(range.first, range.last.plusDays(90))
         }
     }
     if (list != null && days.isEmpty()) {
@@ -558,7 +572,7 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
             val d = row.day
             val items = row.items
             if (items == null) {
-                item(key = "m${row.month}") {
+                item(key = "m${row.month}", contentType = "month") {
                     Text(
                         monthTitle(row.month, host.today),
                         Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 22.dp, bottom = 4.dp),
@@ -567,7 +581,7 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
                 }
                 continue
             }
-            item(key = "d$d") {
+            item(key = "d$d", contentType = "day") {
                 // A day that gains or loses events moves its neighbours along rather than jumping.
                 Row(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null).fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
                     val isToday = d == host.today
@@ -703,7 +717,8 @@ fun YearView(year: Int, onPickMonth: (YearMonth) -> Unit) {
     val context = LocalContext.current
     val style = Looks.grid(context, host.prefs)
     val range = DayRange(LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31))
-    val digests by remember(range, host.zone) { host.store.digests(range, host.zone) }.collectAsState(initial = emptyList())
+    // The store loads off the main thread but counts the days on the collector's: a year of them is counted on a worker too.
+    val digests by remember(range, host.zone) { host.store.digests(range, host.zone).flowOn(kotlinx.coroutines.Dispatchers.Default) }.collectAsState(initial = emptyList())
     val byDay = remember(digests) { digests.associateBy { it.date } }
     val max = remember(digests) { (digests.maxOfOrNull { it.count } ?: 1).coerceAtLeast(1) }
     val cal = LocalCalendarColors.current

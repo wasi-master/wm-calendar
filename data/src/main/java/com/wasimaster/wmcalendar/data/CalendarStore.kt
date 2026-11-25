@@ -40,6 +40,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 /**
  * The calendar's store. Every change goes through [mutate], which writes the change and its
@@ -49,7 +50,8 @@ import java.time.ZoneOffset
 class CalendarStore(
     private val sql: Sql,
     private val clock: () -> Instant = Instant::now,
-    private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Where the store's database work runs; [AccountStore] uses it too. */
+    internal val io: CoroutineDispatcher = Dispatchers.IO,
     private val today: () -> LocalDate = { LocalDate.now() },
 ) : CalendarRepository {
 
@@ -61,12 +63,16 @@ class CalendarStore(
     override val changes: StateFlow<Long> = _changes.asStateFlow()
 
     private val cache = object : LinkedHashMap<Long, Item>(512, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Item>?) = size > 4000
+        // A month of a big calendar touches thousands of series; one that does not fit re-reads them all at every change.
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Item>?) = size > 10_000
     }
     private val lock = Any()
 
     /** The span of days the time index covers for repeating events. */
-    private var horizon: DayRange
+    @Volatile private var horizon: DayRange
+
+    /** Held while the index is widened, so two views opening at once do not both widen it. */
+    private val widening = Any()
 
     init {
         Schema.migrate(sql)
@@ -95,6 +101,17 @@ class CalendarStore(
 
     private fun overridesOf(masterId: Long): List<Item> =
         sql.query("SELECT id FROM item WHERE master_id = ? AND deleted = 0", masterId) { it.long(0) }.mapNotNull { loadItem(it) }
+
+    /** The changed occurrences of each of [masterIds], in a few queries rather than one per series. */
+    private fun overridesOfAll(masterIds: List<Long>): Map<Long, List<Item>> {
+        val out = HashMap<Long, MutableList<Item>>()
+        // Under SQLite's old limit of 999 arguments.
+        for (chunk in masterIds.chunked(500)) {
+            sql.query("SELECT id FROM item WHERE deleted = 0 AND master_id IN (${chunk.joinToString(",") { "?" }})", *chunk.toTypedArray<Any?>()) { it.long(0) }
+                .forEach { id -> loadItem(id)?.let { o -> out.getOrPut(o.masterId ?: return@let) { ArrayList() } += o } }
+        }
+        return out
+    }
 
     override suspend fun item(id: Long): Item? = withContext(io) { loadItem(id) }
 
@@ -134,34 +151,48 @@ class CalendarStore(
 
     /** The occurrences in [range] from shown calendars, whole days first, then by start. */
     fun queryInstances(range: DayRange, zone: ZoneId, colls: List<Collection> = _collections.value, policy: SenderPolicy? = senderPolicy): List<Instance> {
-        ensureHorizon(range)
+        val indexed = ensureHorizon(range)
         val shown = colls.filter { it.visible && it.route == Route.ACTIVE }.associateBy { it.id }
         if (shown.isEmpty()) return emptyList()
         val (a, b) = range.instants(zone)
         val wa = range.first.atStartOfDay().wallMillis()
         val wb = range.last.plusDays(1).atStartOfDay().wallMillis()
-        val masters = sql.query(
-            "SELECT DISTINCT master_id FROM instance WHERE (timed = 1 AND t0 < ? AND t1 > ?) OR (timed = 0 AND t0 < ? AND t1 > ?)",
-            b.toEpochMilli(), a.toEpochMilli(), wb, wa,
-        ) { it.long(0) }
+        // Short rows start at most SHORT_SPAN before the window, so the index is read from there;
+        // the few long ones have an index of their own. Read from the year dot, a view of today
+        // walked every row before it.
+        val span = Schema.SHORT_SPAN
+        val ids = LinkedHashSet<Long>()
+        sql.query(
+            "SELECT master_id FROM instance WHERE timed = 1 AND t0 < ? AND t0 >= ? AND t1 > ? " +
+                "UNION SELECT master_id FROM instance WHERE timed = 1 AND t1 - t0 > $span AND t0 < ? AND t1 > ? " +
+                "UNION SELECT master_id FROM instance WHERE timed = 0 AND t0 < ? AND t0 >= ? AND t1 > ? " +
+                "UNION SELECT master_id FROM instance WHERE timed = 0 AND t1 - t0 > $span AND t0 < ? AND t1 > ?",
+            b.toEpochMilli(), a.toEpochMilli() - span, a.toEpochMilli(), b.toEpochMilli(), a.toEpochMilli(), wb, wa - span, wa, wb, wa,
+        ) { ids += it.long(0) }
+        // Far outside the index (a year long gone, 9999): every series is a candidate, expanded there alone.
+        if (!indexed) sql.query("SELECT id FROM item WHERE recurring = 1 AND master_id IS NULL AND deleted = 0") { ids += it.long(0) }
+        // Each item read once: sorting by a lookup read them twice, and past the cache's size twice from the database.
+        val masters = ids.mapNotNull { loadItem(it) }.sortedBy { m -> shown[m.collectionId]?.let { if (it.readOnly) 1 else 0 } ?: 2 }
+        val overrides = overridesOfAll(masters.filter { it.isRecurring && it.collectionId in shown }.map { it.id })
         val out = ArrayList<Instance>()
         // The same meeting in two calendars (an invite in work and personal) is drawn once.
         val seen = if (foldDuplicates) HashSet<Pair<String, LocalDateTime>>() else null
-        for (id in masters.sortedBy { m -> shown[loadItem(m)?.collectionId]?.let { if (it.readOnly) 1 else 0 } ?: 2 }) {
-            val master = loadItem(id) ?: continue
+        for (master in masters) {
+            if (master.masterId != null) continue
             val coll = shown[master.collectionId] ?: continue
             if (master.isTask && (!tasksInViews || (!doneTasksInViews && master.isDone))) continue
-            val list = Expansion.occurrences(master, if (master.isRecurring) overridesOf(id) else emptyList(), range, zone, coll, senderPolicy.mine)
+            val list = Expansion.occurrences(master, overrides[master.id].orEmpty(), range, zone, coll, senderPolicy.mine)
                 .let { all -> if (policy == null) all else all.filter(policy::shows) }
             if (seen == null || master.uid.startsWith("device:")) out += list
             else for (i in list) if (seen.add(master.uid to i.startLocal)) out += i
         }
-        out.sortWith(compareBy<Instance>({ it.startDay }, { !it.allDay }, { it.start }, { -it.durationMinutes }, { it.title }))
+        out.sortWith(VIEW_ORDER)
         return out
     }
 
     override fun digests(range: DayRange, zone: ZoneId): Flow<List<DayDigest>> =
-        instances(range, zone).map { list -> digestsOf(range, list, zone) }
+        // Counted off the collector's thread too: after [instances]' flowOn it ran on the main thread.
+        instances(range, zone).map { list -> digestsOf(range, list, zone) }.flowOn(io)
 
     /**
      * Counts, busy minutes and colours per day of [range], for [list] seen from [zone]. Busy time
@@ -170,7 +201,14 @@ class CalendarStore(
      */
     fun digestsOf(range: DayRange, list: List<Instance>, zone: ZoneId): List<DayDigest> {
         val byDay = HashMap<LocalDate, MutableList<Instance>>()
-        for (i in list) for (d in i.days) if (d in range) byDay.getOrPut(d) { ArrayList() } += i
+        for (i in list) {
+            // Only its days in the range: a whole-day event over ten years walked all of them.
+            val days = i.days
+            if (!days.overlaps(range)) continue
+            var d = maxOf(days.first, range.first)
+            val last = minOf(days.last, range.last)
+            while (d <= last) { byDay.getOrPut(d) { ArrayList() } += i; d = d.plusDays(1) }
+        }
         return range.map { d ->
             val day = byDay[d].orEmpty()
             val dayStart = d.atStartOfDay(zone).toInstant()
@@ -264,7 +302,8 @@ class CalendarStore(
      */
     fun instancesBefore(group: Long, range: DayRange, zone: ZoneId): List<Instance> {
         val rows = sql.query(
-            "SELECT entity_id, op, before, after FROM journal WHERE entity = 'item' AND grp >= ? ORDER BY id", group,
+            // Groups only grow, so the moment's first row bounds the read: by "grp >= ?" alone SQLite read the whole journal.
+            "SELECT entity_id, op, before, after FROM journal WHERE id >= (SELECT MIN(id) FROM journal WHERE grp >= ?1) AND entity = 'item' AND grp >= ?1 ORDER BY id", group,
         ) { listOf(it.long(0).toString(), it.string(1), it.string(2), it.string(3)) }
         // The first entry for an item after the moment holds what it was then: nothing, if it was added later.
         val past = LinkedHashMap<Long, Item?>()
@@ -286,19 +325,31 @@ class CalendarStore(
             val former = past.values.filterNotNull().filter { it.masterId == mid }
             out += Expansion.occurrences(master, current + former, range, zone, coll, senderPolicy.mine).filter(senderPolicy::shows)
         }
-        out.sortWith(compareBy<Instance>({ it.startDay }, { !it.allDay }, { it.start }, { -it.durationMinutes }, { it.title }))
+        out.sortWith(VIEW_ORDER)
         return out
     }
 
-    /** Changes to events after [since], oldest first, for "while you were away". */
-    fun changesSince(since: Instant, limit: Int = 2000): List<com.wasimaster.wmcalendar.engine.Changes.Row> = sql.query(
-        "SELECT actor, ts, op, before, after FROM journal WHERE entity = 'item' AND ts > ? AND undone_by IS NULL AND actor != '$SETUP' ORDER BY id LIMIT ?", since.toEpochMilli(), limit,
+    /**
+     * Changes to events after [since], oldest first, for "while you were away". With [afterMark]
+     * (a [changesMark] taken when the person last looked) the journal's own order decides
+     * instead of the clock: a clock set back an hour stamps the next hour's changes before
+     * [since], and they were never shown.
+     */
+    fun changesSince(since: Instant, limit: Int = 2000, afterMark: Long? = null): List<com.wasimaster.wmcalendar.engine.Changes.Row> = sql.query(
+        // From the first row after [since] on, found by time: by "ts > ?" alone SQLite read the whole journal.
+        "SELECT actor, ts, op, before, after FROM journal WHERE " +
+            (if (afterMark != null) "id > ?" else "id >= (SELECT MIN(id) FROM journal WHERE ts > ?1) AND ts > ?1") +
+            " AND entity = 'item' AND undone_by IS NULL AND actor != '$SETUP' ORDER BY id LIMIT ?2",
+        afterMark ?: since.toEpochMilli(), limit,
     ) {
         com.wasimaster.wmcalendar.engine.Changes.Row(
             it.string(0) ?: "", Instant.ofEpochMilli(it.long(1)), it.string(2) ?: "",
             it.string(3)?.let(ItemCodec::decode), it.string(4)?.let(ItemCodec::decode),
         )
     }
+
+    /** Where the journal stands now: kept with the moment the person looked, for [changesSince]. */
+    fun changesMark(): Long = lastJournalId()
 
     /** A series and its changed occurrences, read on the calling thread. */
     fun seriesNowOf(masterId: Long): Pair<Item, List<Item>>? = loadItem(masterId)?.let { it to overridesOf(masterId) }
@@ -310,14 +361,105 @@ class CalendarStore(
         sql.exec("INSERT OR REPLACE INTO meta(key, value) VALUES('horizon_end', ?)", h.last.toString())
     }
 
-    /** Widens the index to cover [range], a year beyond it, and re-indexes the repeating events. */
-    private fun ensureHorizon(range: DayRange) {
-        if (range.first >= horizon.first && range.last <= horizon.last) return
-        val next = DayRange(minOf(horizon.first, range.first.minusYears(1)), maxOf(horizon.last, range.last.plusYears(1)))
-        sql.transaction {
-            horizon = next
-            saveHorizon(next)
-            sql.query("SELECT id FROM item WHERE recurring = 1 AND deleted = 0 AND master_id IS NULL") { it.long(0) }.forEach { reindex(it) }
+    /**
+     * Whether [range] can be read from the index. The index follows today, a couple of years
+     * either side, widened by only the days it gains as today moves on; a range outside it is
+     * read by looking at every series there, which costs about what the index saves. Widening
+     * to whatever was viewed re-indexed every series and froze the view for seconds on a big
+     * calendar, minutes for 9999.
+     */
+    private fun ensureHorizon(range: DayRange): Boolean {
+        val t = today()
+        if (!(t.minusYears(1) >= horizon.first && t.plusYears(2) <= horizon.last)) synchronized(widening) {
+            val h = horizon
+            if (!(t.minusYears(1) >= h.first && t.plusYears(2) <= h.last)) {
+                val fresh = DayRange(t.minusYears(2), t.plusYears(3))
+                val wide = DayRange(minOf(h.first, fresh.first), maxOf(h.last, fresh.last))
+                // Years on, or with the clock far off once: start again around today.
+                if (ChronoUnit.YEARS.between(wide.first, wide.last) < MAX_HORIZON_YEARS) reindexAll(wide, h) else reindexAll(fresh, null)
+            }
+        }
+        val h = horizon
+        return range.first >= h.first && range.last <= h.last
+    }
+
+    /** Indexes the repeating events over [next]: only what it adds to [old], or all of it again without one. */
+    private fun reindexAll(next: DayRange, old: DayRange?) {
+        val prior = horizon
+        try {
+            sql.transaction {
+                horizon = next
+                saveHorizon(next)
+                for (id in sql.query("SELECT id FROM item WHERE recurring = 1 AND deleted = 0 AND master_id IS NULL") { it.long(0) }) {
+                    if (old == null) reindex(id) else widen(id, old, next)
+                }
+            }
+        } catch (t: Throwable) {
+            // Rolled back: the index is as it was, and so is its span.
+            horizon = prior
+            throw t
+        }
+    }
+
+    /** The wall times a span of days of the index looks at, a day either side: the horizon is in the view's days, a series repeats in its own zone's. */
+    private fun bounds(h: DayRange) = h.first.minusDays(1).atStartOfDay() to h.last.plusDays(2).atStartOfDay()
+
+    /** Adds [masterId]'s rows for the days [next] has beyond [old]. */
+    private fun widen(masterId: Long, old: DayRange, next: DayRange) {
+        // Held as one row for its whole life already: nothing to add.
+        if (sql.long("SELECT COUNT(*) FROM instance WHERE master_id = ? AND item_id = 0", masterId)!! > 0) return
+        val master = loadItem(masterId) ?: return
+        val (oldFrom, oldTo) = bounds(old)
+        val (from, to) = bounds(next)
+        val d = master.duration
+        val set = Expansion.recurrenceSet(master)
+        val had = sql.long("SELECT COUNT(*) FROM instance WHERE master_id = ? AND item_id = ?", masterId, masterId)!!.toInt()
+        val room = (MAX_INDEXED - had).coerceAtLeast(0)
+        val added = (set.occurrences(from.minus(d)).takeWhile { it < oldFrom.minus(d) } + set.occurrences(oldTo).takeWhile { it < to })
+            .take(room + 1).toList()
+        if (added.size > room) {
+            reindex(masterId)
+            return
+        }
+        val rows = IndexRows(master)
+        for (t in added) {
+            val s = master.start.withLocal(t)
+            rows.add(master.id, s, s.plus(d))
+        }
+        rows.flush()
+    }
+
+    /** Index rows of [master]'s series, written many to a statement: one each was most of the time an import or a widening took. */
+    private inner class IndexRows(private val master: Item) {
+        private val args = ArrayList<Any?>()
+
+        /** Occurrence or changed occurrence [itemId] (0: the whole series) from [start] to [end]. */
+        fun add(itemId: Long, start: TimeSpec, end: TimeSpec) {
+            if (start is TimeSpec.Zoned) {
+                val s = start.instant(ZoneOffset.UTC).toEpochMilli()
+                // An end with no zone of its own falls anywhere within a day of its wall time read as UTC.
+                val e = maxOf((if (end is TimeSpec.Zoned) end.instant(ZoneOffset.UTC) else end.instant(ZoneOffset.UTC).plus(Duration.ofDays(1))).toEpochMilli(), s + 1)
+                add(itemId, true, s, e)
+            } else {
+                // Floating and whole-day times are kept as wall times; a day either side covers any zone.
+                val s = start.local.minusDays(1).wallMillis()
+                // A zoned end's wall time is its own zone's, up to 26 hours from the view's.
+                // One that ends before it starts is shown on its first day.
+                val e = maxOf(maxOf(start.local, end.local).plusDays(if (end is TimeSpec.Zoned) 2 else 1).wallMillis(), s + 1)
+                add(itemId, false, s, e)
+            }
+        }
+
+        fun add(itemId: Long, timed: Boolean, t0: Long, t1: Long) {
+            args += itemId; args += master.id; args += master.collectionId; args += timed; args += t0; args += t1
+            if (args.size >= BATCH * 6) flush()
+        }
+
+        fun flush() {
+            if (args.isEmpty()) return
+            val n = args.size / 6
+            sql.exec("INSERT INTO instance(item_id, master_id, collection_id, timed, t0, t1) VALUES " + List(n) { "(?, ?, ?, ?, ?, ?)" }.joinToString(", "), *args.toTypedArray())
+            args.clear()
         }
     }
 
@@ -326,42 +468,30 @@ class CalendarStore(
         sql.exec("DELETE FROM instance WHERE master_id = ?", masterId)
         val master = loadItem(masterId) ?: return
         if (master.masterId != null) return
-        fun row(itemId: Long, start: TimeSpec, end: TimeSpec) {
-            if (start is TimeSpec.Zoned) {
-                val s = start.instant(ZoneOffset.UTC).toEpochMilli()
-                // An end with no zone of its own falls anywhere within a day of its wall time read as UTC.
-                val e = maxOf((if (end is TimeSpec.Zoned) end.instant(ZoneOffset.UTC) else end.instant(ZoneOffset.UTC).plus(Duration.ofDays(1))).toEpochMilli(), s + 1)
-                sql.exec("INSERT INTO instance(item_id, master_id, collection_id, timed, t0, t1) VALUES(?, ?, ?, 1, ?, ?)", itemId, masterId, master.collectionId, s, e)
-            } else {
-                // Floating and whole-day times are kept as wall times; a day either side covers any zone.
-                val s = start.local.minusDays(1).wallMillis()
-                // A zoned end's wall time is its own zone's, up to 26 hours from the view's.
-                // One that ends before it starts is shown on its first day.
-                val e = maxOf(maxOf(start.local, end.local).plusDays(if (end is TimeSpec.Zoned) 2 else 1).wallMillis(), s + 1)
-                sql.exec("INSERT INTO instance(item_id, master_id, collection_id, timed, t0, t1) VALUES(?, ?, ?, 0, ?, ?)", itemId, masterId, master.collectionId, s, e)
-            }
-        }
+        val rows = IndexRows(master)
         if (!master.isRecurring) {
-            row(master.id, master.start, master.end)
+            rows.add(master.id, master.start, master.end)
+            rows.flush()
             return
         }
-        // A day either side: the horizon is in days of the view, the series repeats in its own zone's.
-        val from = horizon.first.minusDays(1).atStartOfDay()
-        val to = horizon.last.plusDays(2).atStartOfDay()
+        val (from, to) = bounds(horizon)
         val duration = master.duration
-        var n = 0
-        val starts = Expansion.recurrenceSet(master).occurrences(from.minus(duration)).takeWhile { it < to }
-        for (t in starts) {
-            if (++n > MAX_INDEXED) {
-                // Too many to list: one row over the whole horizon keeps the series in every query.
-                sql.exec("DELETE FROM instance WHERE master_id = ?", masterId)
-                row(master.id, TimeSpec.Floating(from), TimeSpec.Floating(to))
-                break
+        // Counted before anything is written: writing thousands of rows to delete them again was most of a widening.
+        val starts = Expansion.recurrenceSet(master).occurrences(from.minus(duration)).takeWhile { it < to }.take(MAX_INDEXED + 1).toList()
+        if (starts.size > MAX_INDEXED) {
+            // Too many to list: one row (item 0) over the series' whole life keeps it in every
+            // query that could show it, whatever the horizon; it never needs widening.
+            val first = master.start.local.minusDays(2).wallMillis()
+            val last = Expansion.lastStart(master)?.takeIf { it.year < 100_000 }?.plus(duration)?.plusDays(2)?.wallMillis() ?: FOREVER
+            rows.add(0, false, first, maxOf(last, first + 1))
+        } else {
+            for (t in starts) {
+                val s = master.start.withLocal(t)
+                rows.add(master.id, s, s.plus(duration))
             }
-            val s = master.start.withLocal(t)
-            row(master.id, s, s.plus(duration))
         }
-        for (o in overridesOf(masterId)) row(o.id, o.start, o.end)
+        for (o in overridesOf(masterId)) rows.add(o.id, o.start, o.end)
+        rows.flush()
     }
 
     // ---- changing ----
@@ -427,7 +557,9 @@ class CalendarStore(
             val before = loadItem(id) ?: return
             sql.exec("DELETE FROM item WHERE id = ?", id)
             sql.exec("DELETE FROM item_fts WHERE rowid = ?", id)
-            sql.exec("DELETE FROM instance WHERE item_id = ? OR master_id = ?", id, id)
+            // By series, which is indexed: "item_id = ? OR" read the whole index for every item deleted.
+            sql.exec("DELETE FROM instance WHERE master_id = ?", id)
+            before.masterId?.let { sql.exec("DELETE FROM instance WHERE master_id = ? AND item_id = ?", it, id) }
             synchronized(lock) { cache.remove(id) }
             journal("item", id, before.uid, "delete", ItemCodec.encode(before), null, label)
             before.masterId?.let { masters += it }
@@ -587,12 +719,12 @@ class CalendarStore(
 
     override suspend fun previewDelete(masterId: Long, occurrence: LocalDateTime, scope: EditScope): EditPreview = withContext(io) {
         val (m, o) = seriesNow(masterId) ?: return@withContext nothingPreview(scope)
-        EditPlanner.planDelete(m, o, occurrence, scope).preview
+        EditPlanner.planDelete(m, o, occurrence, scope, senderPolicy.mine).preview
     }
 
     override suspend fun delete(masterId: Long, occurrence: LocalDateTime, scope: EditScope, actor: String): UndoToken = withContext(io) {
         val (m, o) = seriesNow(masterId) ?: return@withContext nothing("Delete “event”")
-        val plan = EditPlanner.planDelete(m, o, occurrence, scope)
+        val plan = EditPlanner.planDelete(m, o, occurrence, scope, senderPolicy.mine)
         mutate(actor, "Delete “${m.title.ifBlank { "event" }}”") { apply(this, plan.ops) }.second
     }
 
@@ -618,7 +750,7 @@ class CalendarStore(
     }
 
     /** [extra] without the keys that tie an item to one server resource or phone row. */
-    private fun unbound(extra: Map<String, String>) = extra.filterKeys { k -> SOURCE_BOUND.none { k.startsWith(it) } }
+    private fun unbound(extra: Map<String, String>) = com.wasimaster.wmcalendar.engine.CollectionKeys.unbound(extra)
 
     override suspend fun undo(token: UndoToken): UndoToken? = withContext(io) {
         // Setting up or removing an account is not undone here: its calendars would come back without it.
@@ -646,6 +778,15 @@ class CalendarStore(
             sql.exec("UPDATE journal SET undone_by = ? WHERE grp = ?", group, token.group)
         }
         next
+    }
+
+    /**
+     * Whether undoing [token] would change anything: false for a change that wrote nothing (an
+     * event moved to the calendar it was in, a change to an event already gone), one already
+     * undone, and setup, so no Undo is offered that does nothing.
+     */
+    suspend fun canUndo(token: UndoToken): Boolean = withContext(io) {
+        token.group > 0 && sql.long("SELECT 1 FROM journal WHERE grp = ? AND undone_by IS NULL AND actor != '$SETUP' LIMIT 1", token.group) != null
     }
 
     override suspend fun lastUndoable(): UndoToken? = withContext(io) {
@@ -840,11 +981,22 @@ class CalendarStore(
         )
     }
 
-    /** Imports [series] into [collectionId] as one undoable step. */
-    suspend fun import(collectionId: Long, series: List<IcsSeries>, mode: ImportMode, label: String, actor: String = "import"): Pair<ImportResult, UndoToken?> = withContext(io) {
+    /**
+     * Imports [series] into [collectionId] as one undoable step. The series [remove] (masters'
+     * ids, with their changed occurrences) go in the same step, so one Undo brings them back with
+     * the rest: an invitation's update that replaces series split off it, a cancel from before a split.
+     */
+    suspend fun import(collectionId: Long, series: List<IcsSeries>, mode: ImportMode, label: String, actor: String = "import", remove: List<Long> = emptyList()): Pair<ImportResult, UndoToken?> = withContext(io) {
         var r = ImportResult()
-        if (series.isEmpty()) return@withContext r to null
+        if (series.isEmpty() && remove.isEmpty()) return@withContext r to null
         val (_, token) = mutate(actor, label) {
+            for (id in remove.distinct()) {
+                val m = loadItem(id) ?: continue
+                if (m.masterId != null) continue
+                overridesOf(id).forEach { delete(it.id) }
+                delete(id)
+                r = r.copy(removed = r.removed + 1)
+            }
             for (s in series) {
                 val (fate, existing) = fate(collectionId, s, mode)
                 when (fate) {
@@ -861,20 +1013,35 @@ class CalendarStore(
                 }
             }
         }
-        r to token.takeIf { r.added + r.updated > 0 }
+        r to token.takeIf { r.added + r.updated + r.removed > 0 }
     }
 
     /** Writes one series: a new one, or over the series [existing], keeping its id so reminders and history follow. */
     private fun writeSeries(tx: Tx, collectionId: Long, s: IcsSeries, uid: String, existing: Long?): Long {
-        val id = if (existing == null) {
-            tx.insert(s.master.copy(id = 0, collectionId = collectionId, uid = uid, masterId = null, recurrenceId = null))
-        } else {
-            overridesOf(existing).forEach { tx.delete(it.id) }
-            tx.update(s.master.copy(id = existing, collectionId = collectionId, uid = uid, masterId = null, recurrenceId = null))
-            existing
+        val master = s.master.copy(collectionId = collectionId, uid = uid, masterId = null, recurrenceId = null)
+        if (existing == null) {
+            val id = tx.insert(master.copy(id = 0))
+            if (s.master.isRecurring) for (o in s.overrides) tx.insert(o.copy(id = 0, collectionId = collectionId, uid = uid, masterId = id))
+            return id
         }
-        if (s.master.isRecurring) for (o in s.overrides) tx.insert(o.copy(id = 0, collectionId = collectionId, uid = uid, masterId = id))
-        return id
+        // Changed occurrences are matched by the occurrence they change and kept under their ids:
+        // deleted and made again at every pull, an Undo of an edit to one found nothing to undo,
+        // and whatever was keyed by its id (history, reminders) lost it.
+        val mine = overridesOf(existing).associateBy { Expansion.wallInSeries(master, it.recurrenceId!!) }
+        val incoming = if (s.master.isRecurring) s.overrides.associateBy { Expansion.wallInSeries(master, it.recurrenceId!!) } else emptyMap()
+        for ((rid, o) in mine) if (rid !in incoming) tx.delete(o.id)
+        // Rewritten when it differs or comes from another calendar (an import moving it here).
+        val stored = loadItem(existing)
+        if (stored == null || stored.collectionId != collectionId || normal(stored) != normal(master)) tx.update(master.copy(id = existing))
+        for ((rid, o) in incoming) {
+            val next = o.copy(collectionId = collectionId, uid = uid, masterId = existing)
+            val old = mine[rid]
+            when {
+                old == null -> tx.insert(next.copy(id = 0))
+                old.collectionId != collectionId || normal(old) != normal(next) -> tx.update(next.copy(id = old.id))
+            }
+        }
+        return existing
     }
 
     /**
@@ -985,11 +1152,34 @@ class CalendarStore(
     }
 
     companion object {
-        /** Occurrences listed per series in the index before it is held as one wide row. */
-        const val MAX_INDEXED = 4000
+        /**
+         * Occurrences listed per series in the index before it is held as one wide row. A series
+         * with more (a daily one) is in nearly every window anyway; listing it cost a thousand
+         * rows to write at every edit of it and most of the database's size.
+         */
+        const val MAX_INDEXED = 1000
 
-        /** Extra keys naming where an item lives at its source; a copy or a move must not carry them. */
-        val SOURCE_BOUND = listOf("dav:", "device:", "google:", "graph:", "tp:")
+        /** The most years the index spans before it starts again around today. */
+        const val MAX_HORIZON_YEARS = 15L
+
+        /**
+         * Whole days first, then by start, longer first, then by title. Written out: built from
+         * lambdas it boxed and made a Duration per comparison, most of the time a month took.
+         */
+        private val VIEW_ORDER = Comparator<Instance> { x, y ->
+            var c = x.startDay.compareTo(y.startDay)
+            if (c == 0) c = y.allDay.compareTo(x.allDay)
+            if (c == 0) c = x.start.compareTo(y.start)
+            if (c == 0) c = ((y.end.toEpochMilli() - y.start.toEpochMilli()) / 60_000).compareTo((x.end.toEpochMilli() - x.start.toEpochMilli()) / 60_000)
+            if (c == 0) c = x.title.compareTo(y.title)
+            c
+        }
+
+        /** Index rows per INSERT: six arguments each, under SQLite's old limit of 999. */
+        private const val BATCH = 150
+
+        /** The end of a wide row for a series that never ends. */
+        private const val FOREVER = Long.MAX_VALUE / 4
 
         /** The actor of first-run setup and of adding or removing an account: journalled for sources, never undone or shown as history. */
         const val SETUP = "setup"

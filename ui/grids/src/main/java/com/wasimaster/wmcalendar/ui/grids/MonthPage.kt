@@ -54,12 +54,12 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle as JTextStyle
-import java.util.Locale
 
 /** The weekday names over a month grid, starting on [firstDay]. */
 @Composable
 fun WeekdayHeader(firstDay: DayOfWeek, weekend: Set<DayOfWeek>, gutter: Boolean, modifier: Modifier = Modifier, narrow: Boolean = false, highlight: DayOfWeek? = null) {
-    val locale = Locale.getDefault()
+    // From the configuration, so a change of language names the days again.
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val cal = LocalCalendarColors.current
     // Left to right always, as the drawn grids under it are: in a right-to-left language the names would sit over the wrong days.
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
@@ -128,7 +128,8 @@ fun MonthPage(
     val bars = remember(instances, weeks) { weeks.map { WeekSpanLayout.layout(instances, it) } }
     val byDay = remember(instances, weeks) {
         val m = HashMap<LocalDate, MutableList<Instance>>()
-        instances.forEach { i -> for (d in i.days) m.getOrPut(d) { ArrayList() } += i }
+        val last = weeks.last().plusDays(6)
+        instances.forEach { i -> daysWithin(i, weeks.first(), last)?.forEach { d -> m.getOrPut(d) { ArrayList() } += i } }
         m
     }
     val measurer = sharedMeasurer ?: rememberLastingMeasurer("month-page", 512)

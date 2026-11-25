@@ -105,7 +105,7 @@ object Backups {
             zip.closeEntry()
             zip.putNextEntry(ZipEntry("manifest.json"))
             zip.write(buildJsonObject {
-                put("format", "wmcalendar-backup"); put("version", 1); put("app", BuildConfig.VERSION_NAME)
+                put("format", "wmcalendar-backup"); put("version", FORMAT_VERSION); put("app", BuildConfig.VERSION_NAME)
                 put("created", Instant.now().toString()); put("calendars", list); put("subscriptions", subList)
             }.toString().toByteArray())
             zip.closeEntry()
@@ -126,29 +126,70 @@ object Backups {
         return result
     }
 
-    /** Reads a backup; null when [bytes] is not one. */
-    fun read(bytes: ByteArray, zone: ZoneId = ZoneId.systemDefault()): BackupContents? = runCatching {
+    /** The backup format this version writes and reads; [read] refuses newer ones. */
+    const val FORMAT_VERSION = 1
+
+    /** A backup's own size limits: far above any real one, far below what the phone can hold. */
+    private const val MAX_ENTRIES = 5_000
+    private const val MAX_KEPT = 64L * 1024 * 1024
+    private const val MAX_INFLATED = 256L * 1024 * 1024
+
+    /** The entries [read] uses; anything else in the zip is passed over without being kept. */
+    private fun wanted(name: String) = name in setOf("manifest.json", "settings.json", "habits.json", "countdowns.json") ||
+        (name.startsWith("calendars/") && name.endsWith(".ics"))
+
+    /**
+     * The entries [read] uses, inflated through a fixed buffer and counted as they come: a zip
+     * bomb, or a zip of something else, stops at the limits instead of filling memory.
+     */
+    private fun unzip(bytes: ByteArray): Map<String, ByteArray> {
         val files = HashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-            var total = 0L
+            var inflated = 0L
+            var kept = 0L
+            var entries = 0
+            val buf = ByteArray(64 * 1024)
             while (true) {
                 val e = zip.nextEntry ?: break
+                require(++entries <= MAX_ENTRIES) { "Too many files" }
                 if (e.isDirectory) continue
-                // Counted while reading: readBytes() would inflate a zip bomb's entry whole first.
-                val entry = ByteArrayOutputStream()
-                val buf = ByteArray(64 * 1024)
+                val keep = wanted(e.name)
+                val entry = if (keep) ByteArrayOutputStream() else null
                 while (true) {
                     val n = zip.read(buf)
                     if (n < 0) break
-                    total += n
-                    require(total < 200L * 1024 * 1024) { "Too large" }
-                    entry.write(buf, 0, n)
+                    inflated += n
+                    require(inflated < MAX_INFLATED) { "Too large" }
+                    if (entry != null) {
+                        kept += n
+                        require(kept < MAX_KEPT) { "Too large" }
+                        entry.write(buf, 0, n)
+                    }
                 }
-                files[e.name] = entry.toByteArray()
+                if (entry != null) files[e.name] = entry.toByteArray()
             }
         }
-        val manifest = Json.parseToJsonElement(String(files["manifest.json"] ?: return null)).jsonObject
+        return files
+    }
+
+    /** A backup written by a later WM Calendar, in a format this one does not know. */
+    class TooNewException(val version: Int) :
+        IllegalStateException("This backup was made by a newer version of WM Calendar (backup format $version). Update the app to restore it.")
+
+    /**
+     * Reads a backup; null when [bytes] is not one. Throws [TooNewException] for a backup from a
+     * newer app: read as this version reads its own, it would be restored wrongly or in part.
+     */
+    fun read(bytes: ByteArray, zone: ZoneId = ZoneId.systemDefault()): BackupContents? {
+        val files = runCatching { unzip(bytes) }.getOrNull() ?: return null
+        val manifest = runCatching { Json.parseToJsonElement(String(files["manifest.json"] ?: return null)).jsonObject }.getOrNull() ?: return null
         if ((manifest["format"] as? JsonPrimitive)?.contentOrNull != "wmcalendar-backup") return null
+        val version = (manifest["version"] as? JsonPrimitive)?.intOrNull ?: 1
+        if (version > FORMAT_VERSION) throw TooNewException(version)
+        return runCatching { contents(files, manifest, zone) }.getOrNull()
+    }
+
+    private fun contents(files: Map<String, ByteArray>, manifest: JsonObject, zone: ZoneId): BackupContents {
         fun cal(o: JsonObject) = BackupCalendar(
             (o["name"] as? JsonPrimitive)?.contentOrNull ?: "", (o["color"] as? JsonPrimitive)?.intOrNull ?: 0xFF1E5BC6.toInt(), (o["url"] as? JsonPrimitive)?.contentOrNull,
             tasks = (o["type"] as? JsonPrimitive)?.contentOrNull == "TASKS",
@@ -184,10 +225,11 @@ object Backups {
         val calendars = (manifest["calendars"] as? JsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
             val o = el.jsonObject
             val file = (o["file"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-            val text = files[file]?.let { String(it) } ?: return@mapNotNull null
+            // Joined before decoding, as for any calendar file: a fold another app made may split a character.
+            val text = files[file]?.let { String(com.wasimaster.wmcalendar.engine.ics.ContentLines.unfoldBytes(it), Charsets.UTF_8) } ?: return@mapNotNull null
             cal(o) to IcsCodec.decode(text, zone)
         }
-        BackupContents(
+        return BackupContents(
             created = (manifest["created"] as? JsonPrimitive)?.contentOrNull?.let { runCatching { Instant.parse(it) }.getOrNull() },
             calendars = calendars,
             subscriptions = (manifest["subscriptions"] as? JsonArray ?: JsonArray(emptyList())).map { cal(it.jsonObject) }.filter { !it.url.isNullOrBlank() },
@@ -195,7 +237,7 @@ object Backups {
             habits = habits,
             countdowns = countdowns,
         )
-    }.getOrNull()
+    }
 
     /**
      * Restores [b]: each calendar into the local calendar of the same name, or a new one;

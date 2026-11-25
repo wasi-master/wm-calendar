@@ -190,8 +190,8 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
             for (row in all.filter { it.actor != "sync" }) {
                 mark = at
                 at = row.id
-                val current = store.itemNow(row.itemId)
                 val before = row.before
+                val current = com.wasimaster.wmcalendar.sync.Moves.backHome(store, before, store.itemNow(row.itemId), HREF, "dav:")
                 val masterId = current?.masterId ?: current?.id ?: before?.masterId
                 // Gone from this account's calendar (deleted or moved): its resource goes.
                 if (before != null && before.masterId == null && before.collectionId in collections && (current == null || current.collectionId != before.collectionId)) {
@@ -221,6 +221,9 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
                         conflicts++
                         val got = runCatching { dav.get(href) }
                         val gone = (got.exceptionOrNull() as? SyncProblem)?.kind == SyncProblem.Kind.NOT_FOUND
+                        // Not known to be there or gone (the read failed): the round stops. Written blind, a copy moved
+                        // to another calendar on the server meanwhile would be made again here, and be in both.
+                        got.exceptionOrNull()?.let { if (!gone) throw it }
                         // Gone because it moved to another calendar of the account: the edit follows it there, and the copy here
                         // keeps its old address so the next read moves it too. Written again where it was, it would be in both.
                         val moved = if (gone) movedTo(m.uid, collections - coll.id, colls) else null
@@ -246,7 +249,9 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
             """<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:prop-filter name="UID"><c:text-match collation="i;octet">${Dav.escape(uid)}</c:text-match></c:prop-filter></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>"""
         for (id in others) {
             val url = colls[id]?.remoteId ?: continue
-            val found = runCatching { dav.report(url, 1, query) }.getOrNull()?.responses?.firstOrNull { it.status in 200..299 && !it.href.endsWith("/") } ?: continue
+            // A server that cannot search says so; one down, unreachable or refusing the password has not said it is nowhere, and the round stops.
+            val found = runCatching { dav.report(url, 1, query) }.onFailure { if (it !is SyncProblem || it.code !in CANNOT_SEARCH) throw it }
+                .getOrNull()?.responses?.firstOrNull { it.status in 200..299 && !it.href.endsWith("/") } ?: continue
             return found.href to found.text(DAV + "getetag")
         }
         return null
@@ -257,5 +262,7 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
     companion object {
         const val HREF = "dav:href"
         const val ETAG = "dav:etag"
+        /** Answers to a search by UID that mean the server does not do it, not that it failed. */
+        private val CANNOT_SEARCH = setOf(400, 403, 404, 405, 410, 415, 422, 501)
     }
 }

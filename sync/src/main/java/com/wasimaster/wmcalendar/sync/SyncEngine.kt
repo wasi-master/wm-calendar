@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Runs every account's sync on its own schedule, one run per account at a time. A failing
  * account waits longer each time (15 minutes, then 30, then an hour, up to its own interval),
+ * unless the server said how long to wait (Retry-After, held between a second and an hour),
  * and every run, good or bad, goes in the log Sync Health shows.
  */
 class SyncEngine(
@@ -43,8 +44,24 @@ class SyncEngine(
         val refresh = Duration.ofMinutes((extra[IcsSubscriptions.REFRESH]?.toLongOrNull() ?: IcsSubscriptions.DEFAULT_REFRESH.toLong()).coerceIn(15, 366L * 24 * 60))
         val lastTry = extra[IcsSubscriptions.LAST_TRY]?.toLongOrNull()?.let(Instant::ofEpochMilli) ?: return Instant.EPOCH
         val fails = (extra[IcsSubscriptions.FAILS]?.toIntOrNull() ?: 0).coerceAtLeast(0)
-        val wait = if (fails == 0) refresh else minOf(refresh, Duration.ofMinutes(15L shl (fails - 1).coerceAtMost(8)))
+        val wait = if (fails == 0) refresh else retryAfter(account) ?: minOf(refresh, Duration.ofMinutes(15L shl (fails - 1).coerceAtMost(8)))
         return lastTry.plus(wait)
+    }
+
+    /**
+     * How long the server asked [account]'s last failed run to wait before the next (Retry-After),
+     * or null. [nextDue] already honours it; a scheduler that looks less often than this can use
+     * it to run once more at [nextDue].
+     */
+    fun retryAfter(account: Account): Duration? {
+        val extra = store.accountStore.extra(account.id)
+        if ((extra[IcsSubscriptions.FAILS]?.toIntOrNull() ?: 0) <= 0) return null
+        return extra[RETRY_AFTER]?.toLongOrNull()?.let { Duration.ofSeconds(it.coerceIn(1, 3600)) }
+    }
+
+    companion object {
+        /** Seconds the server asked the last failed run to wait, kept until a run succeeds or fails without asking. */
+        const val RETRY_AFTER = "retry_after_s"
     }
 
     /** Pushes and pulls the accounts that take edits (CalDAV) after a change here. */
@@ -78,15 +95,15 @@ class SyncEngine(
                     }
                     else -> throw SyncProblem("Not a source that syncs", SyncProblem.Kind.SERVER)
                 }
-                store.accountStore.setExtra(accountId, mapOf(IcsSubscriptions.FAILS to null))
+                store.accountStore.setExtra(accountId, mapOf(IcsSubscriptions.FAILS to null, RETRY_AFTER to null))
                 SyncRun(accountId, started, true, if (r.unchanged) "unchanged" else null, r.added, r.updated, r.removed, Duration.between(started, clock()).toMillis())
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // Stopped, not failed: nothing is logged and the caller learns of it.
                 throw e
             } catch (e: SyncProblem) {
-                failed(accountId, started, e.message)
+                failed(accountId, started, e.message, e.retryAfter)
             } catch (e: Exception) {
-                failed(accountId, started, e.message ?: e.javaClass.simpleName)
+                failed(accountId, started, e.message ?: e.javaClass.simpleName, null)
             }
             store.accountStore.setExtra(accountId, mapOf(IcsSubscriptions.LAST_TRY to clock().toEpochMilli().toString()))
             store.accountStore.record(run)
@@ -94,9 +111,9 @@ class SyncEngine(
         }
     }
 
-    private fun failed(accountId: Long, started: Instant, message: String?): SyncRun {
+    private fun failed(accountId: Long, started: Instant, message: String?, retryAfter: Duration?): SyncRun {
         val fails = (store.accountStore.extra(accountId)[IcsSubscriptions.FAILS]?.toIntOrNull() ?: 0) + 1
-        store.accountStore.setExtra(accountId, mapOf(IcsSubscriptions.FAILS to fails.toString()))
+        store.accountStore.setExtra(accountId, mapOf(IcsSubscriptions.FAILS to fails.toString(), RETRY_AFTER to retryAfter?.seconds?.toString()))
         return SyncRun(accountId, started, false, message, durationMs = Duration.between(started, clock()).toMillis())
     }
 }

@@ -49,6 +49,9 @@ import com.wasimaster.wmsuite.settings.SettingsGroup
 import com.wasimaster.wmsuite.settings.ToggleSetting
 import com.wasimaster.wmsuite.settings.WmRow
 import com.wasimaster.wmsuite.settings.WmScreen
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,6 +67,37 @@ private sealed interface Loaded {
     data class Invite(val message: com.wasimaster.wmcalendar.engine.ics.Itip.Message) : Loaded
 }
 
+/** How an import or a restore ended: an Undo to offer, words to say, and whether the screen closes. */
+private data class Outcome(val undo: com.wasimaster.wmcalendar.engine.UndoToken?, val say: String?, val close: Boolean)
+
+/**
+ * The file as read and the import under way, held by the screen's place in the back stack: a
+ * rotation neither reads the file again nor cuts the import off (which left the button live,
+ * for a second import over the first).
+ */
+private class ImportModel : ViewModel() {
+    var loaded by mutableStateOf<Loaded>(Loaded.Loading)
+    var loadedFrom: Uri? = null
+    var busy by mutableStateOf(false)
+    var outcome by mutableStateOf<Outcome?>(null)
+
+    /** Runs [block] once, however often it is tapped; a failure is said and the button freed. */
+    fun start(block: suspend () -> Outcome) {
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            outcome = try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                busy = false
+                Outcome(null, e.message ?: e.javaClass.simpleName, close = false)
+            }
+        }
+    }
+}
+
 /**
  * Opening a calendar file or a backup: what is in it, where it goes, what happens to events
  * already here, and the counts before anything is written. One Undo takes the import back.
@@ -74,12 +108,20 @@ fun ImportScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     // Saved, not just remembered: the hand-over is taken once, so after a rotation it would be gone.
     val uri: Uri? = rememberSaveable { mutableStateOf(Wiring.pendingImport.value.also { Wiring.pendingImport.value = null }) }.value
-    var loaded by remember { mutableStateOf<Loaded>(Loaded.Loading) }
+    val m = viewModel { ImportModel() }
+    LaunchedEffect(m.outcome) {
+        val o = m.outcome ?: return@LaunchedEffect
+        m.outcome = null
+        o.undo?.let { host.offerUndo(it) }
+        o.say?.let { host.say(it) }
+        if (o.close) onBack()
+    }
     LaunchedEffect(uri) {
         if (uri == null) {
-            loaded = Loaded.Failed(context.getString(R.string.file_unreadable)); return@LaunchedEffect
+            m.loaded = Loaded.Failed(context.getString(R.string.file_unreadable)); return@LaunchedEffect
         }
-        loaded = withContext(Dispatchers.IO) {
+        if (m.loadedFrom == uri && m.loaded !is Loaded.Loading) return@LaunchedEffect
+        m.loaded = withContext(Dispatchers.IO) {
             runCatching {
                 val bytes = Files.read(context, uri)
                 val name = Files.name(context, uri)
@@ -92,36 +134,41 @@ fun ImportScreen(onBack: () -> Unit) {
                     if (invite != null) Loaded.Invite(invite)
                     else if (cal.series.isEmpty()) Loaded.Failed(context.getString(R.string.import_empty)) else Loaded.Calendar(name, cal)
                 }
-            }.getOrElse { Loaded.Failed(it.message ?: context.getString(R.string.file_unreadable)) }
+            }.getOrElse {
+                // Said in the person's language, not the reader's English.
+                if (it is Backups.TooNewException) Loaded.Failed(context.getString(R.string.import_backup_too_new))
+                else Loaded.Failed(it.message ?: context.getString(R.string.file_unreadable))
+            }
         }
+        m.loadedFrom = uri
     }
     WmScreen(title = stringResource(R.string.import_title), onBack = onBack, route = "import", icon = { Icon(Icons.Outlined.FileDownload, null) }) {
-        when (val l = loaded) {
+        when (val l = m.loaded) {
             Loaded.Loading -> Box(Modifier.fillMaxWidth().padding(48.dp)) { CircularProgressIndicator(Modifier.size(32.dp)) }
             is Loaded.Failed -> Text(l.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
-            is Loaded.Calendar -> CalendarImport(l, onBack)
-            is Loaded.Backup -> BackupRestore(l, onBack)
+            is Loaded.Calendar -> CalendarImport(l, m)
+            is Loaded.Backup -> BackupRestore(l, m)
             is Loaded.Invite -> com.wasimaster.wmcalendar.ui.invites.InviteFile(l.message, onBack)
         }
     }
 }
 
 @Composable
-private fun CalendarImport(l: Loaded.Calendar, onDone: () -> Unit) {
+private fun CalendarImport(l: Loaded.Calendar, m: ImportModel) {
     val host = LocalHost.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val calendars by host.store.collections.collectAsState()
     val writable = calendars.filter { !it.readOnly && it.holdsEvents }
     val NEW = "new"
     // A file named like a calendar here goes back into it; any other file gets a calendar of its own.
     val sameName = writable.firstOrNull { l.cal.name != null && it.title.equals(l.cal.name, ignoreCase = true) }
-    var target by remember { mutableStateOf(sameName?.id?.toString() ?: if (l.cal.name != null || writable.isEmpty()) NEW else writable.first().id.toString()) }
-    var mode by remember { mutableStateOf(ImportMode.SKIP_EXISTING) }
+    var target by rememberSaveable { mutableStateOf(sameName?.id?.toString() ?: if (l.cal.name != null || writable.isEmpty()) NEW else writable.first().id.toString()) }
+    var mode by rememberSaveable { mutableStateOf(ImportMode.SKIP_EXISTING) }
     var preview by remember { mutableStateOf<ImportResult?>(null) }
-    var busy by remember { mutableStateOf(false) }
     val newName = l.cal.name ?: l.file?.substringBeforeLast('.') ?: context.getString(R.string.imported)
     LaunchedEffect(target, mode) {
+        // The counts of the last choice are not shown, nor imported by, under a new one.
+        preview = null
         preview = host.store.previewImport(target.toLongOrNull() ?: -1L, l.cal.series, mode)
     }
     val fmt = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
@@ -170,36 +217,37 @@ private fun CalendarImport(l: Loaded.Calendar, onDone: () -> Unit) {
         }
     }
     SettingsGroup(stringResource(R.string.import_sample)) {
-        for (s in l.cal.series.sortedBy { it.master.start.local }.take(8)) item(key = s.uid) {
+        // By place as well as uid: a file can hold one uid twice, and a key twice would throw.
+        for ((n, s) in l.cal.series.sortedBy { it.master.start.local }.take(8).withIndex()) item(key = "$n:${s.uid}") {
             WmRow(title = s.master.title.ifBlank { stringResource(R.string.untitled) }, subtitle = s.master.start.date.format(fmt) + if (s.master.isRecurring) " · " + stringResource(R.string.repeats) else "")
         }
     }
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
-        Button(enabled = !busy && (preview?.let { it.added + it.updated > 0 } ?: false), onClick = {
-            busy = true
-            scope.launch {
-                val id = target.toLongOrNull() ?: host.store.saveCollection(
+        Button(enabled = !m.busy && (preview?.let { it.added + it.updated > 0 } ?: false), onClick = {
+            val into = target
+            val how = mode
+            val color = l.cal.color ?: CALENDAR_COLORS[(calendars.size * 5) % CALENDAR_COLORS.size].first.toInt()
+            val res = context.applicationContext
+            val store = host.store
+            m.start {
+                val id = into.toLongOrNull() ?: store.saveCollection(
                     Collection(
-                        accountId = host.store.localAccount(context.getString(R.string.starter_account)), source = SourceKind.LOCAL,
-                        name = newName, color = l.cal.color ?: CALENDAR_COLORS[(calendars.size * 5) % CALENDAR_COLORS.size].first.toInt(),
+                        accountId = withContext(Dispatchers.IO) { store.localAccount(res.getString(R.string.starter_account)) }, source = SourceKind.LOCAL,
+                        name = newName, color = color,
                     ),
                     actor = "import",
                 )
-                val (r, token) = host.store.import(id, l.cal.series, mode, context.getString(R.string.import_title))
-                if (token != null) host.offerUndo(token.copy(label = context.resources.getQuantityString(R.plurals.import_done, r.added + r.updated, r.added + r.updated)))
-                onDone()
+                val (r, token) = store.import(id, l.cal.series, how, res.getString(R.string.import_title))
+                Outcome(token?.copy(label = res.resources.getQuantityString(R.plurals.import_done, r.added + r.updated, r.added + r.updated)), null, close = true)
             }
         }) { Text(stringResource(R.string.import_go)) }
     }
 }
 
 @Composable
-private fun BackupRestore(l: Loaded.Backup, onDone: () -> Unit) {
-    val host = LocalHost.current
+private fun BackupRestore(l: Loaded.Backup, m: ImportModel) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var settings by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf(false) }
     val b = l.backup
     val fmt = remember { DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT) }
     SettingsGroup(stringResource(R.string.restore_title)) {
@@ -224,12 +272,13 @@ private fun BackupRestore(l: Loaded.Backup, onDone: () -> Unit) {
     }
     Text(stringResource(R.string.restore_note), Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
-        Button(enabled = !busy, onClick = {
-            busy = true
-            scope.launch {
-                val n = Backups.restore(context, b, settings)
-                host.say(context.resources.getQuantityString(R.plurals.restore_done, n, n))
-                onDone()
+        Button(enabled = !m.busy, onClick = {
+            val res = context.applicationContext
+            val withSettings = settings
+            m.start {
+                // Off the main thread: the restore writes the habits and countdowns straight to the database.
+                val n = withContext(Dispatchers.IO) { Backups.restore(res, b, withSettings) }
+                Outcome(null, res.resources.getQuantityString(R.plurals.restore_done, n, n), close = true)
             }
         }) { Text(stringResource(R.string.restore_go)) }
     }

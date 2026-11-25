@@ -122,15 +122,22 @@ object Phone {
         runCatching { context.contentResolver.registerContentObserver(ContactsContract.Data.CONTENT_URI, true, observer) }
     }
 
-    /** A job the provider wakes when anything in it changes, while the app is not running. */
-    fun scheduleWatch(context: Context) {
+    /**
+     * A job the provider wakes when anything in it changes, while the app is not running. At
+     * start, one already waiting is kept: REPLACE there cancelled the very DeviceWorker whose run
+     * had started the process. The worker itself queues the next one behind it ([after]).
+     */
+    fun scheduleWatch(context: Context, after: Boolean = false) {
         val c = Constraints.Builder()
             .addContentUriTrigger(CalendarContract.Events.CONTENT_URI, true)
             .addContentUriTrigger(CalendarContract.Calendars.CONTENT_URI, true)
             .setTriggerContentUpdateDelay(java.time.Duration.ofSeconds(5))
             .setTriggerContentMaxDelay(java.time.Duration.ofMinutes(2))
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork("device-watch", ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<DeviceWorker>().setConstraints(c).build())
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "device-watch", if (after) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<DeviceWorker>().setConstraints(c).build(),
+        )
     }
 
     /** Subscriptions made before keys knew Google's links get the key they would get now. */
@@ -179,8 +186,9 @@ class DeviceWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         runCatching { Phone.run(applicationContext) }
         runCatching { Reminders.rearm(applicationContext, "device") }
-        // A content trigger fires once; set it again for the next change.
-        Phone.scheduleWatch(applicationContext)
+        // A content trigger fires once; set it again for the next change, to wait behind this run
+        // (KEEP would see this one still running and set nothing).
+        Phone.scheduleWatch(applicationContext, after = true)
         return Result.success()
     }
 }

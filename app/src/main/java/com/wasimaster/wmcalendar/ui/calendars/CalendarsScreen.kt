@@ -54,6 +54,7 @@ import com.wasimaster.wmcalendar.engine.ics.IcsCodec
 import com.wasimaster.wmcalendar.ui.LocalHost
 import com.wasimaster.wmcalendar.ui.common.CALENDAR_COLORS
 import com.wasimaster.wmcalendar.ui.common.ColorPicker
+import com.wasimaster.wmcalendar.ui.common.orNull
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Event
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.FileDownload
@@ -78,7 +79,9 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val calendars by host.store.collections.collectAsState()
     val accounts by host.store.accounts.collectAsState()
-    var editing by remember { mutableStateOf<Collection?>(null) }
+    // Saved as the calendar's id (or, for a new one, its account and colour), so the dialog and
+    // what was typed in it come back after a rotation or the app being killed.
+    var editing by rememberSaveable(stateSaver = remember { editingSaver(host.store) }) { mutableStateOf<Collection?>(null) }
     var menu by remember { mutableStateOf(false) }
     // By id and saved: the system's file picker can outlive this activity, and the export must still know its calendar.
     var exportingId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -150,8 +153,15 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.add_local)) }, leadingIcon = { Icon(Icons.Outlined.Event, null) }, onClick = {
                         menu = false
-                        val account = accounts.firstOrNull { it.kind == SourceKind.LOCAL }?.id ?: host.store.localAccount(context.getString(R.string.starter_account))
-                        editing = Collection(accountId = account, source = SourceKind.LOCAL, name = "", color = CALENDAR_COLORS[(calendars.size * 5) % CALENDAR_COLORS.size].first.toInt())
+                        val color = CALENDAR_COLORS[(calendars.size * 5) % CALENDAR_COLORS.size].first.toInt()
+                        val account = accounts.firstOrNull { it.kind == SourceKind.LOCAL }?.id
+                        if (account != null) editing = Collection(accountId = account, source = SourceKind.LOCAL, name = "", color = color)
+                        // Made off the main thread the first time: it is a write.
+                        else scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { host.store.localAccount(context.getString(R.string.starter_account)) } }
+                                .onSuccess { editing = Collection(accountId = it, source = SourceKind.LOCAL, name = "", color = color) }
+                                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else host.say(it.message ?: it.javaClass.simpleName) }
+                        }
                     })
                     if (!BuildConfig.OFFLINE) DropdownMenuItem(text = { Text(stringResource(R.string.holidays_add)) }, leadingIcon = { Icon(Icons.Outlined.Event, null) }, onClick = {
                         menu = false
@@ -272,7 +282,11 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
             confirmButton = {
                 TextButton(enabled = twin != null, onClick = {
                     swapping = null
-                    if (twin != null) scope.launch { host.store.swapRoute(twin.id, c.id); host.say(context.getString(R.string.shadow_swapped)) }
+                    if (twin != null) scope.launch {
+                        runCatching { host.store.swapRoute(twin.id, c.id) }
+                            .onSuccess { host.say(context.getString(R.string.shadow_swapped)) }
+                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else host.say(it.message ?: it.javaClass.simpleName) }
+                    }
                 }) { Text(stringResource(R.string.shadow_use)) }
             },
             dismissButton = { TextButton(onClick = { swapping = null }) { Text(stringResource(R.string.cancel)) } },
@@ -283,16 +297,17 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
             c, canDelete = c.id != 0L && c.source != SourceKind.DEVICE && c.source != SourceKind.CONTACTS && (c.source != SourceKind.LOCAL || calendars.count { it.source == SourceKind.LOCAL } > 1),
             onDone = { next ->
                 editing = null
-                if (next != null) scope.launch { host.store.saveCollection(next) }
+                // Caught: a refused write (a full disk) is said rather than ending the app.
+                if (next != null) scope.launch {
+                    runCatching { host.store.saveCollection(next) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else host.say(it.message ?: it.javaClass.simpleName) }
+                }
             },
             onDelete = {
                 editing = null
                 if (c.source in setOf(SourceKind.ICS_URL, SourceKind.CALDAV, SourceKind.GOOGLE, SourceKind.GOOGLE_TASKS, SourceKind.MSGRAPH)) scope.launch {
-                    host.store.accountStore.remove(c.accountId)
-                    com.wasimaster.wmcalendar.platform.Secrets.put(context, "dav:${c.accountId}", null)
-                    com.wasimaster.wmcalendar.platform.Secrets.put(context, com.wasimaster.wmcalendar.sync.SignIn.tokenName(c.accountId), null)
-                    host.say(context.getString(R.string.unsubscribed, c.title))
-                } else scope.launch { host.offerUndo(host.store.deleteCollection(c.id)) }
+                    com.wasimaster.wmcalendar.ui.files.unsubscribe(host, c.accountId, c.title)
+                } else host.change { host.store.deleteCollection(c.id) }
             },
             onExport = {
                 editing = null
@@ -303,6 +318,18 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
         )
     }
 }
+
+/**
+ * The calendar being edited, for saved state: an existing one by its id (found again in the
+ * store, and gone if it went meanwhile), a new one by its account and colour.
+ */
+private fun editingSaver(store: com.wasimaster.wmcalendar.data.CalendarStore) = androidx.compose.runtime.saveable.listSaver<Collection, Long>(
+    save = { if (it.id == 0L) listOf(0L, it.accountId, it.color.toLong()) else listOf(it.id) },
+    restore = { l ->
+        if (l[0] != 0L) store.collections.value.firstOrNull { it.id == l[0] }
+        else Collection(accountId = l[1], source = SourceKind.LOCAL, name = "", color = l[2].toInt())
+    },
+).orNull()
 
 /** "you@gmail.com · Google", "Phone". */
 @Composable
@@ -339,10 +366,11 @@ private fun ago(t: Instant): String {
 
 @Composable
 private fun CalendarDialog(c: Collection, canDelete: Boolean, onDone: (Collection?) -> Unit, onDelete: () -> Unit, onExport: () -> Unit, onSync: () -> Unit) {
-    var name by remember { mutableStateOf(c.title) }
-    var color by remember { mutableStateOf(c.shownColor) }
-    var remind by remember { mutableStateOf(c.alertOwner == AlertOwner.WM) }
-    var confirm by remember { mutableStateOf(false) }
+    // Saved, so a rotation keeps what was typed.
+    var name by rememberSaveable { mutableStateOf(c.title) }
+    var color by rememberSaveable { mutableStateOf(c.shownColor) }
+    var remind by rememberSaveable { mutableStateOf(c.alertOwner == AlertOwner.WM) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
     // A second tap on Save before the dialog closes would add a new calendar twice.
     var done by remember { mutableStateOf(false) }
     val sub = c.source in setOf(SourceKind.ICS_URL, SourceKind.CALDAV, SourceKind.GOOGLE, SourceKind.GOOGLE_TASKS, SourceKind.MSGRAPH)

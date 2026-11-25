@@ -223,14 +223,40 @@ class ApiProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
 }
 
-/** Which apps may use the public API, and which have asked. */
+/**
+ * Which apps may use the public API, and which have asked. A grant is for an app, not a name:
+ * the signing certificate of the app that asked is kept with it, so another app installed later
+ * under the allowed one's package name (the first uninstalled) does not inherit the grant.
+ */
 object ApiGrants {
     private fun lines(s: String) = s.lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    fun allowed(context: Context, pkg: String) = SuiteTrust.trusted(context, pkg) || pkg in lines(Wiring.prefs(context)[S.apiAllowed])
+    private fun certs(context: Context) = context.getSharedPreferences("api_grant_certs", Context.MODE_PRIVATE)
+
+    fun allowed(context: Context, pkg: String): Boolean {
+        if (SuiteTrust.trusted(context, pkg)) return true
+        val p = Wiring.prefs(context)
+        if (pkg !in lines(p[S.apiAllowed])) return false
+        val now = AppCerts.of(context, pkg) ?: return false
+        val kept = certs(context).getString(pkg, null)
+        return when (AppCerts.verdict(kept, now) { AppCerts.lineage(context, pkg, it) }) {
+            AppCerts.Verdict.SAME -> true
+            // Allowed before certificates were kept: the app using the grant now is taken as the one allowed.
+            AppCerts.Verdict.FIRST -> { certs(context).edit().putString(pkg, now.joinToString(",")).apply(); true }
+            AppCerts.Verdict.OTHER -> {
+                // Not the app that was allowed: the grant goes, and this one asks as any new app does.
+                p[S.apiAllowed] = (lines(p[S.apiAllowed]) - pkg).joinToString("\n")
+                certs(context).edit().remove(pkg).apply()
+                false
+            }
+        }
+    }
+
     fun asked(p: PrefStore) = lines(p[S.apiAsked]) - lines(p[S.apiAllowed]) - lines(p[S.apiRefused])
     fun ask(context: Context, pkg: String) {
         val p = Wiring.prefs(context)
         if (pkg in lines(p[S.apiRefused])) return
+        // The app asking now is the one the person sees and allows.
+        if (pkg !in lines(p[S.apiAllowed])) AppCerts.of(context, pkg)?.let { certs(context).edit().putString(pkg, it.joinToString(",")).apply() }
         p[S.apiAsked] = (lines(p[S.apiAsked]) + pkg).joinToString("\n")
     }
     fun allow(p: PrefStore, pkg: String) { p[S.apiAllowed] = (lines(p[S.apiAllowed]) + pkg).joinToString("\n"); p[S.apiRefused] = (lines(p[S.apiRefused]) - pkg).joinToString("\n") }
@@ -240,6 +266,43 @@ object ApiGrants {
     }
     fun allowedList(p: PrefStore) = lines(p[S.apiAllowed])
     fun refusedList(p: PrefStore) = lines(p[S.apiRefused])
+}
+
+/** Apps' signing certificates, as SHA-256 hex digests. */
+internal object AppCerts {
+    enum class Verdict { SAME, FIRST, OTHER }
+
+    /**
+     * Whether the app signed with [now] is the one whose certificates were [kept]. [lineage] says
+     * whether the app has proven a kept certificate is a past one of its own (a rotated key, on
+     * Android 9+); without it the sets must be equal.
+     */
+    fun verdict(kept: String?, now: List<String>, lineage: (String) -> Boolean = { false }): Verdict {
+        if (kept.isNullOrBlank()) return Verdict.FIRST
+        val old = kept.split(',').filter { it.isNotBlank() }.toSet()
+        if (old == now.toSet()) return Verdict.SAME
+        return if (old.isNotEmpty() && old.all(lineage)) Verdict.SAME else Verdict.OTHER
+    }
+
+    fun hex(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    /** The current signers' digests, sorted; null when the app cannot be seen. */
+    @Suppress("DEPRECATION")
+    fun of(context: Context, pkg: String): List<String>? = runCatching {
+        val pm = context.packageManager
+        val sigs = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo ?: return null
+            // The certificates the APK is signed with now; past ones of a rotated key are checked by lineage.
+            info.apkContentsSigners
+        } else pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures
+        sigs?.map { hex(it.toByteArray()) }?.sorted()?.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    /** Whether [pkg] has proven [digest] is one of its certificates, past ones included (Android 9+). */
+    fun lineage(context: Context, pkg: String, digest: String): Boolean = android.os.Build.VERSION.SDK_INT >= 28 && runCatching {
+        val bytes = digest.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        context.packageManager.hasSigningCertificate(pkg, bytes, PackageManager.CERT_INPUT_SHA256)
+    }.getOrDefault(false)
 }
 
 /** com.wasimaster.wmcalendar.SYNC_NOW: syncs every account now. Harmless to anyone who sends it. */

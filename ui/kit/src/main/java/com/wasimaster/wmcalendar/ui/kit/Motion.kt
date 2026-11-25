@@ -172,7 +172,8 @@ class Haptics(private val view: View, context: Context, private val spec: Haptic
                     .compose(),
             )
         } else {
-            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            // CONFIRM and REJECT exist from Android 11; older versions ignore them and give nothing.
+            view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
         }
     }
 
@@ -187,14 +188,15 @@ class Haptics(private val view: View, context: Context, private val spec: Haptic
                     .compose(),
             )
         } else {
-            view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+            view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
         }
     }
 
     private fun prim(kind: Int): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         when (kind) {
             TICK -> VibrationEffect.Composition.PRIMITIVE_TICK
-            THUD -> VibrationEffect.Composition.PRIMITIVE_THUD
+            // THUD is Android 12's; on 11 a click stands in.
+            THUD -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) VibrationEffect.Composition.PRIMITIVE_THUD else VibrationEffect.Composition.PRIMITIVE_CLICK
             else -> VibrationEffect.Composition.PRIMITIVE_CLICK
         }
     } else 0

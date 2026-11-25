@@ -1,9 +1,13 @@
 package com.wasimaster.wmcalendar.engine
 
+import com.wasimaster.wmsuite.calendar.RecurrenceExpander
+import com.wasimaster.wmsuite.calendar.RecurrenceRule
 import com.wasimaster.wmsuite.calendar.RecurrenceSet
+import com.wasimaster.wmsuite.calendar.Until
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 
 /** Turns items into the occurrences a window of days shows. */
@@ -30,10 +34,56 @@ object Expansion {
     fun recurrenceSet(master: Item): RecurrenceSet = RecurrenceSet(
         start = master.start.local,
         zone = seriesZone(master),
-        rules = master.rules,
+        rules = master.rules.map { counted(it, master.start.local, seriesZone(master)) },
         rdates = master.rdates.map { wallInSeries(master, it) },
         exdates = master.exdates.map { wallInSeries(master, it) }.toSet(),
     )
+
+    /** The last occurrence of each COUNT rule seen, by rule, start and zone. */
+    private val lastOfCount = object : LinkedHashMap<Triple<RecurrenceRule, LocalDateTime, ZoneId?>, LocalDateTime>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Triple<RecurrenceRule, LocalDateTime, ZoneId?>, LocalDateTime>?) = size > 1024
+    }
+
+    /**
+     * [rule] with its COUNT written as the last occurrence it reaches: the same occurrences, but
+     * a window can be found without counting up to it from DTSTART, which a 30-year-old daily
+     * series with a COUNT did on every redraw. Counted once per rule.
+     */
+    private fun counted(rule: RecurrenceRule, start: LocalDateTime, zone: ZoneId?): RecurrenceRule {
+        val count = rule.count ?: return rule
+        if (count < 64) return rule
+        val last = countEnd(rule, start, zone) ?: return rule
+        return rule.copy(count = null, until = Until.Floating(last))
+    }
+
+    /** The last occurrence of COUNT rule [rule]. */
+    private fun countEnd(rule: RecurrenceRule, start: LocalDateTime, zone: ZoneId?): LocalDateTime? {
+        if (rule.count!! < 64) return RecurrenceExpander.expand(rule, start, zone).lastOrNull()
+        val key = Triple(rule, start, zone)
+        synchronized(lastOfCount) { lastOfCount[key] }?.let { return it }
+        return RecurrenceExpander.expand(rule, start, zone).lastOrNull()?.also { synchronized(lastOfCount) { lastOfCount[key] = it } }
+    }
+
+    /**
+     * When [master]'s last occurrence starts at the latest, in its own wall time; null when it
+     * never ends. A bound rather than the exact last one where an UNTIL says when.
+     */
+    fun lastStart(master: Item): LocalDateTime? {
+        if (!master.isRecurring) return master.start.local
+        val zone = seriesZone(master)
+        var last = master.start.local
+        for (r in master.rules) {
+            val end = when (val u = r.until) {
+                is Until.OnDate -> u.date.plusDays(1).atStartOfDay()
+                is Until.Floating -> u.dateTime
+                is Until.AtInstant -> runCatching { LocalDateTime.ofInstant(u.instant, zone ?: ZoneOffset.UTC) }.getOrNull() ?: return null
+                null -> if (r.count != null) countEnd(r, master.start.local, zone) ?: return null else return null
+            }
+            last = maxOf(last, end)
+        }
+        for (d in master.rdates) last = maxOf(last, wallInSeries(master, d))
+        return last
+    }
 
     /**
      * The occurrences of [master] and its [overrides] that touch [window], in [viewZone].

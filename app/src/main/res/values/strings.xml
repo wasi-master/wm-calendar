@@ -505,6 +505,7 @@
     <string name="import_go">Import</string>
     <string name="import_empty">This file has no events in it</string>
     <string name="import_not_backup">This zip is not a WM Calendar backup</string>
+    <string name="import_backup_too_new">This backup is from a newer version of WM Calendar. Update the app to restore it.</string>
     <string name="import_skipped">%d other entries (journals, free/busy) left out</string>
     <string name="imported">Imported</string>
     <string name="file_unreadable">This file could not be opened</string>
@@ -1154,6 +1155,8 @@
     <string name="tasker_text">What to add</string>
     <string name="tasker_as_event">Adds an event (tap for a task)</string>
     <string name="tasker_as_task">Adds a task (tap for an event)</string>
+    <!-- Shown on the Tasker edit screen when the app that opened it is not a known automation app. -->
+    <string name="tasker_unknown_caller">Only continue if you started this from Tasker or an automation app you trust.</string>
     <!-- Help that reads the calendar -->
     <string name="g_away">While you were away</string>
     <string name="s_away">Say what changed while I was away</string>
@@ -1247,12 +1250,18 @@
 
     <string name="ripple_offer">%d more right after it</string>
     <string name="ripple_move">Move them too</string>
-    <string name="ripple_label">Move %d events along</string>
+    <plurals name="ripple_label">
+        <item quantity="one">Move %d event along</item>
+        <item quantity="other">Move %d events along</item>
+    </plurals>
 
     <string name="late_action">Late %d min</string>
     <string name="late_tell">Tell guests</string>
     <string name="late_mail_subject">Running late: %s</string>
-    <string name="late_mail_body">I’m running about %1$d minutes late for %2$s.</string>
+    <plurals name="late_mail_body">
+        <item quantity="one">I’m running about %1$d minute late for %2$s.</item>
+        <item quantity="other">I’m running about %1$d minutes late for %2$s.</item>
+    </plurals>
     <string name="late_label">Running %1$d min late for “%2$s”</string>
 
     <string name="join_service">Join %s</string>

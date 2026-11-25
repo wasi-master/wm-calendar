@@ -138,6 +138,33 @@ object TimelineLayout {
 
     /** Snaps a minute to the nearest [step]. */
     fun snap(minute: Int, step: Int): Int = ((minute + step / 2).floorDiv(step)) * step
+
+    /**
+     * The events of a day's [placed] blocks that the hours shown leave out: wholly before
+     * [firstHour], and wholly from [lastHour] on. The grid cannot scroll to them, so it marks them.
+     */
+    fun outsideHours(placed: List<Placed>, firstHour: Int, lastHour: Int): Pair<List<Instance>, List<Instance>> {
+        if (firstHour <= 0 && lastHour >= 24) return emptyList<Instance>() to emptyList()
+        val before = ArrayList<Instance>()
+        val after = ArrayList<Instance>()
+        for (p in placed) {
+            // A "+N" block stands for every event folded into it.
+            val all = p.hidden.ifEmpty { listOf(p.instance) }
+            if (firstHour > 0 && p.endMin <= firstHour * 60) before += all
+            else if (lastHour < 24 && p.startMin >= lastHour * 60) after += all
+        }
+        return before.distinctBy { it.key } to after.distinctBy { it.key }
+    }
+}
+
+/**
+ * The days of [i] from [first] to [last], both included, or null when it touches none: an event
+ * running for years costs a view only the days it shows, not one step for each day it lasts.
+ */
+fun daysWithin(i: Instance, first: LocalDate, last: LocalDate): com.wasimaster.wmcalendar.engine.DayRange? {
+    val a = maxOf(i.startDay, first)
+    val b = minOf(i.days.last, last)
+    return if (b.isBefore(a)) null else com.wasimaster.wmcalendar.engine.DayRange(a, b)
 }
 
 /** One bar in a week row: an event over one or more days, on a lane. */

@@ -143,7 +143,8 @@ fun SeriesHints(i: Instance, master: Item?, onDone: () -> Unit) {
                             Expansion.recurrenceSet(m).occurrences(host.now).firstOrNull()?.let { m to it }
                         } ?: return@launch
                         val edited = SeriesPatterns.applyDrift(m, next, d, Looks.firstDay(p))
-                        host.offerUndo(host.store.edit(m.id, next, edited, EditScope.FOLLOWING, "you"))
+                        // The series may have gone or turned read-only meanwhile: no crash from the app's scope.
+                        runCatching { host.store.edit(m.id, next, edited, EditScope.FOLLOWING, "you") }.getOrNull()?.let(host::offerUndo)
                     }
                     onDone()
                 }) { Text(stringResource(R.string.drift_apply)) }

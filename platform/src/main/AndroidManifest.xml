@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <!-- DeviceMirror.otherReminderApps looks for apps that ring the calendar provider's reminders
+             (Google Calendar, Samsung Calendar); from Android 11 they are invisible without this. -->
+        <intent>
+            <action android:name="android.intent.action.EVENT_REMINDER" />
+            <data android:scheme="content" android:host="com.android.calendar" />
+        </intent>
+    </queries>
+</manifest>

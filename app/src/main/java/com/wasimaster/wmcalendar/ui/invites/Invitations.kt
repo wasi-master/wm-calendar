@@ -34,7 +34,6 @@ import androidx.core.content.FileProvider
 import com.wasimaster.wmcalendar.R
 import com.wasimaster.wmcalendar.data.CalendarStore
 import com.wasimaster.wmcalendar.engine.Attendee
-import com.wasimaster.wmcalendar.engine.Expansion
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.engine.Invites
 import com.wasimaster.wmcalendar.engine.Item
@@ -272,7 +271,12 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
     val found by produceState<Pair<Long, com.wasimaster.wmcalendar.engine.ics.IcsSeries>?>(null, changes) {
         value = withContext(Dispatchers.IO) { host.store.seriesByUid(one.uid) }
     }
-    val outcome = remember(found, message) { Itip.outcome(message, found?.second) }
+    // The series split off this one by an earlier change to "this and every later" occurrence.
+    val splits by produceState(emptyList<com.wasimaster.wmcalendar.engine.ics.IcsSeries>(), found) {
+        val head = found?.second
+        value = if (head == null) emptyList() else withContext(Dispatchers.IO) { Itip.family(head) { host.store.seriesByUid(it)?.second }.drop(1) }
+    }
+    val outcome = remember(found, splits, message) { Itip.outcome(message, found?.second, splits) }
     var target by remember { mutableStateOf(writable.firstOrNull { it.id.toString() == p[S.defaultCalendar] }?.id ?: writable.firstOrNull()?.id) }
     var sent by remember { mutableStateOf<Pair<Item, Partstat>?>(null) }
     val mine = InviteSetup.mine(host.store, p)
@@ -303,10 +307,13 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
 
     fun answerAndSave(answer: Partstat?) {
         val coll = target ?: return
-        val series = (outcome as? com.wasimaster.wmcalendar.engine.ics.ItipOutcome.New)?.series ?: return
-        val answered = if (answer == null) series else com.wasimaster.wmcalendar.engine.ics.IcsSeries(Invites.respond(series.master, mine, answer), series.overrides.map { Invites.respond(it, mine, answer) })
+        val new = outcome as? com.wasimaster.wmcalendar.engine.ics.ItipOutcome.New ?: return
+        val all = (listOf(new.series) + new.splits).map { series ->
+            if (answer == null) series else com.wasimaster.wmcalendar.engine.ics.IcsSeries(Invites.respond(series.master, mine, answer), series.overrides.map { Invites.respond(it, mine, answer) })
+        }
+        val answered = all.first()
         scope.launch {
-            val (_, token) = host.store.import(coll, listOf(answered), com.wasimaster.wmcalendar.engine.ics.ImportMode.REPLACE, context.getString(R.string.invite_added, one.title), actor = "you")
+            val (_, token) = host.store.import(coll, all, com.wasimaster.wmcalendar.engine.ics.ImportMode.REPLACE, context.getString(R.string.invite_added, one.title), actor = "you")
             token?.let(host::offerUndo)
             if (answer != null && answer != Partstat.DECLINED) one.organizer?.let { InviteSetup.trust(p, it) }
             if (answer != null) sent = answered.master to answer
@@ -351,7 +358,8 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
                     TextButton(onClick = {
                         val (coll, _) = found ?: return@TextButton
                         scope.launch {
-                            host.store.import(coll, listOf(outcome.series), com.wasimaster.wmcalendar.engine.ics.ImportMode.REPLACE, context.getString(R.string.invite_updated, one.title), actor = "you").second?.let(host::offerUndo)
+                            // A change from one occurrence on splits the series; a whole new copy replaces what split off before.
+                            write(host, coll, listOf(outcome.series) + outcome.splits, splits.filter { it.uid in outcome.removed }, context.getString(R.string.invite_updated, one.title))
                             onDone()
                         }
                     }) { Text(stringResource(R.string.invite_apply)) }
@@ -361,18 +369,13 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
         is com.wasimaster.wmcalendar.engine.ics.ItipOutcome.Cancel -> if (found != null) SettingsGroup(null) {
             item("remove") {
                 TextButton(modifier = Modifier.padding(16.dp), onClick = {
-                    val (_, s) = found ?: return@TextButton
+                    val (coll, s) = found ?: return@TextButton
                     scope.launch {
-                        if (outcome.occurrences.isEmpty()) {
-                            host.offerUndo(host.store.delete(s.master.id, s.master.start.local, com.wasimaster.wmcalendar.engine.EditScope.ALL, "you"))
-                        } else {
-                            // Each occurrence in the series' own clock, whatever zone the organiser wrote it in.
-                            val tokens = outcome.occurrences.map { Expansion.wallInSeries(s.master, it) }.distinct()
-                                .map { host.store.delete(s.master.id, it, com.wasimaster.wmcalendar.engine.EditScope.THIS, "you") }
-                            // One Undo brings every one of them back, the latest change first.
-                            if (tokens.size == 1) host.offerUndo(tokens.single())
-                            else host.sayUndo(tokens.last().label) { host.scope.launch { tokens.asReversed().forEach { host.store.undo(it) } } }
-                        }
+                        // Every occurrence (each matched in the series' own clock, whatever zone the organiser wrote it in),
+                        // and from a "this and every later one" the rest of the series, written as one change: one Undo,
+                        // here or from the history, brings it all back.
+                        val w = Itip.cancelled(s, outcome, splits)
+                        write(host, coll, w.put, (listOf(s) + splits).filter { it.uid in w.removed }, context.getString(R.string.invite_cancelled, from.orEmpty()))
                         onDone()
                     }
                 }) { Text(stringResource(R.string.invite_remove)) }
@@ -380,14 +383,15 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
         }
         is com.wasimaster.wmcalendar.engine.ics.ItipOutcome.Reply -> if (found != null) SettingsGroup(null) {
             item("reply") {
+                val applied = stringResource(R.string.invite_reply_applied, outcome.email)
                 TextButton(modifier = Modifier.padding(16.dp), onClick = {
-                    val (_, s) = found ?: return@TextButton
+                    val (coll, s) = found ?: return@TextButton
                     // RFC 5545 names an occurrence by its moment, not its wall time: an id written in the
                     // organiser's zone or in UTC is matched in the series' own clock (by date for whole days).
-                    val rid = outcome.occurrence?.let { Expansion.wallInSeries(s.master, it) }
-                    val items = if (rid == null) listOf(s.master) + s.overrides else s.overrides.filter { o -> o.recurrenceId?.let { Expansion.wallInSeries(s.master, it) } == rid }.ifEmpty { listOf(s.master) }
+                    // An answer for one occurrence with no copy of its own gets one, not the whole series.
+                    val put = Itip.replied(s, outcome, splits)
                     scope.launch {
-                        host.offerUndo(host.store.putAll(items.map { Itip.applyReply(it, outcome.email, outcome.answer) }, context.getString(R.string.invite_reply_applied, outcome.email)))
+                        write(host, coll, put, emptyList(), applied)
                         onDone()
                     }
                 }) { Text(stringResource(R.string.invite_reply_apply)) }
@@ -395,6 +399,15 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
         }
         else -> Unit
     }
+}
+
+/**
+ * Writes [put] into [coll] (each series over the one with its UID) and deletes [removed], as one
+ * change: one Undo, from the snackbar or the "Undo last change" menu, takes all of it back.
+ */
+private suspend fun write(host: AppHost, coll: Long, put: List<com.wasimaster.wmcalendar.engine.ics.IcsSeries>, removed: List<com.wasimaster.wmcalendar.engine.ics.IcsSeries>, label: String) {
+    if (put.isEmpty() && removed.isEmpty()) return
+    host.store.import(coll, put, com.wasimaster.wmcalendar.engine.ics.ImportMode.REPLACE, label, actor = "you", remove = removed.map { it.master.id }).second?.let(host::offerUndo)
 }
 
 private fun changeLabel(c: com.wasimaster.wmcalendar.engine.ics.InviteChange) = when (c) {

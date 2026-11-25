@@ -101,7 +101,11 @@ class ReminderReceiver : BroadcastReceiver() {
                     .setAutoCancel(true)
                     .setContentIntent(Reminders.openApp(context))
                     .build()
-                runCatching { NotificationManagerCompat.from(context).notify(7, n) }
+                try {
+                    NotificationManagerCompat.from(context).notify(7, n)
+                } catch (_: SecurityException) {
+                    // Notifications not allowed; Reminder Health says so.
+                }
             }
         }
     }

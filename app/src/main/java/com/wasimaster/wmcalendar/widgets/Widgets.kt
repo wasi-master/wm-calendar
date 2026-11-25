@@ -55,13 +55,16 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as JTextStyle
 import java.util.Locale
 
+/** The language the widget is drawn in: the context's, which follows a per-app language too. */
+internal fun locale(context: Context): Locale = context.resources.configuration.locales[0] ?: Locale.getDefault()
+
 private fun time(context: Context, t: LocalDateTime): String =
     t.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"))
 
 private fun dayTitle(context: Context, d: LocalDate, today: LocalDate): String = when (d) {
     today -> context.getString(R.string.today)
     today.plusDays(1) -> context.getString(R.string.tomorrow)
-    else -> d.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault()))
+    else -> d.format(DateTimeFormatter.ofPattern("EEE, d MMM", locale(context)))
 }
 
 private fun whenText(context: Context, i: Instance): String =
@@ -85,8 +88,8 @@ open class AgendaWidget(private val days: Int? = null) : GlanceAppWidget() {
         Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp).padding(14.dp)) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(GlanceModifier.defaultWeight().clickable(WidgetKit.openDay(context, today))) {
-                    Text(today.dayOfWeek.getDisplayName(JTextStyle.FULL, Locale.getDefault()), style = WidgetKit.style(colors.today, (ts - 1).sp, FontWeight.Medium))
-                    Text(today.format(DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault())), style = WidgetKit.style(colors.text, (ts + 6).sp, FontWeight.Bold))
+                    Text(today.dayOfWeek.getDisplayName(JTextStyle.FULL, locale(context)), style = WidgetKit.style(colors.today, (ts - 1).sp, FontWeight.Medium))
+                    Text(today.format(DateTimeFormatter.ofPattern("d MMMM", locale(context))), style = WidgetKit.style(colors.text, (ts + 6).sp, FontWeight.Bold))
                 }
                 Box(
                     GlanceModifier.size(36.dp).background(colors.primary).cornerRadius(18.dp).clickable(WidgetKit.newEvent(context))
@@ -129,7 +132,7 @@ private fun DayColumn(context: Context, d: LocalDate, today: LocalDate, colors: 
     val isToday = d == today
     Column(GlanceModifier.width(44.dp).clickable(WidgetKit.openDay(context, d))) {
         Text(
-            d.dayOfWeek.getDisplayName(JTextStyle.SHORT, Locale.getDefault()),
+            d.dayOfWeek.getDisplayName(JTextStyle.SHORT, locale(context)),
             style = WidgetKit.style(if (isToday) colors.today else colors.textMid, (colors.textSize - 2).sp, FontWeight.Medium), maxLines = 1,
         )
         Text(d.dayOfMonth.toString(), style = WidgetKit.style(if (isToday) colors.today else colors.text, (colors.textSize + 7).sp, if (isToday) FontWeight.Bold else FontWeight.Normal), maxLines = 1)
@@ -172,6 +175,8 @@ class NextWidget : GlanceAppWidget() {
             val today = LocalDate.now()
             val now = Instant.now()
             val next = withContext(Dispatchers.IO) { WidgetKit.upcoming(context, today, 14).firstOrNull { !it.allDay && it.end > now } }
+            // Redrawn again when what it says next changes: "Now" at the start, the next one at the end.
+            WidgetClock.armNext(context, WidgetClock.boundary(next?.start, next?.end, now))
             Data(today, now, next, WidgetKit.colors(context))
         }) { data ->
             val today = data.today
@@ -249,7 +254,7 @@ class MonthWidget : GlanceAppWidget() {
             Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp).padding(8.dp)) {
                 Row(GlanceModifier.fillMaxWidth().padding(start = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        month.month.getDisplayName(JTextStyle.FULL_STANDALONE, Locale.getDefault()).replaceFirstChar { it.titlecase() },
+                        month.month.getDisplayName(JTextStyle.FULL_STANDALONE, locale(context)).replaceFirstChar { it.titlecase() },
                         GlanceModifier.defaultWeight().clickable(WidgetKit.openApp(context)),
                         style = WidgetKit.style(colors.text, (colors.textSize + 2).sp, FontWeight.Bold),
                     )
@@ -262,7 +267,7 @@ class MonthWidget : GlanceAppWidget() {
                 Row(GlanceModifier.fillMaxWidth()) {
                     for (k in 0 until 7) {
                         val d = first.plus(k.toLong())
-                        Text(d.getDisplayName(JTextStyle.NARROW, Locale.getDefault()), GlanceModifier.width(cell), style = WidgetKit.style(colors.textMid, 10.sp).copy(textAlign = TextAlign.Center))
+                        Text(d.getDisplayName(JTextStyle.NARROW, locale(context)), GlanceModifier.width(cell), style = WidgetKit.style(colors.textMid, 10.sp).copy(textAlign = TextAlign.Center))
                     }
                 }
                 weeks.forEachIndexed { n, w ->

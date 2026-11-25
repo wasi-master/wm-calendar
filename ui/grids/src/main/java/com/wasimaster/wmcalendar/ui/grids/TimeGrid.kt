@@ -140,8 +140,12 @@ fun TimeGrid(
     // Per-day placements, laid out once per list and kept while scrolling.
     val placedCache = remember(instances, style.overlap, style.maxColumns) { HashMap<LocalDate, List<Placed>>() }
     fun placed(day: LocalDate) = placedCache.getOrPut(day) { TimelineLayout.layout(instances, day, style.overlap, style.maxColumns) }
+    // What each day holds before the first hour shown and after the last, for the marks at the grid's edges.
+    val outsideCache = remember(instances, style.overlap, style.maxColumns, style.firstHour, style.lastHour) { HashMap<LocalDate, Pair<List<Instance>, List<Instance>>>() }
+    fun outside(day: LocalDate) = outsideCache.getOrPut(day) { TimelineLayout.outsideHours(placed(day), style.firstHour, style.lastHour) }
 
     val latest by rememberUpdatedState(Triple(instances, style, dragLocked))
+    val motionNow by rememberUpdatedState(motion)
     val cbTap by rememberUpdatedState(onEventTap)
     val cbSlot by rememberUpdatedState(onSlotTap)
     val cbCreate by rememberUpdatedState(onCreate)
@@ -203,8 +207,20 @@ fun TimeGrid(
         }
 
         val geo = GridGeo(w, gutter, headerH, allDayH, bodyTop, hourPx, style.firstHour, state)
+        // The marks for events outside the hours shown: a chevron and a count, in a pill at the column's edge.
+        val markText = typo.labelSmall
+        val markH = with(density) { maxOf(18.dp.toPx(), measurer.measure("9", markText).size.height + 4.dp.toPx()) }
+        val markW = with(density) { maxOf(30.dp.toPx(), measurer.measure("99", markText).size.width + 20.dp.toPx()) }
+        val markPad = with(density) { 3.dp.toPx() }
         // What a tap reads when it lands: the gesture loop outlives this composition, so it must not keep these from the first one.
-        val live by rememberUpdatedState(GridLive(geo, spanBars, bodyTop, canFold, moreTop, lanes, visible.first, bodyH, hours, full) { d: LocalDate -> placed(d) })
+        val live by rememberUpdatedState(
+            GridLive(
+                geo, spanBars, bodyTop, canFold, moreTop, lanes, visible.first, bodyH, hours, full,
+                headerH = headerH, laneH = laneH, laneTop = laneTop, defaultLength = defaultLength, tapEmptyCreates = tapEmptyCreates,
+                lastHour = style.lastHour, markW = markW, markH = markH, markPad = markPad,
+                outside = { d: LocalDate -> outside(d) },
+            ) { d: LocalDate -> placed(d) },
+        )
         // Where the grid's events are now, asked for only when the view is about to change: for the morph.
         val registry = LocalMorph.current
         val placedAt = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
@@ -229,9 +245,9 @@ fun TimeGrid(
                         if (b.lane >= lv.lanes) continue
                         val x0 = g.xOf(lv.first.plusDays(b.firstCol.toLong())) + two
                         val x1 = g.xOf(lv.first.plusDays(b.lastCol.toLong() + 1)) - two
-                        val y = headerH + 2 * two + b.lane * laneH
+                        val y = lv.headerH + 2 * two + b.lane * lv.laneH
                         val p = chipPaint(b.instance, if (st.chipStyle == ChipStyle.DOT) ChipStyle.TINTED else st.chipStyle, tile, ink, false, st.dimPast)
-                        val r = androidx.compose.ui.geometry.Rect(maxOf(x0, g.gutter), y, x1, y + laneH - 1.5f * two)
+                        val r = androidx.compose.ui.geometry.Rect(maxOf(x0, g.gutter), y, x1, y + lv.laneH - 1.5f * two)
                         if (r.width > 0f) registry.toContainer(coords, r)?.let { out.putIfAbsent(morphKey(b.instance), MorphItem(it, p.fill, p.text, chipTitle(b.instance, ""), corner, barSp)) }
                     }
                     val firstDay = floor(state.position.value).toLong()
@@ -290,7 +306,7 @@ fun TimeGrid(
                         if (dwell > 550) {
                             dwell = 0
                             val dir = if (p.x > w - edge) 1 else -1
-                            scope.launch { state.position.animateTo(state.position.value + dir * maxOf(1f, floor(state.daysVisible.value)), motion.glide()) }
+                            scope.launch { state.position.animateTo(state.position.value + dir * maxOf(1f, floor(state.daysVisible.value)), motionNow.glide()) }
                             haptics.page()
                         }
                     } else dwell = 0
@@ -369,7 +385,7 @@ fun TimeGrid(
                             val lv = live
                             val geo = lv.geo
                             when {
-                                p.y < headerH -> geo.dayAt(p.x)?.let { cbHeader(it) }
+                                p.y < lv.headerH -> geo.dayAt(p.x)?.let { cbHeader(it) }
                                 p.y < lv.bodyTop -> {
                                     // Opened, the row under the lanes lists what still did not fit in them.
                                     val beyond = if (allDayOpen && lv.canFold && p.y >= lv.moreTop) geo.dayAt(p.x)?.let { d ->
@@ -379,12 +395,17 @@ fun TimeGrid(
                                     val more = cbMore
                                     if (beyond != null && beyond.second.isNotEmpty() && more != null) { more(beyond.first, beyond.second); return@awaitEachGesture }
                                     if (lv.canFold && (p.y >= lv.moreTop || p.x < geo.gutter)) { allDayOpen = !allDayOpen; haptics.click(); return@awaitEachGesture }
-                                    val bar = geo.barAt(p, lv.spanBars, laneH, lv.first, lv.lanes, laneTop)
+                                    val bar = geo.barAt(p, lv.spanBars, lv.laneH, lv.first, lv.lanes, lv.laneTop)
                                     if (bar != null) cbTap(bar) else geo.dayAt(p.x)?.let { cbHeader(it) }
                                 }
                                 else -> {
-                                    val hit = geo.dayAt(p.x)?.let { d -> geo.blockAt(p, d, lv.placed(d)) }
                                     val more = cbMore
+                                    // A mark for the events before the first hour or after the last: they are listed, as a "+N" lists its own.
+                                    lv.markAt(p)?.let { (d, list) ->
+                                        if (more != null) more(d, list) else cbTap(list.first())
+                                        return@awaitEachGesture
+                                    }
+                                    val hit = geo.dayAt(p.x)?.let { d -> geo.blockAt(p, d, lv.placed(d)) }
                                     if (hit != null && hit.hidden.isNotEmpty() && more != null) {
                                         // "+N": every event it stands for, not only the first.
                                         more(hit.day, hit.hidden)
@@ -392,9 +413,11 @@ fun TimeGrid(
                                         cbTap(hit.instance)
                                     } else {
                                         val d = geo.dayAt(p.x) ?: return@awaitEachGesture
+                                        // Under the last hour shown there is no time to tap.
+                                        if (p.y > geo.yOf(lv.lastHour * 60)) return@awaitEachGesture
                                         // Never 24:00, which is the next day.
                                         val m = TimelineLayout.snap(geo.minuteAt(p.y), st.snapMinutes).coerceIn(0, 24 * 60 - st.snapMinutes)
-                                        if (tapEmptyCreates && !locked) cbCreate(d, m, m + defaultLength, false)
+                                        if (lv.tapEmptyCreates && !locked) cbCreate(d, m, m + lv.defaultLength, false)
                                         else cbSlot(d.atTime(LocalTime.MIN).plusMinutes(m.toLong()))
                                     }
                                 }
@@ -408,10 +431,12 @@ fun TimeGrid(
                             // Read fresh: this gesture loop outlives the composition that started it.
                             val lv = live
                             val geo = lv.geo
-                            if (locked || startPos.y < headerH) return@awaitEachGesture
+                            if (locked || startPos.y < lv.headerH) return@awaitEachGesture
+                            // A mark is no event and no time: nothing to lift or draw from it.
+                            if (startPos.y >= lv.bodyTop && lv.markAt(startPos) != null) return@awaitEachGesture
                             val d = geo.dayAt(startPos.x) ?: return@awaitEachGesture
                             val hit = if (startPos.y >= lv.bodyTop) geo.blockAt(startPos, d, lv.placed(d)) else null
-                            val bar = if (startPos.y in headerH..lv.bodyTop) geo.barAt(startPos, lv.spanBars, laneH, lv.first, lv.lanes, laneTop) else null
+                            val bar = if (startPos.y in lv.headerH..lv.bodyTop) geo.barAt(startPos, lv.spanBars, lv.laneH, lv.first, lv.lanes, lv.laneTop) else null
                             val m = geo.minuteAt(startPos.y)
                             when {
                                 // A "+N" block stands for several events: there is no one event to lift.
@@ -435,9 +460,9 @@ fun TimeGrid(
                                     drag = GridDrag(GridDrag.Kind.MOVE, bar, d, 0, 0, allDay = true)
                                     haptics.lift()
                                 }
-                                hit == null && startPos.y >= lv.bodyTop -> {
+                                hit == null && startPos.y >= lv.bodyTop && startPos.y <= geo.yOf(lv.lastHour * 60) -> {
                                     val s = TimelineLayout.snap(m, st.snapMinutes).coerceIn(0, 24 * 60 - st.snapMinutes)
-                                    drag = GridDrag(GridDrag.Kind.CREATE, null, d, s, (s + defaultLength).coerceAtMost(24 * 60))
+                                    drag = GridDrag(GridDrag.Kind.CREATE, null, d, s, (s + lv.defaultLength).coerceAtMost(24 * 60))
                                     haptics.lift()
                                 }
                                 else -> return@awaitEachGesture
@@ -509,11 +534,11 @@ fun TimeGrid(
                                     }
                                     GridDrag.Kind.RESIZE -> cur.copy(day = cur.day, endMin = maxOf(cur.startMin + step, TimelineLayout.snap(m, step)).coerceAtMost(24 * 60))
                                     GridDrag.Kind.MOVE -> {
-                                        val toAllDay = c.position.y in headerH..lv.bodyTop
+                                        val toAllDay = c.position.y in lv.headerH..lv.bodyTop
                                         if (toAllDay) cur.copy(day = day, allDay = true)
                                         else {
                                             // A bar from the all-day strip has no length of its own here: it gets the default one.
-                                            val len = if (cur.instance?.allDay == true) defaultLength else (cur.endMin - cur.startMin).takeIf { it > 0 } ?: defaultLength
+                                            val len = if (cur.instance?.allDay == true) lv.defaultLength else (cur.endMin - cur.startMin).takeIf { it > 0 } ?: lv.defaultLength
                                             // An event carried from before midnight may still start the day before.
                                             val s = TimelineLayout.snap(m - grabOffsetMin, step).coerceIn(minOf(0, step - len), 24 * 60 - step)
                                             cur.copy(day = day, startMin = s, endMin = s + len, allDay = false)
@@ -578,7 +603,7 @@ fun TimeGrid(
                             val from = state.position.value
                             val projected = from - v.x / colW * 0.18f
                             val target = state.settle(projected, startPosition)
-                            scope.launch { state.position.animateTo(target, motion.glide(), initialVelocity = -v.x / colW) }
+                            scope.launch { state.position.animateTo(target, motionNow.glide(), initialVelocity = -v.x / colW) }
                         } else {
                             fling = scope.launch {
                                 val a = Animatable(state.scrollY)
@@ -601,7 +626,8 @@ fun TimeGrid(
             val g = geo
             // ---- body ----
             drawRect(cal.page)
-            clipRect(g.gutter, bodyTop, size.width, size.height) {
+            // Down to the last hour shown: an event or the now line past it must not be drawn on the page under the hours.
+            clipRect(g.gutter, bodyTop, size.width, minOf(size.height, g.yOf(style.lastHour * 60)).coerceAtLeast(bodyTop)) {
                 // An hour is a tile with a little of the page around it, as Google Calendar draws it.
                 val gap = 1.5.dp.toPx()
                 val tileCorner = CornerRadius(minOf(6.dp.toPx(), hourPx / 4f))
@@ -656,13 +682,38 @@ fun TimeGrid(
                     }
                 }
                 // Now.
-                if (style.showNowLine) {
+                val nowMin = now.hour * 60 + now.minute
+                // Only within the hours shown: before the first or after the last there is no place for it.
+                if (style.showNowLine && nowMin >= style.firstHour * 60 && nowMin <= style.lastHour * 60) {
                     // A dot and a line across today only, in the ink colour, as Google Calendar draws now.
-                    val ny = g.yOf(now.hour * 60 + now.minute)
+                    val ny = g.yOf(nowMin)
                     val tx = g.xOf(today)
                     val ink = colors.onSurface.copy(alpha = 0.85f)
                     drawLine(ink, Offset(tx, ny), Offset(tx + g.colW, ny), 1.5.dp.toPx())
                     drawCircle(ink, 5.dp.toPx(), Offset(tx + 1.dp.toPx(), ny))
+                }
+                // Events before the first hour shown or after the last: the grid cannot scroll to them, so a mark
+                // at the edge of the hours says how many there are, and a tap lists them.
+                if (style.firstHour > 0 || style.lastHour < 24) for (e in first..last) {
+                    val d = LocalDate.ofEpochDay(e)
+                    val x = g.xOf(d)
+                    if (x > size.width || x + g.colW < g.gutter) continue
+                    val (before, after) = outside(d)
+                    for ((list, early) in listOf(before to true, after to false)) {
+                        if (list.isEmpty()) continue
+                        val r = g.markRect(d, early, style.lastHour, markW, markH, markPad)
+                        drawRoundRect(colors.secondaryContainer, r.topLeft, r.size, CornerRadius(r.height / 2f))
+                        val ink2 = colors.onSecondaryContainer
+                        val cw = 3.5.dp.toPx()
+                        val cx = r.left + r.height / 2f + 1.dp.toPx()
+                        val cy = r.center.y
+                        val dy = if (early) -cw / 2f else cw / 2f
+                        val chevron = androidx.compose.ui.graphics.Path().apply { moveTo(cx - cw, cy - dy); lineTo(cx, cy + dy); lineTo(cx + cw, cy - dy) }
+                        drawPath(chevron, ink2, style = Stroke(1.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                        val t = measurer.measure(if (list.size > 99) "99+" else list.size.toString(), markText.copy(color = ink2, fontWeight = FontWeight.SemiBold))
+                        val tx = maxOf(cx + cw + 2.dp.toPx(), r.right - t.size.width - r.height / 3f)
+                        clipRect(r.left, r.top, r.right, r.bottom) { drawText(t, topLeft = Offset(tx, cy - t.size.height / 2f)) }
+                    }
                 }
                 // What is being carried.
                 drag?.let { dr ->
@@ -793,6 +844,17 @@ internal class GridGeo(
     fun yOf(minute: Int): Float = bodyTop + (minute - firstHour * 60) / 60f * hourPx - state.scrollY
     fun minuteAtRaw(y: Float): Float = (y - bodyTop + state.scrollY) / hourPx * 60f + firstHour * 60
     fun minuteAt(y: Float): Int = minuteAtRaw(y).roundToInt().coerceIn(0, 24 * 60)
+
+    /**
+     * Where day [d]'s mark for events before the first hour ([early]) or after [lastHour] sits: at
+     * the right of its column, just inside the edge of the hours, so it scrolls with them.
+     */
+    fun markRect(d: LocalDate, early: Boolean, lastHour: Int, w: Float, h: Float, pad: Float): androidx.compose.ui.geometry.Rect {
+        val right = xOf(d) + colW - pad
+        val width = minOf(w, colW - pad * 2).coerceAtLeast(1f)
+        val top = if (early) yOf(firstHour * 60) + pad else yOf(lastHour * 60) - pad - h
+        return androidx.compose.ui.geometry.Rect(right - width, top, right, top + h)
+    }
 
     fun blockAt(p: Offset, d: LocalDate, list: List<Placed>): Placed? {
         val x0 = xOf(d)
@@ -950,8 +1012,29 @@ internal class GridLive(
     val hours: Int,
     /** The most lanes the opened strip shows; bars past them are reached through its "+N". */
     val full: Int,
+    val headerH: Float,
+    val laneH: Float,
+    val laneTop: Float,
+    val defaultLength: Int,
+    val tapEmptyCreates: Boolean,
+    val lastHour: Int,
+    val markW: Float,
+    val markH: Float,
+    val markPad: Float,
+    /** A day's events before the first hour shown, and after the last. */
+    val outside: (LocalDate) -> Pair<List<Instance>, List<Instance>>,
     val placed: (LocalDate) -> List<Placed>,
-)
+) {
+    /** The day and the events of the mark under [p], at the top or bottom edge of the hours, if there is one. */
+    fun markAt(p: Offset): Pair<LocalDate, List<Instance>>? {
+        val d = geo.dayAt(p.x) ?: return null
+        val (before, after) = outside(d)
+        // A little wider than drawn: the pill is small for a finger.
+        if (before.isNotEmpty() && geo.markRect(d, true, lastHour, markW, markH, markPad).inflate(markPad * 2).contains(p)) return d to before
+        if (after.isNotEmpty() && geo.markRect(d, false, lastHour, markW, markH, markPad).inflate(markPad * 2).contains(p)) return d to after
+        return null
+    }
+}
 
 /** Where an event was before a sync or an invitation moved it: drawn as a dashed outline. */
 data class GhostBlock(val day: LocalDate, val startMin: Int, val endMin: Int, val color: Int)

@@ -80,7 +80,12 @@ object GoogleCodec {
     fun recurrenceLines(i: Item): List<String> {
         if (!i.isRecurring && i.exdates.isEmpty()) return emptyList()
         val text = IcsCodec.encode(listOf(IcsSeries(i.copy(alarms = emptyList(), attendees = emptyList()))))
-        return ContentLines.unfold(text).filter { l -> listOf("RRULE", "EXRULE", "RDATE", "EXDATE").any { l.startsWith("$it:") || l.startsWith("$it;") } }
+        // The event's own lines only: the file also has a VTIMEZONE, whose RRULEs and RDATEs are the zone's clock changes.
+        val lines = ContentLines.unfold(text)
+        val from = lines.indexOfFirst { it.equals("BEGIN:VEVENT", true) }
+        val to = lines.indexOfLast { it.equals("END:VEVENT", true) }
+        if (from < 0 || to < from) return emptyList()
+        return lines.subList(from + 1, to).filter { l -> listOf("RRULE", "EXRULE", "RDATE", "EXDATE").any { l.startsWith("$it:") || l.startsWith("$it;") } }
     }
 
     private fun partstat(s: String?) = when (s) {
@@ -161,12 +166,24 @@ object GoogleCodec {
         put("reminders", buildJsonObject {
             put("useDefault", false)
             put("overrides", buildJsonArray {
-                i.alarms.filter { it.at == null && it.minutesBefore >= 0 }.take(5).forEach { a -> add(buildJsonObject { put("method", "popup"); put("minutes", a.minutesBefore) }) }
+                // One before the end is not one before the start: it stays here, with the others Google cannot hold.
+                i.alarms.filter(com.wasimaster.wmcalendar.sync.Carry::sendable).take(5).forEach { a -> add(buildJsonObject { put("method", "popup"); put("minutes", a.minutesBefore) }) }
             })
         })
-        if (i.attendees.isNotEmpty()) put("attendees", buildJsonArray {
+        // Always, an empty list too: a patch without it leaves the guests Google has, and an occurrence changed for the
+        // first time takes its series' guests there, though the occurrence here has none.
+        put("attendees", buildJsonArray {
             i.attendees.forEach { a -> add(buildJsonObject { put("email", a.email); if (a.name.isNotBlank()) put("displayName", a.name); put("responseStatus", partstatOut(a.partstat)); if (a.optional) put("optional", true) }) }
         })
+    }
+
+    /** [remote] with what Google does not hold taken from [here], the copy last read or written. */
+    fun carry(remote: IcsSeries, here: IcsSeries?, zone: ZoneId): IcsSeries = com.wasimaster.wmcalendar.sync.Carry.series(remote, here, zone) { r, h ->
+        com.wasimaster.wmcalendar.sync.Carry.common(r, h).copy(
+            // One of Google's own colours, or none chosen there; another colour here stays.
+            color = r.color ?: h.color?.takeIf { it !in COLORS.values },
+            alarms = com.wasimaster.wmcalendar.sync.Carry.alarms(r.alarms, h.alarms, h.alarms.filter(com.wasimaster.wmcalendar.sync.Carry::sendable).take(5)),
+        )
     }
 
     /** Events of one list read into series: overrides under their master, cancelled ones as skipped dates. */

@@ -74,6 +74,8 @@ fun SyncHealthScreen(onBack: () -> Unit, onSubscribe: () -> Unit) {
     var removing by remember { mutableStateOf<Account?>(null) }
 
     fun run(id: Long, accept: Boolean = false) {
+        // A second tap before the row greys out would sync the account twice at once.
+        if (id in busy) return
         busy = busy + id
         scope.launch {
             val r = engine.sync(id, force = true, acceptShrink = accept)
@@ -99,6 +101,8 @@ fun SyncHealthScreen(onBack: () -> Unit, onSubscribe: () -> Unit) {
         for (a in subs) {
             val coll = calendars.firstOrNull { it.accountId == a.id }
             val extra by produceState(emptyMap<String, String>(), a, tick) { value = withContext(Dispatchers.IO) { host.store.accountStore.extra(a.id) } }
+            // Read off the main thread: it is a query, made for every account on the page.
+            val due by produceState<Instant?>(null, a, tick) { value = withContext(Dispatchers.IO) { engine.nextDue(a) } }
             val log by produceState(emptyList<SyncRun>(), a, tick) { value = withContext(Dispatchers.IO) { host.store.accountStore.log(a.id, 8) } }
             val held = extra[IcsSubscriptions.HELD]
             SettingsGroup(coll?.title ?: a.label) {
@@ -115,7 +119,7 @@ fun SyncHealthScreen(onBack: () -> Unit, onSubscribe: () -> Unit) {
                 item {
                     WmRow(
                         title = stringResource(R.string.sync_next),
-                        subtitle = remember(a, tick) { engine.nextDue(a) }.let { if (it <= Instant.now()) stringResource(R.string.sync_due_now) else at(it) } +
+                        subtitle = due?.let { if (it <= Instant.now()) stringResource(R.string.sync_due_now) else at(it) }.orEmpty() +
                             (extra[IcsSubscriptions.COUNT]?.toIntOrNull()?.let { " · " + context.resources.getQuantityString(R.plurals.import_events, it, it) } ?: ""),
                     )
                 }
@@ -134,7 +138,10 @@ fun SyncHealthScreen(onBack: () -> Unit, onSubscribe: () -> Unit) {
                 }
                 if (coll != null) item {
                     ToggleSetting(title = stringResource(R.string.subscribe_remind), subtitle = stringResource(R.string.subscribe_remind_sum), checked = coll.alertOwner == AlertOwner.WM) {
-                        scope.launch { host.store.saveCollection(coll.copy(alertOwner = if (it) AlertOwner.WM else AlertOwner.NONE)) }
+                        scope.launch {
+                            runCatching { host.store.saveCollection(coll.copy(alertOwner = if (it) AlertOwner.WM else AlertOwner.NONE)) }
+                                .onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e else host.say(e.message ?: e.javaClass.simpleName) }
+                        }
                     }
                 }
                 if (held != null) item {
@@ -165,12 +172,7 @@ fun SyncHealthScreen(onBack: () -> Unit, onSubscribe: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
-                    scope.launch {
-                        host.store.accountStore.remove(a.id)
-                        com.wasimaster.wmcalendar.platform.Secrets.put(context, "dav:${a.id}", null)
-                        com.wasimaster.wmcalendar.platform.Secrets.put(context, com.wasimaster.wmcalendar.sync.SignIn.tokenName(a.id), null)
-                        host.say(context.getString(R.string.unsubscribed, a.label))
-                    }
+                    scope.launch { unsubscribe(host, a.id, a.label) }
                 }) { Text(stringResource(R.string.unsubscribe), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },

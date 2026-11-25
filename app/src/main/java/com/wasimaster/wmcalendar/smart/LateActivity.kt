@@ -34,6 +34,9 @@ class LateActivity : Activity() {
         const val EXTRA_NOTE = "note"
         /** The occurrence's start, epoch milliseconds: what day it is on here. */
         const val EXTRA_START = "start"
+
+        /** Occurrences being moved now: a second tap on the button while one runs does nothing. */
+        private val running: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,7 +45,28 @@ class LateActivity : Activity() {
         val occurrence = intent.getStringExtra(EXTRA_OCCURRENCE)?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
         val minutes = intent.getIntExtra(EXTRA_MINUTES, 10)
         intent.getStringExtra(EXTRA_NOTE)?.let { NotificationManagerCompat.from(this).cancel(Reminders.requestCode(it)) }
-        if (masterId == 0L || occurrence == null) { finish(); return }
+        // Recreated (the screen turned) while the first one's shift is still running: that one
+        // finishes the work, and a second shift would move the events twice.
+        if (masterId == 0L || occurrence == null || savedInstanceState != null) { finish(); return }
+        val once = "$masterId|$occurrence"
+        if (!running.add(once)) { finish(); return }
+        val app = applicationContext
+        // The day's query and the shift are database work, too slow for the main thread (a
+        // long chain, a busy store) and an ANR there: they run on their own, and the activity
+        // stays up, showing nothing, until they are done.
+        Thread {
+            val mail = try { runCatching { shift(masterId, occurrence, minutes) }.getOrNull() } finally { running.remove(once) }
+            runOnUiThread {
+                mail?.first?.let { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
+                // Started from this activity while it is in front: from the application, Android 10+ would block it.
+                mail?.second?.let { m -> if (!isFinishing && !isDestroyed) runCatching { startActivity(Intent.createChooser(m, getString(R.string.late_tell)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                finish()
+            }
+        }.start()
+    }
+
+    /** Moves the occurrence and its chain later; what to say, and the mail to its guests if any. */
+    private fun shift(masterId: Long, occurrence: LocalDateTime, minutes: Int): Pair<String?, Intent?>? {
         val store = Wiring.store(this)
         val p = Wiring.prefs(this)
         val zone = ZoneId.systemDefault()
@@ -57,25 +81,20 @@ class LateActivity : Activity() {
             target = day.firstOrNull { it.masterId == masterId && it.key.occurrence == occurrence }
             if (target != null) break
         }
+        target ?: return null
         val mine = store.senderPolicy.mine
-        if (target != null) {
-            val chain = Ripple.chain(day, target, Duration.ofMinutes(p[S.rippleGap].toLong())) { Ripple.ownAndWritable(it, mine) }
-            val moving = (listOf(target).filter { Ripple.ownAndWritable(it, mine) } + chain).map { it.masterId to it.key.occurrence }
-            val token = runBlocking {
-                store.shiftAll(moving, Duration.ofMinutes(minutes.toLong()), getString(R.string.late_label, minutes, target.title.ifBlank { getString(R.string.no_title) }))
-            }
-            if (token != null) Toast.makeText(this, token.label, Toast.LENGTH_SHORT).show()
-            // Others are expecting the person: start a note to them, which the person sends or drops.
-            val item = store.itemNow(target.itemId)
-            val others = item?.attendees.orEmpty().filter { !it.isSelf && Invites.norm(it.email) !in mine }.map { it.email }.filter { it.contains('@') }
-            if (others.isNotEmpty()) {
-                val mail = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
-                    .putExtra(Intent.EXTRA_EMAIL, others.toTypedArray())
-                    .putExtra(Intent.EXTRA_SUBJECT, getString(R.string.late_mail_subject, target.title))
-                    .putExtra(Intent.EXTRA_TEXT, getString(R.string.late_mail_body, minutes, target.title))
-                runCatching { startActivity(Intent.createChooser(mail, getString(R.string.late_tell)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            }
+        val chain = Ripple.chain(day, target, Duration.ofMinutes(p[S.rippleGap].toLong())) { Ripple.ownAndWritable(it, mine) }
+        val moving = (listOf(target).filter { Ripple.ownAndWritable(it, mine) } + chain).map { it.masterId to it.key.occurrence }
+        val token = runBlocking {
+            store.shiftAll(moving, Duration.ofMinutes(minutes.toLong()), getString(R.string.late_label, minutes, target.title.ifBlank { getString(R.string.no_title) }))
         }
-        finish()
+        // Others are expecting the person: start a note to them, which the person sends or drops.
+        val item = store.itemNow(target.itemId)
+        val others = item?.attendees.orEmpty().filter { !it.isSelf && Invites.norm(it.email) !in mine }.map { it.email }.filter { it.contains('@') }
+        val mail = if (others.isEmpty()) null else Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+            .putExtra(Intent.EXTRA_EMAIL, others.toTypedArray())
+            .putExtra(Intent.EXTRA_SUBJECT, getString(R.string.late_mail_subject, target.title))
+            .putExtra(Intent.EXTRA_TEXT, resources.getQuantityString(R.plurals.late_mail_body, minutes, minutes, target.title))
+        return token?.label to mail
     }
 }

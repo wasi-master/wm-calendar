@@ -140,6 +140,12 @@ object EditPlanner {
         for (o in overrides) {
             val rid = Expansion.wallInSeries(master, o.recurrenceId!!)
             if (rid < occurrence) continue
+            // The occurrence split at is the new series' first, which is the edit itself: kept,
+            // the old change to it would cover that day's edit.
+            if (rid == occurrence) {
+                ops += ItemOp.Delete(o.id)
+                continue
+            }
             if (sameRule) {
                 // Under the new series it is a new object at the source too.
                 ops += ItemOp.Reparent(follow(master, o, move).let { it.copy(uid = tail.uid, recurrenceId = tail.start.withLocal(move.wall(rid)), extra = CollectionKeys.unbound(it.extra)) }, masterRef = 1)
@@ -152,8 +158,14 @@ object EditPlanner {
         return EditPlan(ops, EditPreview(EditScope.FOLLOWING, remaining, lost, kept, edited.attendees.size))
     }
 
-    /** Plans deleting [occurrence] of [master] (or the whole of a one-off). */
-    fun planDelete(master: Item, overrides: List<Item>, occurrence: LocalDateTime, scope: EditScope): EditPlan {
+    /**
+     * Plans deleting [occurrence] of [master] (or the whole of a one-off). [mine] are the person's
+     * addresses: an invitation they attend keeps its SEQUENCE when they take occurrences out
+     * here, since only the organiser's changes count up, and a local bump made the organiser's
+     * next update look older than what is here.
+     */
+    fun planDelete(master: Item, overrides: List<Item>, occurrence: LocalDateTime, scope: EditScope, mine: Set<String> = emptySet()): EditPlan {
+        val sequence = if (Invites.isInvite(master, mine)) master.sequence else master.sequence + 1
         if (!master.isRecurring) {
             return EditPlan(listOf(ItemOp.Delete(master.id)) + overrides.map { ItemOp.Delete(it.id) }, EditPreview(EditScope.ALL, 1, 0, 0, master.attendees.size))
         }
@@ -166,7 +178,7 @@ object EditPlanner {
             EditScope.THIS -> {
                 val existing = overrides.firstOrNull { Expansion.wallInSeries(master, it.recurrenceId!!) == occurrence }
                 val ops = ArrayList<ItemOp>()
-                ops += ItemOp.Update(master.copy(exdates = master.exdates + master.start.withLocal(occurrence), sequence = master.sequence + 1))
+                ops += ItemOp.Update(master.copy(exdates = master.exdates + master.start.withLocal(occurrence), sequence = sequence))
                 existing?.let { ops += ItemOp.Delete(it.id) }
                 EditPlan(ops, EditPreview(EditScope.THIS, 1, if (existing != null) 1 else 0, 0, master.attendees.size))
             }
@@ -177,7 +189,7 @@ object EditPlanner {
                         rules = master.rules.map { cut(it, master, occurrence) },
                         rdates = master.rdates.filter { Expansion.wallInSeries(master, it) < occurrence },
                         exdates = master.exdates.filter { Expansion.wallInSeries(master, it) < occurrence },
-                        sequence = master.sequence + 1,
+                        sequence = sequence,
                     ),
                 )
                 val gone = overrides.filter { Expansion.wallInSeries(master, it.recurrenceId!!) >= occurrence }
@@ -260,13 +272,16 @@ object EditPlanner {
             val monthDays = rule.byMonthDay.map { if (it > 0) it + days.toInt() else it }
             val inMonth = inMonth(rule)
             val ranked = ranks(rule) && rule.byDay.any { it.ordinal != 0 }
+            // A yearly date dragged into another month takes its month along: 30 March dragged
+            // to 2 April is on 2 April every year, not still on 30 March.
+            val dated = crossedMonth(rule)
             var out = rule.copy(
                 until = until,
                 byDay = rule.byDay.map { WeekdayNum(if (ranked && it.ordinal != 0) place(it, inMonth) else it.ordinal, it.day.plus(days)) },
                 // A day that would leave the month (the 31st plus one) cannot be written; those stay.
-                byMonthDay = if (rule.byMonthDay.all { it > 0 } && monthDays.all { it in 1..31 }) monthDays else rule.byMonthDay,
+                byMonthDay = dated ?: if (rule.byMonthDay.all { it > 0 } && monthDays.all { it in 1..31 }) monthDays else rule.byMonthDay,
                 // Thanksgiving dragged into December is in December from then on.
-                byMonth = if (ranked && inMonth && rule.freq == Freq.YEARLY && months != 0L) rule.byMonth.map { Math.floorMod(it - 1 + months.toInt(), 12) + 1 } else rule.byMonth,
+                byMonth = if ((dated != null || (ranked && inMonth)) && rule.freq == Freq.YEARLY && months != 0L) rule.byMonth.map { Math.floorMod(it - 1 + months.toInt(), 12) + 1 } else rule.byMonth,
                 // Every other week: the weeks move with the days, or a pair of days splits across two weeks.
                 wkst = if (rule.freq == Freq.WEEKLY && rule.interval > 1) rule.weekStart.plus(days) else rule.wkst,
             )
@@ -288,6 +303,19 @@ object EditPlanner {
                 placed[placed.size - 1] = rule to out
             }
             return out
+        }
+
+        /**
+         * The days of the month a yearly [rule] with months and days of the month lands on after
+         * a drag that takes them into another month, the same month for each; null otherwise.
+         */
+        private fun crossedMonth(rule: RecurrenceRule): List<Int>? {
+            if (rule.freq != Freq.YEARLY || months == 0L || rule.byMonth.isEmpty() || rule.byMonthDay.isEmpty() || rule.byDay.isNotEmpty()) return null
+            val date = was.toLocalDate()
+            if (rule.byMonthDay.any { it !in 1..date.lengthOfMonth() }) return null
+            val moved = rule.byMonthDay.map { date.withDayOfMonth(it).plusDays(days) }
+            val target = YearMonth.from(now)
+            return if (moved.all { YearMonth.from(it) == target }) moved.map { it.dayOfMonth } else null
         }
 
         /** Where the series' wall time [t] goes. Call [rule] on every rule first. */

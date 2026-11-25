@@ -105,6 +105,7 @@ class SimGoogle(private val rnd: Random) : DavHttp, SimServer {
         val id = parts.getOrNull(6)
         return when {
             method == "GET" && id == null -> { onList?.invoke(); list(cal, q) }
+            method == "GET" && parts.size == 7 -> events[id]?.let { reply(200, it) } ?: error(404, "notFound")
             method == "GET" && parts.getOrNull(7) == "instances" -> {
                 val master = events[id] ?: return error(404, "notFound")
                 val iid = "${master.str("id")}_" + stamp(q["originalStart"]!!)
@@ -114,7 +115,8 @@ class SimGoogle(private val rnd: Random) : DavHttp, SimServer {
                 val o = json!!
                 val nid = o.str("id")!!
                 if (nid in events) return error(409, "duplicate")
-                if (events.values.any { it.str("status") != "cancelled" && it.str("iCalUID") == o.str("iCalUID") }) return error(409, "duplicate")
+                // Instances share their series' iCalUID: only another event (a series or a one-off) clashes.
+                if (events.values.any { it.str("status") != "cancelled" && it.str("recurringEventId") == null && it.str("iCalUID") == o.str("iCalUID") }) return error(409, "duplicate")
                 writes++
                 touch(cal, JsonObject(o + ("status" to (o["status"] ?: JsonPrimitive("confirmed")))))
                 reply(200, events[nid])
@@ -164,6 +166,7 @@ class SimGoogle(private val rnd: Random) : DavHttp, SimServer {
     }
 
     private fun list(cal: String, q: Map<String, String>): HttpResponse {
+        q["iCalUID"]?.let { uid -> return reply(200, buildJsonObject { put("items", JsonArray(cals[cal]!!.values.filter { it.str("iCalUID") == uid && it.str("recurringEventId") == null })) }) }
         val tok = q["syncToken"]?.toInt()
         if (tok != null && tok < forgetBefore) return error(410, "fullSyncRequired")
         val events = cals[cal]!!

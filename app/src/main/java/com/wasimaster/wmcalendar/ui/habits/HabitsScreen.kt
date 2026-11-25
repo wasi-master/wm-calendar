@@ -48,6 +48,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +81,7 @@ import com.wasimaster.wmcalendar.ui.AppHost
 import com.wasimaster.wmcalendar.ui.LocalHost
 import com.wasimaster.wmcalendar.ui.common.CALENDAR_COLORS
 import com.wasimaster.wmcalendar.ui.common.ColorPicker
+import com.wasimaster.wmcalendar.ui.common.orNull
 import com.wasimaster.wmcalendar.ui.kit.LocalMotion
 import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
 import com.wasimaster.wmkeyboard.core.icons.symbols.automirrored.outlined.ArrowBack
@@ -94,17 +97,36 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Sets [habit]'s count on [day] with an Undo, and marks a streak milestone once when reached. */
+/**
+ * Sets [habit]'s count on [day] with an Undo, and marks a streak milestone once when reached.
+ * The write is off the main thread (a sync holding the database would stall the tap), in order.
+ */
 fun checkIn(host: AppHost, habit: Habit, day: LocalDate, count: Int, onMilestone: (Int) -> Unit = {}) {
     val store = host.store.habits
-    val log = store.log.value[habit.id].orEmpty()
-    val before = Habits.streak(habit, log, host.today).length
-    val was = store.set(habit.id, day, count)
-    val after = Habits.streak(habit, store.log.value[habit.id].orEmpty(), host.today).length
-    if (host.prefs[S.habitMilestones]) Habits.milestone(before, after)?.let(onMilestone)
-    com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(host.context)
-    host.sayUndo(host.context.getString(if (count > was) R.string.habit_checked else R.string.habit_unchecked, habit.name)) { store.set(habit.id, day, was) }
+    val today = host.today
+    host.write({
+        val before = Habits.streak(habit, store.log.value[habit.id].orEmpty(), today).length
+        val was = store.set(habit.id, day, count)
+        Triple(before, was, Habits.streak(habit, store.log.value[habit.id].orEmpty(), today).length)
+    }) { (before, was, after) ->
+        if (host.prefs[S.habitMilestones]) Habits.milestone(before, after)?.let(onMilestone)
+        com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(host.context)
+        host.sayUndo(host.context.getString(if (count > was) R.string.habit_checked else R.string.habit_unchecked, habit.name)) {
+            host.write({ store.set(habit.id, day, was) }) { com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(host.context) }
+        }
+    }
 }
+
+/** A habit field by field, so an open dialog and what was typed in it survive a rotation or the app being killed. */
+internal val HabitSaver = listSaver<Habit, Any?>(
+    save = { listOf(it.id, it.name, it.icon, it.color, it.schedule.encode(), it.target, it.remindAt?.toString(), it.archived, it.order, it.created.toString()) },
+    restore = {
+        Habit(
+            it[0] as Long, it[1] as String, it[2] as String?, it[3] as Int, HabitSchedule.decode(it[4] as String), it[5] as Int,
+            (it[6] as String?)?.let(java.time.LocalTime::parse), it[7] as Boolean, it[8] as Int, LocalDate.parse(it[9] as String),
+        )
+    },
+)
 
 /** Habits: each with today's ring, the streak, and the last days to fill in or correct. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,9 +135,9 @@ fun HabitsScreen(onBack: () -> Unit) {
     val host = LocalHost.current
     val habits by host.store.habits.habits.collectAsState()
     val log by host.store.habits.log.collectAsState()
-    var editing by remember { mutableStateOf<Habit?>(null) }
+    var editing by rememberSaveable(stateSaver = HabitSaver.orNull()) { mutableStateOf<Habit?>(null) }
     var burst by remember { mutableStateOf<Pair<Int, Long>?>(null) }
-    var showArchived by remember { mutableStateOf(false) }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
     val today = host.today
     val firstDay = Looks.firstDay(host.prefs)
 
@@ -295,7 +317,10 @@ private fun Confetti(key: Long, onEnd: () -> Unit) {
 private fun HabitDialog(start: Habit, onDismiss: () -> Unit) {
     val host = LocalHost.current
     val context = LocalContext.current
-    var h by remember { mutableStateOf(start) }
+    var h by rememberSaveable(stateSaver = HabitSaver) { mutableStateOf(start) }
+    // Save, Archive and Delete act once: a second tap before the dialog closes would add the habit twice.
+    var done by remember { mutableStateOf(false) }
+    val store = host.store.habits
     val firstDay = Looks.firstDay(host.prefs)
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -303,7 +328,7 @@ private fun HabitDialog(start: Habit, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(h.icon.orEmpty(), { h = h.copy(icon = it.take(4).ifBlank { null }) }, Modifier.size(width = 72.dp, height = 64.dp), singleLine = true, label = { Text(stringResource(R.string.habit_icon)) })
+                    OutlinedTextField(h.icon.orEmpty(), { h = h.copy(icon = com.wasimaster.wmcalendar.ui.countdowns.iconText(it)) }, Modifier.size(width = 72.dp, height = 64.dp), singleLine = true, label = { Text(stringResource(R.string.habit_icon)) })
                     OutlinedTextField(h.name, { h = h.copy(name = it) }, Modifier.weight(1f).padding(start = 8.dp), singleLine = true, label = { Text(stringResource(R.string.habit_name)) })
                 }
                 Text(stringResource(R.string.habit_how_often), Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge)
@@ -330,17 +355,32 @@ private fun HabitDialog(start: Habit, onDismiss: () -> Unit) {
                 Text(stringResource(R.string.color), Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge)
                 ColorPicker(h.color, { h = h.copy(color = it) })
                 if (start.id != 0L) Row(Modifier.padding(top = 12.dp)) {
-                    TextButton(onClick = { host.store.habits.save(h.copy(archived = !h.archived)); onDismiss() }) { Text(stringResource(if (h.archived) R.string.habit_unarchive else R.string.habit_archive)) }
                     TextButton(onClick = {
-                        val undo = host.store.habits.delete(start.id)
-                        host.sayUndo(context.getString(R.string.habit_deleted, start.name), undo)
+                        if (done) return@TextButton
+                        done = true
+                        val next = h.copy(archived = !h.archived)
+                        host.write({ store.save(next) })
+                        onDismiss()
+                    }) { Text(stringResource(if (h.archived) R.string.habit_unarchive else R.string.habit_archive)) }
+                    TextButton(onClick = {
+                        if (done) return@TextButton
+                        done = true
+                        host.write({ store.delete(start.id) }) { undo ->
+                            host.sayUndo(context.getString(R.string.habit_deleted, start.name)) { host.write({ undo() }) }
+                        }
                         onDismiss()
                     }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
                 }
             }
         },
         confirmButton = {
-            TextButton(enabled = h.name.isNotBlank(), onClick = { host.store.habits.save(h.copy(name = h.name.trim())); onDismiss() }) { Text(stringResource(R.string.save)) }
+            TextButton(enabled = h.name.isNotBlank() && !done, onClick = {
+                if (done) return@TextButton
+                done = true
+                val next = h.copy(name = h.name.trim())
+                host.write({ store.save(next) })
+                onDismiss()
+            }) { Text(stringResource(R.string.save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) } },
     )

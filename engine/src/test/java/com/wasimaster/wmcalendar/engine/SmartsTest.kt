@@ -216,7 +216,7 @@ class SmartsTest {
 
     @Test fun wakeForTheFirstEvent() {
         val list = listOf(inst(day.atTime(1, 0), 60), inst(day.atTime(9, 0), 60), inst(day.atTime(7, 30), 30, partstat = Partstat.DECLINED), inst(day.atStartOfDay(), 1440, allDay = true))
-        assertEquals(day.atTime(7, 30), Wake.plan(day, list, Duration.ofMinutes(90), LocalTime.of(10, 0))!!.at)
+        assertEquals(day.atTime(7, 30), Wake.plan(day, list, Duration.ofMinutes(90), LocalTime.of(10, 0), zone = ZoneOffset.UTC)!!.at)
         assertEquals(day.atTime(10, 0), Wake.plan(day, listOf(inst(day.atTime(15, 0), 60)), Duration.ofMinutes(90), LocalTime.of(10, 0))!!.at)
         assertNull(Wake.plan(day, listOf(inst(day.atStartOfDay(), 1440, allDay = true)), Duration.ofMinutes(90), LocalTime.of(10, 0)))
     }

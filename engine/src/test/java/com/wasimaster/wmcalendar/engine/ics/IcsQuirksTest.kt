@@ -267,4 +267,24 @@ class IcsQuirksTest {
         val m = one(event("DTSTART:20260105T100000Z", "RRULE:FREQ=DAILY;COUNT=4", "EXRULE:FREQ=WEEKLY;BYDAY=TU"))
         assertTrue("EXRULE:FREQ=WEEKLY;BYDAY=TU\r\n" in written(m))
     }
+
+    @Test fun anAlarmWithAClientsBookkeepingStillRings() {
+        val m = one(
+            event(
+                "DTSTART:20261201T100000Z",
+                // Apple, after it was dismissed.
+                "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT15M", "DESCRIPTION:Reminder", "UID:A1B2", "X-WR-ALARMUID:A1B2",
+                "ACKNOWLEDGED:20261201T094600Z", "X-APPLE-DEFAULT-ALARM:TRUE", "END:VALARM",
+                // Thunderbird, snoozed.
+                "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER;RELATED=END:PT5M", "DESCRIPTION;LANGUAGE=en:Default Mozilla Description",
+                "X-MOZ-LASTACK:20261201T090000Z", "X-MOZ-SNOOZE-TIME:20261201T095500Z", "X-MOZ-SNOOZE-TIME-1764583200000000:20261201T095500Z", "END:VALARM",
+                // One the model cannot hold: it repeats. Kept as written.
+                "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT30M", "REPEAT:2", "DURATION:PT5M", "ACKNOWLEDGED:20261201T093000Z", "END:VALARM",
+            ),
+        )
+        assertEquals(listOf(com.wasimaster.wmcalendar.engine.Alarm(15), com.wasimaster.wmcalendar.engine.Alarm(-5, fromEnd = true)), m.alarms)
+        assertTrue(written(m).contains("REPEAT:2"))
+        assertEquals(1, Regex("REPEAT:2").findAll(written(m)).count())
+        assertEquals(3, Regex("BEGIN:VALARM").findAll(written(m)).count())
+    }
 }

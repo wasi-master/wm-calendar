@@ -71,7 +71,8 @@ object TaskLists {
         w.firstOrNull { it.id == preferred }?.let { return it.id }
         w.firstOrNull { it.type == CollectionType.TASKS }?.let { return it.id }
         w.firstOrNull()?.let { return it.id }
-        val account = host.store.localAccount(host.context.getString(R.string.starter_account))
+        // Made off the main thread: the first time, it is a write.
+        val account = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.store.localAccount(host.context.getString(R.string.starter_account)) }
         return host.store.saveCollection(
             Collection(accountId = account, source = SourceKind.LOCAL, name = host.context.getString(R.string.tasks_list_name), color = 0xFF2E7D5B.toInt(), type = CollectionType.TASKS, defaultAlarms = emptyList(), defaultAllDayAlarms = emptyList()),
             actor = "you",

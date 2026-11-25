@@ -69,7 +69,7 @@ class OAuthClient(
         if (r.code in 400..401) {
             throw SyncProblem("Sign in again: the account no longer lets WM Calendar in (" + ((o?.get("error") as? JsonPrimitive)?.contentOrNull ?: r.code) + ")", SyncProblem.Kind.AUTH)
         }
-        if (r.code !in 200..299 || o == null) throw SyncProblem("The sign-in server answered ${r.code}", SyncProblem.Kind.SERVER)
+        if (r.code !in 200..299 || o == null) throw SyncProblem("The sign-in server answered ${r.code}", SyncProblem.Kind.SERVER, com.wasimaster.wmcalendar.sync.IcsSubscriptions.retryAfterOf(r))
         return o
     }
 
@@ -160,13 +160,14 @@ class RestJson(private val http: DavHttp, private val token: () -> String) {
             val next = token()
             if (next != bearer) r = send(next)
         }
+        val wait = com.wasimaster.wmcalendar.sync.IcsSubscriptions.retryAfterOf(r)
         val parsed = r.body?.takeIf { it.isNotEmpty() }?.let { runCatching { json.parseToJsonElement(String(it)).jsonObject }.getOrNull() }
         when (r.code) {
             401 -> throw SyncProblem("Sign in again: the account's access ran out or was taken back", SyncProblem.Kind.AUTH)
             403 -> if (parsed?.toString()?.contains("rateLimit", true) == true || parsed?.toString()?.contains("quota", true) == true)
                 throw SyncProblem("The service asked to slow down; trying again later", SyncProblem.Kind.SERVER)
-            429 -> throw SyncProblem("The service asked to slow down; trying again later", SyncProblem.Kind.SERVER)
-            in 500..599 -> throw SyncProblem("The service answered ${r.code}", SyncProblem.Kind.SERVER)
+            429 -> throw SyncProblem("The service asked to slow down; trying again later", SyncProblem.Kind.SERVER, wait)
+            in 500..599 -> throw SyncProblem("The service answered ${r.code}", SyncProblem.Kind.SERVER, wait)
         }
         return Reply(r.code, parsed, r.header("ETag") ?: (parsed?.get("etag") as? JsonPrimitive)?.contentOrNull)
     }

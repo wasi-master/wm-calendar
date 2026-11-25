@@ -10,6 +10,8 @@ import com.wasimaster.wmcalendar.data.CalendarStore
 import com.wasimaster.wmcalendar.engine.ics.ContentLines
 import com.wasimaster.wmcalendar.engine.ics.IcsCodec
 import com.wasimaster.wmcalendar.engine.ics.IcsSeries
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
@@ -63,11 +65,13 @@ object Files {
     /** Shares one event (with its changed occurrences) as an .ics file other calendars can add. */
     suspend fun shareSeries(context: Context, store: CalendarStore, masterId: Long, summary: String) {
         val (m, o) = store.series(masterId) ?: return
-        val text = IcsCodec.encode(listOf(IcsSeries(m, o)))
-        val dir = File(context.cacheDir, "shared").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val file = File(dir, (m.title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifEmpty { "event" }).take(60) + ".ics")
-        file.writeText(text)
+        // Encoded and written off the main thread: a long series makes a big file.
+        val file = withContext(Dispatchers.IO) {
+            val text = IcsCodec.encode(listOf(IcsSeries(m, o)))
+            val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            File(dir, (m.title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifEmpty { "event" }).take(60) + ".ics").also { it.writeText(text) }
+        }
         val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
         val send = Intent(Intent.ACTION_SEND).setType("text/calendar")
             .putExtra(Intent.EXTRA_STREAM, uri)
@@ -77,4 +81,20 @@ object Files {
         send.clipData = ClipData.newRawUri(m.title, uri)
         context.startActivity(Intent.createChooser(send, context.getString(R.string.share_event)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+}
+
+/**
+ * Removes [accountId] with its calendars and forgets its password or token, then says so. Off
+ * the main thread: the account's rows go in one write, which a running sync can hold up.
+ */
+suspend fun unsubscribe(host: com.wasimaster.wmcalendar.ui.AppHost, accountId: Long, title: String) {
+    val r = runCatching {
+        withContext(Dispatchers.IO) {
+            host.store.accountStore.remove(accountId)
+            com.wasimaster.wmcalendar.platform.Secrets.put(host.context, "dav:$accountId", null)
+            com.wasimaster.wmcalendar.platform.Secrets.put(host.context, com.wasimaster.wmcalendar.sync.SignIn.tokenName(accountId), null)
+        }
+    }
+    r.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+    host.say(r.fold({ host.context.getString(R.string.unsubscribed, title) }, { it.message ?: it.javaClass.simpleName }))
 }

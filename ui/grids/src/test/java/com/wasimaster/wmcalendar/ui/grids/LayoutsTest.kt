@@ -254,4 +254,45 @@ class LayoutsTest {
             }
         }
     }
+
+    @Test
+    fun eventsOutsideTheHoursShownAreFoundForTheirMarks() {
+        val placed = TimelineLayout.layout(
+            listOf(
+                ev(at(5), at(6), "early"),
+                // Runs into the first hour: drawn at the top, so not marked.
+                ev(at(6, 30), at(7, 30), "into"),
+                ev(at(12), at(13), "noon"),
+                ev(at(20), at(21), "evening"),
+                ev(at(21), at(22), "late"),
+            ),
+            day, OverlapLayout.SIDE_BY_SIDE,
+        )
+        val (before, after) = TimelineLayout.outsideHours(placed, firstHour = 7, lastHour = 21)
+        assertEquals(listOf("early"), before.map { it.title })
+        assertEquals(listOf("late"), after.map { it.title })
+        // The whole day shown: nothing to mark.
+        val (b2, a2) = TimelineLayout.outsideHours(placed, 0, 24)
+        assertTrue(b2.isEmpty() && a2.isEmpty())
+    }
+
+    @Test
+    fun aFoldedBlockOutsideTheHoursMarksEveryEventInIt() {
+        val list = (0 until 5).map { ev(at(22), at(23), "n$it") }
+        val placed = TimelineLayout.layout(list, day, OverlapLayout.COLLAPSE, maxColumns = 2)
+        val (_, after) = TimelineLayout.outsideHours(placed, 0, 22)
+        assertEquals(list.map { it.title }.toSet(), after.map { it.title }.toSet())
+        assertEquals(after.size, after.distinctBy { it.key }.size)
+    }
+
+    @Test
+    fun daysWithinCutsALongEventToTheDaysShown() {
+        val years = ev(at(0, d = LocalDate.of(2020, 1, 1)), at(0, d = LocalDate.of(2030, 1, 1)), "decade", allDay = true)
+        val r = daysWithin(years, LocalDate.of(2026, 3, 2), LocalDate.of(2026, 4, 5))!!
+        assertEquals(LocalDate.of(2026, 3, 2), r.first)
+        assertEquals(LocalDate.of(2026, 4, 5), r.last)
+        val short = ev(at(9), at(10), "short")
+        assertEquals(com.wasimaster.wmcalendar.engine.DayRange.of(day), daysWithin(short, day.minusDays(3), day.plusDays(3)))
+        assertEquals(null, daysWithin(short, day.plusDays(1), day.plusDays(3)))
+    }
 }

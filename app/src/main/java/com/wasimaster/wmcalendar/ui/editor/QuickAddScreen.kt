@@ -184,6 +184,8 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
         kotlinx.coroutines.flow.flow {
             val t = parsed.title.trim()
             if (!p[S.quickSuggest] || t.length < 2) { emit(emptyList()); return@flow }
+            // A pause first: typing fast, each letter replaces the flow before a search starts, rather than queueing a search per letter.
+            kotlinx.coroutines.delay(150)
             emit(withContext(Dispatchers.IO) {
                 host.store.runSearch(t, host.zone, 60).filter { it.title.startsWith(t, ignoreCase = true) && !it.title.equals(t, ignoreCase = true) && !it.isTask }
                     .groupBy { it.title }.entries.sortedByDescending { it.value.size }.take(3)
@@ -279,7 +281,12 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
         p[S.defaultCalendar] = it.collectionId.toString()
         saving = true
         scope.launch {
-            val (_, token) = host.store.create(it, "you")
+            // Refused (a calendar gone read-only, a full disk): say so and let it be tried again, rather than crash.
+            val token = try { host.store.create(it, "you").second } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                saving = false
+                host.say(e.message ?: e.javaClass.simpleName)
+                return@launch
+            }
             host.offerUndo(token)
             onBack()
         }

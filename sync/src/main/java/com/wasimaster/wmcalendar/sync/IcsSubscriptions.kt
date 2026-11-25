@@ -15,9 +15,31 @@ import java.nio.charset.Charset
 import java.time.Instant
 import java.time.ZoneId
 
-/** Why a fetch could not be used, in words for the person. */
-class SyncProblem(message: String, val kind: Kind) : Exception(message) {
+/**
+ * Why a fetch could not be used, in words for the person. [retryAfter]: how long the server
+ * asked to be left alone (Retry-After on a 429 or 503), within [SyncProblem.retryAfter]'s bounds.
+ * [code]: the HTTP status, where one came.
+ */
+class SyncProblem(message: String, val kind: Kind, val retryAfter: java.time.Duration? = null, val code: Int? = null) : Exception(message) {
     enum class Kind { NETWORK, NOT_FOUND, AUTH, NOT_A_CALENDAR, SERVER, SHRANK, DUPLICATE }
+
+
+    companion object {
+        private val MIN = java.time.Duration.ofSeconds(1)
+        private val MAX = java.time.Duration.ofHours(1)
+
+        /**
+         * A Retry-After [value] (seconds, or an HTTP date read against the answer's [date] or
+         * [now]), held between a second and an hour; null when there is none or it cannot be read.
+         */
+        fun retryAfter(value: String?, date: String? = null, now: Instant = Instant.now()): java.time.Duration? {
+            val v = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            fun http(s: String) = runCatching { java.time.ZonedDateTime.parse(s.trim(), java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }.getOrNull()
+            val wait = v.toLongOrNull()?.let { java.time.Duration.ofSeconds(it.coerceIn(0, MAX.seconds)) }
+                ?: http(v)?.let { java.time.Duration.between(date?.let(::http) ?: now, it) } ?: return null
+            return wait.coerceIn(MIN, MAX)
+        }
+    }
 }
 
 /**
@@ -85,9 +107,13 @@ object IcsSubscriptions {
             in 200..299, 304 -> return res
             401, 403 -> throw SyncProblem("The server refused access (${res.code}). A private calendar needs its secret address.", SyncProblem.Kind.AUTH)
             404, 410 -> throw SyncProblem("Nothing at this address any more (${res.code})", SyncProblem.Kind.NOT_FOUND)
-            else -> throw SyncProblem("The server answered ${res.code}", SyncProblem.Kind.SERVER)
+            else -> throw SyncProblem("The server answered ${res.code}", SyncProblem.Kind.SERVER, retryAfterOf(res))
         }
     }
+
+    /** What a 429 or 503 asked for in Retry-After. */
+    fun retryAfterOf(res: HttpResponse): java.time.Duration? =
+        if (res.code == 429 || res.code == 503) SyncProblem.retryAfter(res.header("Retry-After"), res.header("Date")) else null
 
     private fun read(body: ByteArray, res: HttpResponse, zone: ZoneId): IcsCalendar {
         val charset = res.header("Content-Type")?.let { Regex("charset=([^;]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.trim() }

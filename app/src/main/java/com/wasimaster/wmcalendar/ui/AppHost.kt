@@ -20,8 +20,10 @@ import com.wasimaster.wmcalendar.engine.UndoToken
 import com.wasimaster.wmcalendar.prefs.PrefStore
 import com.wasimaster.wmcalendar.settings.S
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -53,6 +55,9 @@ class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefSto
         // Group 0 is the store's "nothing was changed" (an event gone by the time it was edited): no Undo to offer.
         if (token.group <= 0L) return
         scope.launch {
+            // A group that wrote no rows (every one already as asked) has nothing to take back.
+            // Asked off the main thread; if the store cannot say, the Undo is offered as before.
+            if (!runCatching { store.canUndo(token) }.getOrDefault(true)) return@launch
             snackbar.currentSnackbarData?.dismiss()
             val seconds = prefs[S.undoSeconds]
             val result = withTimeoutOrNull(seconds * 1000L) {
@@ -110,6 +115,21 @@ class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefSto
     /** Runs a change and offers to take it back. */
     fun change(block: suspend () -> UndoToken) {
         scope.launch { attempt(block)?.let { offerUndo(it) } }
+    }
+
+    /**
+     * A small write the journal does not hold (a habit's check-in, a countdown): off the main
+     * thread, where a sync holding the database would stall the tap into an ANR, and one at a
+     * time in the order they were made, so two quick taps cannot land the wrong way round.
+     * [then] runs on the main thread with what [block] returned; a failure is said instead.
+     */
+    fun <T : Any> write(block: () -> T, then: (T) -> Unit = {}) {
+        scope.launch { attempt { withContext(WRITES) { block() } }?.let(then) }
+    }
+
+    private companion object {
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        val WRITES = Dispatchers.IO.limitedParallelism(1)
     }
 }
 

@@ -17,6 +17,8 @@ import com.wasimaster.wmcalendar.engine.ics.IcsCodec
 import com.wasimaster.wmcalendar.engine.ics.IcsSeries
 import com.wasimaster.wmcalendar.engine.ics.IcsZones
 import com.wasimaster.wmcalendar.engine.ics.ImportResult
+import com.wasimaster.wmcalendar.sync.Carry
+import com.wasimaster.wmcalendar.sync.Plain
 import com.wasimaster.wmcalendar.sync.SyncProblem
 import com.wasimaster.wmcalendar.sync.oauth.RestJson
 import com.wasimaster.wmsuite.calendar.Freq
@@ -74,7 +76,8 @@ object GraphRecurrence {
         }
     }
 
-    fun json(rule: RecurrenceRule, start: LocalDate, zone: String): JsonObject? {
+    /** [startTime]: the series' time of day, so an UNTIL instant earlier that day ends the pattern the day before. */
+    fun json(rule: RecurrenceRule, start: LocalDate, zone: String, startTime: LocalTime? = null): JsonObject? {
         if (rule.byHour.isNotEmpty() || rule.byMinute.isNotEmpty() || rule.bySecond.isNotEmpty() || rule.bySetPos.isNotEmpty() || rule.byYearDay.isNotEmpty() || rule.byWeekNo.isNotEmpty() || rule.usesRscale) return null
         // A pattern holds one day of the month, counted from the start, and one month; anything more would be cut down to another rule.
         if (rule.byMonthDay.size > 1 || rule.byMonthDay.any { it < 1 } || rule.byMonth.size > 1) return null
@@ -122,7 +125,15 @@ object GraphRecurrence {
                 rule.count != null -> { put("type", "numbered"); put("numberOfOccurrences", rule.count!!) }
                 rule.until != null -> {
                     put("type", "endDate")
-                    put("endDate", when (val u = rule.until!!) { is Until.OnDate -> u.date; is Until.Floating -> u.dateTime.toLocalDate(); is Until.AtInstant -> u.instant.atZone(ZoneOffset.UTC).toLocalDate() }.toString())
+                    // Outlook's end date counts in the series' own zone and takes in that whole day: an UNTIL read in UTC,
+                    // or one before that day's time, would add an occurrence the rule does not have.
+                    val until = when (val u = rule.until!!) {
+                        is Until.OnDate -> null
+                        is Until.Floating -> u.dateTime
+                        is Until.AtInstant -> u.instant.atZone(runCatching { ZoneId.of(zone) }.getOrDefault(ZoneOffset.UTC)).toLocalDateTime()
+                    }
+                    val end = (rule.until as? Until.OnDate)?.date ?: until!!.toLocalDate().let { d -> if (startTime != null && until.toLocalTime() < startTime) d.minusDays(1) else d }
+                    put("endDate", end.toString())
                 }
                 else -> put("type", "noEnd")
             }
@@ -168,8 +179,40 @@ class GraphApi(private val rest: RestJson) {
     fun instances(eventId: String, from: LocalDate, to: LocalDate): List<JsonObject> =
         pages("$base/me/events/${enc(eventId)}/instances?startDateTime=${from}T00:00:00Z&endDateTime=${to}T00:00:00Z&\$top=500")
 
+    /**
+     * How many occurrences, exceptions and one-offs of calendar [calendarId] between [from] and
+     * [to] changed since [link] (all of them, without one), and the link for next time; null when
+     * Outlook no longer knows [link]. A changed occurrence does not always change its series' own
+     * row, so this is how one is noticed without reading every series' instances every time.
+     */
+    fun delta(calendarId: String, from: LocalDate, to: LocalDate, link: String?): Pair<Int, String>? {
+        var url: String = link ?: "$base/me/calendars/${enc(calendarId)}/calendarView/delta?startDateTime=${from}T00:00:00Z&endDateTime=${to}T00:00:00Z"
+        val seen = HashSet<String>()
+        var n = 0
+        while (true) {
+            val r = rest.call("GET", url, headers = mapOf("Prefer" to "outlook.timezone=\"UTC\", odata.maxpagesize=200"))
+            // A link too old (or one a server change made unreadable): changes are tracked again from the start.
+            if (link != null && (r.code == 410 || r.code == 400)) return null
+            if (r.code == 404) throw SyncProblem("This calendar is no longer on the Microsoft account", SyncProblem.Kind.NOT_FOUND)
+            if (r.code !in 200..299) throw SyncProblem("Microsoft answered ${r.code}", SyncProblem.Kind.SERVER)
+            val b = r.body ?: throw SyncProblem("Microsoft answered ${r.code}", SyncProblem.Kind.SERVER)
+            n += (b["value"] as? JsonArray)?.size ?: 0
+            b.str("@odata.deltaLink")?.let { d ->
+                if (!d.startsWith("$base/")) throw SyncProblem("Microsoft sent a page link that cannot be followed", SyncProblem.Kind.SERVER)
+                return n to d
+            }
+            val next = b.str("@odata.nextLink")
+            if (next == null || !next.startsWith("$base/") || !seen.add(next)) throw SyncProblem("Microsoft sent a page link that cannot be followed", SyncProblem.Kind.SERVER)
+            url = next
+        }
+    }
+
     /** The events with [uid] as their iCalUId, in any calendar: where one moved to on Outlook. */
     fun byUid(uid: String): List<JsonObject> = pages("$base/me/events?\$filter=" + enc("iCalUId eq '" + uid.replace("'", "''") + "'"))
+
+    /** The events with [uid] as their iCalUId in calendar [calendarId]. */
+    fun byUidIn(calendarId: String, uid: String): List<JsonObject> =
+        pages("$base/me/calendars/${enc(calendarId)}/events?\$filter=" + enc("iCalUId eq '" + uid.replace("'", "''") + "'"))
 
     fun insert(calendarId: String, body: JsonObject) = rest.call("POST", "$base/me/calendars/${enc(calendarId)}/events", body)
     fun patch(id: String, body: JsonObject) = rest.call("PATCH", "$base/me/events/${enc(id)}", body)
@@ -186,6 +229,10 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
     companion object {
         const val ID = "graph:id"
         const val CHANGE = "graph:change"
+        /** Outlook's own iCalUId for an event made here, whose UID here stays the one it was made with. */
+        const val UID = "graph:uid"
+        /** The window of the occurrence-change link and the link, "date|link", by calendar. */
+        private const val DELTA = "delta:"
     }
 
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
@@ -210,7 +257,7 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
         val start = time(e.obj("start"), allDay, z) ?: return null
         val end = time(e.obj("end"), allDay, zoneOf(e.str("originalEndTimeZone")).takeIf { !allDay } ?: z) ?: start.plus(Duration.ofHours(1))
         val body = e.obj("body")
-        val text = body?.str("content").orEmpty().let { if (body?.str("contentType") == "html") it.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim() else it }
+        val text = body?.str("content").orEmpty().let { if (body?.str("contentType") == "html") plain(it) else it }
         return Item(
             collectionId = collectionId, uid = e.str("iCalUId") ?: id, title = e.str("subject").orEmpty(), description = text,
             location = e.obj("location")?.str("displayName").orEmpty(), start = start, end = end,
@@ -228,7 +275,31 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
                 }, o.str("type") == "optional")
             }.orEmpty(),
             organizer = e.obj("organizer")?.obj("emailAddress")?.str("address"),
-            extra = buildMap { put(ID, id); e.str("changeKey")?.let { put(CHANGE, it) } },
+            extra = buildMap { put(ID, id); e.str("changeKey")?.let { put(CHANGE, it) }; e.str("iCalUId")?.let { put(UID, it) } },
+        )
+    }
+
+    /** Outlook's HTML body as text: line breaks kept, markup and the head left out, entities read. */
+    private fun plain(html: String): String = html
+        .replace(Regex("(?is)<(head|style|script)[^>]*>.*?</\\1>"), "")
+        // Line ends in the markup are only spacing; the breaks are its tags.
+        .replace(Regex("\\s+"), " ")
+        .replace(Regex("(?i)<br\\s*/?>|</p>|</div>|</li>|</tr>"), "\n")
+        .replace(Regex("<[^>]+>"), "")
+        .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+        .lines().map { it.replace(Regex("[ \\t\\u00a0]+"), " ").trim() }.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
+
+    /** [remote] with what Outlook does not hold taken from [here]: reminders past its one, colour, guests it was never sent, a floating time. */
+    fun carry(remote: IcsSeries, here: IcsSeries?): IcsSeries = Carry.series(remote, here, zone) { r, h ->
+        fun words(s: String) = s.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        Carry.common(r, h).copy(
+            color = r.color ?: h.color,
+            alarms = Carry.alarms(r.alarms, h.alarms, listOfNotNull(h.alarms.firstOrNull(Carry::sendable))),
+            // Guests are not sent (Outlook would invite them), so none there is not none here.
+            attendees = r.attendees.ifEmpty { h.attendees },
+            organizer = r.organizer ?: h.organizer,
+            // The same words, as Outlook's HTML gives them back: the text as written here.
+            description = if (words(r.description) == words(h.description)) h.description else r.description,
         )
     }
 
@@ -249,12 +320,13 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
         put("end", timeOut(i.end))
         put("showAs", if (!i.busy) "free" else if (i.status == Status.TENTATIVE) "tentative" else "busy")
         put("sensitivity", when (i.privacy) { Privacy.PRIVATE -> "private"; Privacy.CONFIDENTIAL -> "confidential"; else -> "normal" })
-        val a = i.alarms.firstOrNull { it.at == null && it.minutesBefore >= 0 }
+        // Outlook holds one reminder, before the start; the others stay here (see [carry]).
+        val a = i.alarms.firstOrNull(Carry::sendable)
         put("isReminderOn", a != null)
         a?.let { put("reminderMinutesBeforeStart", it.minutesBefore) }
         if (withRecurrence && i.rules.isNotEmpty()) {
             val z = (i.start as? TimeSpec.Zoned)?.zone?.id ?: zone.id
-            put("recurrence", GraphRecurrence.json(i.rules.first(), i.start.date, z) ?: return null)
+            put("recurrence", GraphRecurrence.json(i.rules.first(), i.start.date, z, i.start.local.toLocalTime().takeIf { !i.isAllDay }) ?: return null)
         }
     }
 
@@ -264,19 +336,41 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
         val mark = store.lastJournalId()
         val pushed = push(account, colls)
         var a = 0; var u = 0; var r = 0
-        for (c in colls.filter { it.syncEnabled }) pull(account.id, c, mark).let { a += it.added; u += it.updated; r += it.removed }
+        // An event made here keeps its UID here, though Outlook gives it one of its own: read with Outlook's, it would be a
+        // second copy for as long as one changed here meanwhile is kept. Matched by Outlook's id, or by its iCalUId when it moved calendar.
+        val known = HashMap<String, String>()
+        for (cc in colls) for ((gid, itemId) in store.itemsWithExtra(cc.id, ID)) {
+            val i = store.itemNow(itemId)?.takeIf { it.masterId == null } ?: continue
+            known.putIfAbsent("id:$gid", i.uid)
+            i.extra[UID]?.let { known.putIfAbsent("uid:$it", i.uid) }
+        }
+        for (c in colls.filter { it.syncEnabled }) pull(account.id, c, known, mark).let { a += it.added; u += it.updated; r += it.removed }
         return Outcome(pushed, a, u, r)
     }
 
-    private suspend fun pull(accountId: Long, c: Collection, mark: Long): ImportResult {
-        val list = api.events(c.remoteId ?: return ImportResult())
-        val fp = MessageDigest.getInstance("SHA-256").digest(list.joinToString("|") { it.str("id") + ":" + it.str("changeKey") }.toByteArray()).joinToString("") { "%02x".format(it) }
-        val key = "fp:${c.id}"
-        if (store.accountStore.extra(accountId)[key] == fp) return ImportResult()
+    private suspend fun pull(accountId: Long, c: Collection, known: Map<String, String>, mark: Long): ImportResult {
+        val calId = c.remoteId ?: return ImportResult()
         val today = LocalDate.now(zone)
         val window = DayRange(today.minusYears(1), today.plusYears(2))
+        val extra = store.accountStore.extra(accountId)
+        // Occurrences changed since last time, asked first so a change made while the rest is read shows next time.
+        // The link covers the window it began with; a week on, it begins again with today's.
+        val dKey = DELTA + c.id
+        val stored = extra[dKey]?.split('|', limit = 2)?.takeIf { it.size == 2 }
+        val since = stored?.let { runCatching { LocalDate.parse(it[0]) }.getOrNull() }
+        val link = stored?.get(1)?.takeIf { since != null && !since.isAfter(window.first) && since.isAfter(window.first.minusDays(7)) }
+        val incremental = link?.let { api.delta(calId, window.first, window.last.plusDays(1), it) }
+        val delta = incremental?.let { since.toString() to it } ?: (window.first.toString() to (api.delta(calId, window.first, window.last.plusDays(1), null) ?: throw SyncProblem("Microsoft could not list this calendar's changes", SyncProblem.Kind.SERVER)))
+        val list = api.events(calId)
+        val fp = MessageDigest.getInstance("SHA-256").digest(list.joinToString("|") { it.str("id") + ":" + it.str("changeKey") }.toByteArray()).joinToString("") { "%02x".format(it) }
+        val key = "fp:${c.id}"
+        val saved = mapOf(key to fp, dKey to delta.first + "|" + delta.second.second)
+        if (extra[key] == fp && incremental != null && incremental.first == 0) {
+            store.accountStore.setExtra(accountId, saved)
+            return ImportResult()
+        }
         val series = list.mapNotNull { e ->
-            val m = item(e, c.id) ?: return@mapNotNull null
+            val m = item(e, c.id)?.let { m -> m.copy(uid = known["id:" + m.extra[ID]] ?: m.extra[UID]?.let { known["uid:$it"] } ?: m.uid) } ?: return@mapNotNull null
             if (e.str("type") != "seriesMaster") return@mapNotNull IcsSeries(m)
             // Changed and cancelled occurrences, which the series' own row does not carry.
             // A failure here fails the sync: read as no instances, the series would lose its changed and deleted days.
@@ -295,8 +389,9 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
             }
             IcsSeries(m.copy(exdates = m.exdates + missing), overrides)
         }
-        val r = store.replaceContents(c.id, series, "Outlook calendar “${c.title}”", actor = "sync", localSince = mark)
-        store.accountStore.setExtra(accountId, mapOf(key to fp))
+        val here = store.exportSeries(listOf(c.id)).associateBy { it.master.uid }
+        val r = store.replaceContents(c.id, series.map { carry(it, here[it.uid]) }, "Outlook calendar “${c.title}”", actor = "sync", localSince = mark)
+        store.accountStore.setExtra(accountId, saved)
         return r
     }
 
@@ -340,11 +435,23 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
                 mark = at
                 at = j.id
                 val before = j.before
-                val now = store.itemNow(j.itemId)
+                val now = com.wasimaster.wmcalendar.sync.Moves.backHome(store, before, store.itemNow(j.itemId), ID, "graph:")
                 if (before != null && before.collectionId in byId && (now == null || now.collectionId != before.collectionId)) {
                     // An occurrence changed here first holds its series' id, copied with its fields: deleting by it would delete the series.
-                    val seriesId = before.masterId?.let { store.itemNow(it) }?.extra?.get(ID)
-                    before.extra[ID]?.takeIf { before.masterId == null || it != seriesId }?.let { if (api.delete(it)) n++ }
+                    val master = before.masterId?.let { store.itemNow(it) }
+                    val seriesId = master?.extra?.get(ID)
+                    // A changed occurrence taken away (its change undone) while the series still has that day: Outlook has no
+                    // way to reset an instance, so it is written back to the series' own fields rather than deleted.
+                    val plain = if (now == null && master != null && master.collectionId == before.collectionId) store.series(master.id)?.let { Plain.occurrence(master, before, it.second) } else null
+                    val iid = before.extra[ID]?.takeIf { before.masterId == null || it != seriesId }
+                    if (plain != null) {
+                        // One that never reached Outlook as an instance of its own has nothing there to put back.
+                        if (iid != null) {
+                            val body = json(plain, withRecurrence = false)!!
+                            val r = api.patch(iid, body).let { r -> if (r.code != 404 || seriesId == null) r else instanceAt(seriesId, before.recurrenceId!!)?.let { api.patch(it, body) } ?: r }
+                            if (r.code in 200..299) n++
+                        }
+                    } else iid?.let { if (api.delete(it)) n++ }
                 }
                 now ?: continue
                 val c = byId[now.collectionId] ?: continue
@@ -367,22 +474,36 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
                     val rid = now.recurrenceId ?: continue
                     id = instanceAt(seriesId ?: continue, rid) ?: continue
                 }
+                // Moved here from another of the account's calendars, and moved there on Outlook too: the copy already there takes the change.
+                if (id == null && now.masterId == null && before?.extra?.get(ID) != null && before.collectionId != now.collectionId && before.collectionId in byId) {
+                    id = api.byUidIn(c.remoteId!!, before.extra[UID] ?: now.uid).firstOrNull()?.str("id")
+                }
                 // The UID as transactionId: a create sent again after its answer was lost makes no second event.
                 val r = if (id == null) api.insert(c.remoteId!!, JsonObject(body + ("transactionId" to JsonPrimitive(now.uid))))
                 else api.patch(id, body).let { r404 ->
                     if (r404.code != 404 || now.masterId != null) return@let r404
                     // Gone from where it was: moved to another calendar on Outlook (with a new id there), the change follows it; deleted, it is written again.
-                    val moved = api.byUid(now.uid).firstOrNull()?.str("id")
+                    val moved = api.byUid(now.extra[UID] ?: now.uid).firstOrNull()?.str("id")
                     if (moved != null) api.patch(moved, body) else api.insert(c.remoteId!!, JsonObject(body + ("transactionId" to JsonPrimitive(now.uid))))
                 }
                 if (r.code in 200..299) {
                     val gid = r.body?.str("id") ?: id
-                    store.annotate(now.id, mapOf(ID to gid, CHANGE to r.body?.str("changeKey"), "graph:fp" to null))
+                    // Outlook's iCalUId too, for following the event if it moves calendar there.
+                    store.annotate(now.id, mapOf(ID to gid, CHANGE to r.body?.str("changeKey"), "graph:fp" to null) + (r.body?.str("iCalUId")?.let { mapOf(UID to it) } ?: emptyMap()))
                     byId[now.collectionId]?.let { store.accountStore.setExtra(account.id, mapOf("fp:${it.id}" to null)) }
                     n++
                     // Days taken out of the series here: their instances go, checked against Outlook, so a push cut short is finished by the next.
                     if (now.masterId == null && gid != null && now.exdates.isNotEmpty()) n += skip(gid, now.exdates)
-
+                    // A series new on Outlook (made, moved here from another calendar, or written again): its changed occurrences go
+                    // to their instances now, since their own changes were skipped while it had no id there, or wrote to the old one.
+                    if (now.masterId == null && gid != null && gid != now.extra[ID] && now.isRecurring) {
+                        for (o in store.series(now.id)?.second.orEmpty()) {
+                            done += o.id
+                            val iid = instanceAt(gid, o.recurrenceId ?: continue) ?: continue
+                            val w = api.patch(iid, json(o, withRecurrence = false) ?: continue)
+                            if (w.code in 200..299) { store.annotate(o.id, mapOf(ID to iid, CHANGE to w.body?.str("changeKey"))); n++ }
+                        }
+                    }
                 }
             }
         } catch (e: Exception) {

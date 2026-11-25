@@ -43,7 +43,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,7 +65,9 @@ import com.wasimaster.wmcalendar.ui.LocalHost
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Delete
 import com.wasimaster.wmsuite.calendar.Freq
 import com.wasimaster.wmsuite.calendar.RecurrenceRule
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -76,8 +82,34 @@ sealed interface TaskTarget {
     data class New(val day: LocalDate?, val parentUid: String? = null, val listId: Long? = null) : TaskTarget
 }
 
+/** A sheet's target for saved state, so the sheet open over a list comes back after a rotation or the app being killed. */
+val TaskTargetSaver = listSaver<TaskTarget, Any?>(
+    save = { t ->
+        when (t) {
+            is TaskTarget.Edit -> listOf("edit", t.id)
+            is TaskTarget.New -> listOf("new", t.day?.toString(), t.parentUid, t.listId)
+        }
+    },
+    restore = { l ->
+        if (l[0] == "edit") TaskTarget.Edit(l[1] as Long)
+        else TaskTarget.New((l[1] as String?)?.let(LocalDate::parse), l[2] as String?, l[3] as Long?)
+    },
+)
+
 private data class TaskDraft(
     val title: String, val notes: String, val day: LocalDate?, val time: LocalTime?, val priority: Int, val repeat: Freq?, val listId: Long, val remind: Boolean,
+)
+
+/** What was typed on the sheet, field by field. */
+private val DraftSaver = listSaver<TaskDraft?, Any?>(
+    save = { d -> d?.let { listOf(it.title, it.notes, it.day?.toString(), it.time?.toString(), it.priority, it.repeat?.name, it.listId, it.remind) }.orEmpty() },
+    restore = { l ->
+        if (l.isEmpty()) null
+        else TaskDraft(
+            l[0] as String, l[1] as String, (l[2] as String?)?.let(LocalDate::parse), (l[3] as String?)?.let(LocalTime::parse),
+            l[4] as Int, (l[5] as String?)?.let { Freq.valueOf(it) }, l[6] as Long, l[7] as Boolean,
+        )
+    },
 )
 
 /** Everything about one task on one sheet: title, notes, date, time, priority, repeat, list, subtasks. */
@@ -90,29 +122,42 @@ fun TaskSheet(target: TaskTarget, onDismiss: () -> Unit, onOpenSubtask: (TaskTar
     val colls by host.store.collections.collectAsState()
     val lists = TaskLists.writable(colls)
     val allTasks by remember { host.store.tasksFlow(all = true) }.collectAsState(initial = emptyList())
-    val existing = (target as? TaskTarget.Edit)?.let { t -> allTasks.firstOrNull { it.id == t.id } ?: host.store.itemNow(t.id) }
+    val editId = (target as? TaskTarget.Edit)?.id
+    // Until the list arrives, the task is read off the main thread: a database read from here would run on every frame.
+    val fetched by produceState<Item?>(null, editId) { value = editId?.let { id -> withContext(Dispatchers.IO) { host.store.itemNow(id) } } }
+    val existing = editId?.let { id -> allTasks.firstOrNull { it.id == id } ?: fetched }
     val today = host.today
+    // What was typed, saved with the sheet: after a rotation it is put back over the task as stored.
+    var kept by rememberSaveable(target, stateSaver = DraftSaver) { mutableStateOf<TaskDraft?>(null) }
     var draft by remember(existing?.id) {
         mutableStateOf(
-            existing?.let { t ->
+            Snapshot.withoutReadObservation { kept } ?: existing?.let { t ->
                 val w = Tasks.whenOf(t)
                 TaskDraft(t.title, t.description, w?.date, w?.takeIf { !it.isAllDay }?.local?.toLocalTime(), t.priority, t.rules.firstOrNull()?.freq, t.collectionId, t.alarms.isNotEmpty())
             // An Edit whose task has just gone (deleted here or by a sync) lands here too: no cast to New, or it crashes.
             } ?: (target as? TaskTarget.New).let { n -> TaskDraft("", "", n?.day, null, 0, null, n?.listId ?: lists.firstOrNull()?.id ?: 0, host.prefs[com.wasimaster.wmcalendar.settings.S.taskRemind]) },
         )
     }
-    var pickDate by remember { mutableStateOf(false) }
-    var pickTime by remember { mutableStateOf(false) }
+    // Only once the sheet shows its task: the blank form of the moment before is not what was typed.
+    if (editId == null || existing != null) androidx.compose.runtime.SideEffect { kept = draft }
+    var pickDate by rememberSaveable { mutableStateOf(false) }
+    var pickTime by rememberSaveable { mutableStateOf(false) }
     var listMenu by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
+    // Delete and the tick close the sheet: a second tap before it goes would act twice.
+    var deleting by remember { mutableStateOf(false) }
     val use24 = Looks.use24h(context, host.prefs)
 
     fun save(close: Boolean = true) {
         val d = draft
         if (d.title.isBlank() && existing == null) { if (close) onDismiss(); return }
+        // A task still loading, or gone meanwhile: saving would make a second one.
+        if (editId != null && existing == null) { if (close) onDismiss(); return }
         // Save, Done and the sheet's own dismissal can all land before the first save ends: add the task once.
         if (existing == null) { if (creating) return; creating = true }
         scope.launch {
+          // A refused write (a read-only list, a full disk) is said rather than ending the app.
+          try {
             val listId = TaskLists.target(host, d.listId.takeIf { it != 0L })
             val zone: ZoneId? = host.zone
             val base = existing ?: Tasks.new(listId, d.title.trim(), d.day, d.time, zone, today, d.priority, (target as? TaskTarget.New)?.parentUid)
@@ -130,13 +175,19 @@ fun TaskSheet(target: TaskTarget, onDismiss: () -> Unit, onOpenSubtask: (TaskTar
                 host.offerUndo(host.store.put(t.copy(collectionId = t.collectionId), context.getString(R.string.task_changed, t.title)))
             }
             if (close) onDismiss()
+          } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            creating = false
+            host.say(e.message ?: e.javaClass.simpleName)
+          }
         }
     }
 
     ModalBottomSheet(onDismissRequest = { save() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (existing != null) TaskCheck(existing.isDone, Color(colls.firstOrNull { it.id == existing.collectionId }?.shownColor ?: 0xFF2E7D5B.toInt()), { toggleTask(host, existing); onDismiss() })
+                if (existing != null) TaskCheck(existing.isDone, Color(colls.firstOrNull { it.id == existing.collectionId }?.shownColor ?: 0xFF2E7D5B.toInt()), { if (!deleting) { deleting = true; toggleTask(host, existing); onDismiss() } })
                 OutlinedTextField(
                     draft.title, { draft = draft.copy(title = it) }, Modifier.weight(1f),
                     placeholder = { Text(stringResource(if ((target as? TaskTarget.New)?.parentUid != null) R.string.subtask_hint else R.string.task_hint)) },
@@ -144,12 +195,12 @@ fun TaskSheet(target: TaskTarget, onDismiss: () -> Unit, onOpenSubtask: (TaskTar
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }),
                 )
                 if (existing != null) IconButton(onClick = {
-                    scope.launch {
-                        // Its subtasks go with it, in the same undo.
-                        val ids = listOf(existing.id) + allTasks.filter { it.parentUid == existing.uid }.map { it.id }
-                        host.offerUndo(host.store.deleteAll(ids, context.getString(R.string.task_deleted, existing.title)))
-                        onDismiss()
-                    }
+                    if (deleting) return@IconButton
+                    deleting = true
+                    // Its subtasks go with it, in the same undo.
+                    val ids = listOf(existing.id) + allTasks.filter { it.parentUid == existing.uid }.map { it.id }
+                    host.change { host.store.deleteAll(ids, context.getString(R.string.task_deleted, existing.title)) }
+                    onDismiss()
                 }) { Icon(Icons.Outlined.Delete, stringResource(R.string.delete)) }
             }
             OutlinedTextField(draft.notes, { draft = draft.copy(notes = it) }, Modifier.fillMaxWidth().padding(top = 8.dp), placeholder = { Text(stringResource(R.string.notes)) }, minLines = 2)

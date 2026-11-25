@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Reminders are notifications; the app declares the same, this keeps the module honest. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application>
         <!-- Rings one reminder, and handles its Snooze and Dismiss. -->
         <receiver android:name=".ReminderReceiver" android:exported="false" android:directBootAware="true" />

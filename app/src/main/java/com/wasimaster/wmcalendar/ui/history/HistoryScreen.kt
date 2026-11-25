@@ -8,7 +8,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +40,8 @@ fun HistoryScreen(uid: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val changes by host.store.changes.collectAsState()
     val entries by produceState(emptyList<HistoryEntry>(), uid, changes) { value = host.store.history(uid) }
+    // One restore at a time: a second tap while the first is written would write it twice.
+    var restoring by remember { mutableStateOf(false) }
     val fmt = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
     WmScreen(title = stringResource(R.string.history), onBack = onBack, route = "history") {
         if (entries.isEmpty()) Text(stringResource(R.string.history_empty), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -61,13 +66,19 @@ fun HistoryScreen(uid: String, onBack: () -> Unit) {
                         )
                         val before = e.before
                         if (e.op == "update" && before != null && before.masterId == null) {
-                            TextButton(onClick = {
+                            TextButton(enabled = !restoring, onClick = {
+                                if (restoring) return@TextButton
+                                restoring = true
                                 scope.launch {
+                                  try {
                                     val current = host.store.item(before.id) ?: return@launch
                                     // A calendar now read-only, or a version the store refuses, is said rather than crashing.
                                     runCatching { host.store.edit(current.id, current.start.local, before.copy(sequence = current.sequence), EditScope.ALL) }
                                         .onSuccess { host.offerUndo(it) }
                                         .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else host.say(it.message ?: it.javaClass.simpleName) }
+                                  } finally {
+                                    restoring = false
+                                  }
                                 }
                             }, modifier = Modifier.padding(start = 56.dp)) { Text(stringResource(R.string.restore_this)) }
                         }

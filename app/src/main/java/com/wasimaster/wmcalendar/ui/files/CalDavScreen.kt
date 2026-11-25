@@ -25,7 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,9 +58,72 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.CloudSync
 import com.wasimaster.wmsuite.settings.SettingsGroup
 import com.wasimaster.wmsuite.settings.WmRow
 import com.wasimaster.wmsuite.settings.WmScreen
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * The password, what the server was found to hold, and the work under way, held by the
+ * screen's place in the back stack: a rotation keeps them, and an Add cut off by one would leave
+ * an account without its password. Not saved, so the password never goes into saved state.
+ */
+private class CalDavModel(private val app: android.content.Context) : ViewModel() {
+    var password by mutableStateOf("")
+    var busy by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var found by mutableStateOf<CalDavDiscovery.Found?>(null)
+    var picked by mutableStateOf(setOf<String>())
+    /** What to say once the account is added; the screen then closes. */
+    var added by mutableStateOf<String?>(null)
+
+    fun connect(user: String, address: String) {
+        // A second tap before the spinner shows would look the server up twice.
+        if (busy) return
+        busy = true; error = null
+        val pass = password
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { CalDavDiscovery.discover(Dav(OkDavHttp(user.trim(), pass)), address) } }
+            busy = false
+            r.onSuccess { f -> found = f; picked = f.calendars.filter { it.events || it.tasks }.map { it.url }.toSet() }
+                .onFailure { error = it.message ?: it.javaClass.simpleName }
+        }
+    }
+
+    fun add(store: com.wasimaster.wmcalendar.data.CalendarStore, preset: DavPreset, user: String, address: String) {
+        // A second tap before the spinner shows would add the account twice.
+        if (busy) return
+        val f = found ?: return
+        busy = true
+        val pass = password
+        viewModelScope.launch {
+            val label = user.trim() + " · " + (preset.label.ifEmpty { runCatching { java.net.URI(CalDavDiscovery.normalise(address)).host }.getOrNull() ?: address })
+            val chosen: List<DavCalendar> = f.calendars.filter { it.url in picked }
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    val id = store.accountStore.addWithCalendars(SourceKind.CALDAV, label, f.home, user.trim(), mapOf(IcsSubscriptions.REFRESH to "30")) { acct ->
+                        chosen.mapIndexed { n, c ->
+                            val key = CollectionKeys.dav(c.url)
+                            val taken = store.collections.value.any { it.key == key && it.route == Route.ACTIVE }
+                            Collection(
+                                accountId = acct, source = SourceKind.CALDAV, name = c.name, color = c.color ?: CALENDAR_COLORS[n % CALENDAR_COLORS.size].first.toInt(),
+                                readOnly = !c.writable, key = key, remoteId = c.url, route = if (taken) Route.SHADOW else Route.ACTIVE, alertOwner = AlertOwner.WM,
+                                type = if (c.tasks && !c.events) CollectionType.TASKS else if (c.tasks) CollectionType.BOTH else CollectionType.EVENTS,
+                            )
+                        }
+                    }
+                    Secrets.put(app, "dav:$id", pass)
+                    Wiring.sync(app).sync(id)
+                }
+            }
+            busy = false
+            r.onSuccess { run -> added = if (run.ok) app.getString(R.string.caldav_added) else (run.message ?: "") }
+                .onFailure { error = it.message ?: it.javaClass.simpleName }
+        }
+    }
+}
 
 /**
  * Connecting a CalDAV account (Nextcloud, iCloud, Fastmail…): pick the service or type the
@@ -69,52 +134,47 @@ import kotlinx.coroutines.withContext
 fun CalDavScreen(onBack: () -> Unit) {
     val host = LocalHost.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var preset by remember { mutableStateOf(DavPreset.NEXTCLOUD) }
-    var server by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var found by remember { mutableStateOf<CalDavDiscovery.Found?>(null) }
-    var picked by remember { mutableStateOf(setOf<String>()) }
+    val m = viewModel { CalDavModel(context.applicationContext) }
+    // Saved: what was typed comes back even after the app was killed. The password is not.
+    var preset by rememberSaveable { mutableStateOf(DavPreset.NEXTCLOUD) }
+    var server by rememberSaveable { mutableStateOf("") }
+    var user by rememberSaveable { mutableStateOf("") }
     val needsServer = preset.url.isEmpty()
     val address = if (needsServer) server else preset.url
+    val colls by host.store.collections.collectAsState()
+    LaunchedEffect(m.added) {
+        val said = m.added ?: return@LaunchedEffect
+        m.added = null
+        host.say(said)
+        onBack()
+    }
 
     WmScreen(title = stringResource(R.string.caldav_title), onBack = onBack, route = "caldav", icon = { Icon(Icons.Outlined.CloudSync, null) }) {
-        if (found == null) {
+        val f = m.found
+        if (f == null) {
             FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (p in DavPreset.entries) FilterChip(selected = p == preset, onClick = { preset = p; error = null }, label = { Text(p.label.ifEmpty { stringResource(R.string.caldav_other) }) })
+                for (p in DavPreset.entries) FilterChip(selected = p == preset, onClick = { preset = p; m.error = null }, label = { Text(p.label.ifEmpty { stringResource(R.string.caldav_other) }) })
             }
             Column(Modifier.padding(16.dp)) {
                 if (needsServer) OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.caldav_server)) },
                     placeholder = { Text("cloud.example.com") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                 OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text(stringResource(R.string.caldav_user)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-                OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text(stringResource(R.string.caldav_password)) },
+                OutlinedTextField(m.password, { m.password = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text(stringResource(R.string.caldav_password)) },
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     supportingText = { Text(stringResource(if (preset in setOf(DavPreset.ICLOUD, DavPreset.FASTMAIL, DavPreset.YAHOO)) R.string.caldav_app_password else R.string.caldav_password_sum)) })
-                error?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error) }
+                m.error?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error) }
                 Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
-                    if (busy) CircularProgressIndicator(Modifier.size(28.dp))
-                    else Button(enabled = address.isNotBlank() && user.isNotBlank() && password.isNotBlank(), onClick = {
-                        busy = true; error = null
-                        scope.launch {
-                            val r = withContext(Dispatchers.IO) { runCatching { CalDavDiscovery.discover(Dav(OkDavHttp(user.trim(), password)), address) } }
-                            busy = false
-                            r.onSuccess { f -> found = f; picked = f.calendars.filter { it.events || it.tasks }.map { it.url }.toSet() }
-                                .onFailure { error = it.message ?: it.javaClass.simpleName }
-                        }
-                    }) { Text(stringResource(R.string.caldav_connect)) }
+                    if (m.busy) CircularProgressIndicator(Modifier.size(28.dp))
+                    else Button(enabled = address.isNotBlank() && user.isNotBlank() && m.password.isNotBlank(), onClick = { m.connect(user, address) }) { Text(stringResource(R.string.caldav_connect)) }
                 }
             }
             return@WmScreen
         }
-        val f = found!!
         SettingsGroup(stringResource(R.string.caldav_found, f.calendars.size)) {
             for (c in f.calendars) item(key = c.url) {
                 val key = CollectionKeys.dav(c.url)
-                val elsewhere = host.store.collections.value.firstOrNull { it.key == key && it.route == Route.ACTIVE }
+                val elsewhere = colls.firstOrNull { it.key == key && it.route == Route.ACTIVE }
                 WmRow(
                     title = c.name,
                     subtitle = listOfNotNull(
@@ -123,39 +183,15 @@ fun CalDavScreen(onBack: () -> Unit) {
                         elsewhere?.let { stringResource(R.string.caldav_already, it.title) },
                     ).joinToString(" · ").ifEmpty { null },
                     leading = { Box(Modifier.size(18.dp).clip(CircleShape).background(Color(c.color ?: 0xFF1E5BC6.toInt()))) },
-                    trailing = { Checkbox(c.url in picked, { on -> picked = if (on) picked + c.url else picked - c.url }) },
-                    onClick = { picked = if (c.url in picked) picked - c.url else picked + c.url },
+                    trailing = { Checkbox(c.url in m.picked, { on -> m.picked = if (on) m.picked + c.url else m.picked - c.url }) },
+                    onClick = { m.picked = if (c.url in m.picked) m.picked - c.url else m.picked + c.url },
                 )
             }
         }
-        error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        m.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
-            if (busy) CircularProgressIndicator(Modifier.size(28.dp))
-            else Button(enabled = picked.isNotEmpty(), onClick = {
-                busy = true
-                scope.launch {
-                    val label = user.trim() + " · " + (preset.label.ifEmpty { runCatching { java.net.URI(CalDavDiscovery.normalise(address)).host }.getOrNull() ?: address })
-                    val chosen: List<DavCalendar> = f.calendars.filter { it.url in picked }
-                    val r = runCatching {
-                        val id = host.store.accountStore.addWithCalendars(SourceKind.CALDAV, label, f.home, user.trim(), mapOf(IcsSubscriptions.REFRESH to "30")) { acct ->
-                            chosen.mapIndexed { n, c ->
-                                val key = CollectionKeys.dav(c.url)
-                                val taken = host.store.collections.value.any { it.key == key && it.route == Route.ACTIVE }
-                                Collection(
-                                    accountId = acct, source = SourceKind.CALDAV, name = c.name, color = c.color ?: CALENDAR_COLORS[n % CALENDAR_COLORS.size].first.toInt(),
-                                    readOnly = !c.writable, key = key, remoteId = c.url, route = if (taken) Route.SHADOW else Route.ACTIVE, alertOwner = AlertOwner.WM,
-                                    type = if (c.tasks && !c.events) CollectionType.TASKS else if (c.tasks) CollectionType.BOTH else CollectionType.EVENTS,
-                                )
-                            }
-                        }
-                        Secrets.put(context, "dav:$id", password)
-                        Wiring.sync(context).sync(id)
-                    }
-                    busy = false
-                    r.onSuccess { run -> host.say(if (run.ok) context.getString(R.string.caldav_added) else (run.message ?: "")); onBack() }
-                        .onFailure { error = it.message }
-                }
-            }) { Text(stringResource(R.string.caldav_add)) }
+            if (m.busy) CircularProgressIndicator(Modifier.size(28.dp))
+            else Button(enabled = m.picked.isNotEmpty(), onClick = { m.add(host.store, preset, user, address) }) { Text(stringResource(R.string.caldav_add)) }
         }
     }
 }
