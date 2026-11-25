@@ -43,4 +43,24 @@ class ItipBugTest {
         assertEquals(LocalDateTime.of(2026, 12, 8, 10, 0), cancel.occurrences.single().local)
         assertTrue(cancel.occurrences.single() == com.wasimaster.wmcalendar.engine.TimeSpec.Zoned(LocalDateTime.of(2026, 12, 8, 10, 0), ZoneId.of("Europe/Berlin")))
     }
+
+    @Test fun aMonthlySeriesSplitOntoAnotherWeekdayStillFindsItsLaterOccurrences() {
+        // The 2nd Tuesday of each month; from February on the organiser moves it to the 3rd Thursday.
+        fun req(seq: Int, start: String, extra: String) = invite("REQUEST", seq, start, start.take(9) + "110000", extra = extra)
+        val monthly = (Itip.outcome(Itip.read(req(0, "20261208T100000", "RRULE:FREQ=MONTHLY;BYDAY=2TU;COUNT=12"))!!, null) as ItipOutcome.New).series
+        val moved = Itip.outcome(Itip.read(req(1, "20270218T100000", "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20270209T100000"))!!, monthly) as ItipOutcome.Update
+        val tail = moved.splits.single()
+        val days = com.wasimaster.wmcalendar.engine.Expansion.recurrenceSet(tail.master).occurrences().toList()
+        // In September 2027 the 2nd Tuesday is the 14th: nine days on is the 4th Thursday, the series' is the 16th.
+        assertTrue(days.toString(), LocalDateTime.of(2027, 9, 16, 10, 0) in days)
+        val family = listOf(moved.series, tail)
+        val cancel = Itip.outcome(Itip.read(invite("CANCEL", seq = 2, extra = "RECURRENCE-ID;TZID=Europe/Berlin:20270914T100000"))!!, moved.series, listOf(tail)) as ItipOutcome.Cancel
+        val w = Itip.cancelled(moved.series, cancel, listOf(tail))
+        val after = w.put.single { it.master.uid == tail.master.uid }
+        assertEquals(days - LocalDateTime.of(2027, 9, 16, 10, 0), com.wasimaster.wmcalendar.engine.Expansion.recurrenceSet(after.master).occurrences().toList())
+        // And a guest's answer for that day lands on it, not on a day the series does not have.
+        val reply = ItipOutcome.Reply(monthly.master.uid, cancel.occurrences.single(), "me@example.org", com.wasimaster.wmcalendar.engine.Partstat.ACCEPTED)
+        val answered = Itip.replied(family.first(), reply, family.drop(1))
+        assertEquals(LocalDateTime.of(2027, 9, 16, 10, 0), answered.single().overrides.single().recurrenceId!!.local)
+    }
 }

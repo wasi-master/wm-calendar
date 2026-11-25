@@ -116,12 +116,18 @@ class IcsRoundTripPropertyTest {
             if (r.nextInt(3) == 0) params += "X-NOTE" to text(r, 10)
             if (params.isNotEmpty()) extra[IcsCodec.EXTRA_ATTENDEE + g.email] = Prop.paramsText(params)
         }
-        if (r.nextBoolean()) extra[IcsCodec.EXTRA_PROPS] = Prop("X-APPLE-STRUCTURED-LOCATION", listOf("VALUE" to "URI", "X-TITLE" to text(r, 10)), "geo:1,2").line()
+        // A series split off another names it; a second sibling link, which the model does not hold, stays as written.
+        if (r.nextInt(3) == 0) extra[IcsCodec.EXTRA_SPLIT_FROM] = "rt${n + 1}@x"
+        val props = ArrayList<String>()
+        if (r.nextBoolean()) props += Prop("X-APPLE-STRUCTURED-LOCATION", listOf("VALUE" to "URI", "X-TITLE" to text(r, 10)), "geo:1,2").line()
+        if (IcsCodec.EXTRA_SPLIT_FROM in extra && r.nextBoolean()) props += Prop("RELATED-TO", listOf("RELTYPE" to "SIBLING"), "other$n@x").line()
+        if (props.isNotEmpty()) extra[IcsCodec.EXTRA_PROPS] = props.joinToString("\n")
         return Item(
             collectionId = 0, uid = "rt$n@x", title = text(r, 40).trim(), description = text(r, 80), location = text(r, 20),
             start = start, end = start.plus(java.time.Duration.ofMinutes(r.nextInt(600).toLong())),
             rules = if (r.nextBoolean()) listOf(RRuleCodec.parse("FREQ=WEEKLY;COUNT=${1 + r.nextInt(9)}")) else emptyList(),
             organizer = org, attendees = guests, sequence = r.nextInt(4), extra = extra,
+            parentUid = if (r.nextInt(4) == 0) "parent$n@x" else null,
         )
     }
 

@@ -59,8 +59,18 @@ class ReminderLedger(private val sql: Sql, private val store: CalendarStore, pri
             // No UPSERT: Android 8's SQLite is older than it.
             sql.exec("INSERT OR IGNORE INTO reminder(rkey, item_id, fire_at, state, title) VALUES(?, ?, ?, 'PENDING', ?)", a.key, a.itemId, a.fireAt.toEpochMilli(), a.title)
             sql.exec("UPDATE reminder SET fire_at = ?, title = ?, item_id = ? WHERE rkey = ? AND state IN ('PENDING', 'ARMED')", a.fireAt.toEpochMilli(), a.title, a.itemId, a.key)
+            // Kept past the plan: a snooze rings long after its first time has left the planned window.
+            sql.exec("INSERT OR REPLACE INTO reminder_level(rkey, level) VALUES(?, ?)", a.key, a.level.name)
         }
+        sql.exec("DELETE FROM reminder_level WHERE NOT EXISTS (SELECT 1 FROM reminder WHERE reminder.rkey = reminder_level.rkey)")
     }
+
+    /**
+     * The level [key] rings at, as last planned or snoozed: for re-arming and mirroring a snooze
+     * whose first time is no longer in the plan. Null for a key never planned.
+     */
+    fun level(key: String): AlertLevel? =
+        sql.one("SELECT level FROM reminder_level WHERE rkey = ?", key) { it.string(0) }?.let { runCatching { AlertLevel.valueOf(it) }.getOrNull() }
 
     fun record(key: String): ReminderRecord? = sql.one("SELECT $COLS FROM reminder WHERE rkey = ?", key, map = ::row)
 
@@ -92,8 +102,14 @@ class ReminderLedger(private val sql: Sql, private val store: CalendarStore, pri
         true
     }
 
-    fun snooze(key: String, until: Instant) {
-        sql.exec("UPDATE reminder SET state = 'SNOOZED', snooze_until = ? WHERE rkey = ?", until.toEpochMilli(), key)
+    /** Snoozes [key] to [until]; [level], when known (the alarm carried it), is kept for when it rings again. */
+    fun snooze(key: String, until: Instant, level: AlertLevel? = null) {
+        sql.transaction {
+            sql.exec("UPDATE reminder SET state = 'SNOOZED', snooze_until = ? WHERE rkey = ?", until.toEpochMilli(), key)
+            if (level != null && sql.long("SELECT 1 FROM reminder WHERE rkey = ?", key) != null) {
+                sql.exec("INSERT OR REPLACE INTO reminder_level(rkey, level) VALUES(?, ?)", key, level.name)
+            }
+        }
     }
 
     fun dismiss(key: String) {
@@ -116,7 +132,10 @@ class ReminderLedger(private val sql: Sql, private val store: CalendarStore, pri
 
     /** Forgets rung reminders older than [keep], so the ledger does not grow for ever. */
     fun prune(keep: Duration = Duration.ofDays(30)) {
-        sql.exec("DELETE FROM reminder WHERE fire_at < ? AND state NOT IN ('PENDING', 'ARMED', 'SNOOZED')", clock().minus(keep).toEpochMilli())
+        sql.transaction {
+            sql.exec("DELETE FROM reminder WHERE fire_at < ? AND state NOT IN ('PENDING', 'ARMED', 'SNOOZED')", clock().minus(keep).toEpochMilli())
+            sql.exec("DELETE FROM reminder_level WHERE NOT EXISTS (SELECT 1 FROM reminder WHERE reminder.rkey = reminder_level.rkey)")
+        }
     }
 
     private fun row(r: Row) = ReminderRecord(

@@ -104,4 +104,35 @@ class ReminderLedgerTest {
         assertTrue(s.ledger.claim(key))
         assertFalse(s.ledger.claim(key))
     }
+
+    /** A snoozed alarm rings again as an alarm, though its first time has left the plan long since. */
+    @Test fun aSnoozedAlarmKeepsItsLevel() = runTest {
+        val (s, cal) = store()
+        s.create(Item(collectionId = cal, uid = "", title = "Wake", start = at(23, 10), end = at(23, 11), alarms = listOf(Alarm(10, level = AlertLevel.ALARM))))
+        s.create(Item(collectionId = cal, uid = "", title = "Dentist", start = at(23, 12), end = at(23, 13), alarms = listOf(Alarm(10))))
+        s.replan()
+        val wake = s.ledger.upcoming(8).first { it.title == "Wake" }.key
+        val dentist = s.ledger.upcoming(8).first { it.title == "Dentist" }.key
+        assertEquals(AlertLevel.ALARM, s.ledger.level(wake))
+        assertEquals(AlertLevel.NOTIFY, s.ledger.level(dentist))
+        now = Instant.parse("2026-11-23T03:50:00Z")
+        assertTrue(s.ledger.claim(wake))
+        s.ledger.snooze(wake, now.plus(Duration.ofHours(3)))
+        // Hours on, the re-arm's plan no longer holds it; the ledger still knows its level.
+        now = now.plus(Duration.ofHours(2))
+        s.replan()
+        val snoozed = s.ledger.upcoming(8).single { it.key == wake }
+        assertEquals(ReminderState.SNOOZED, snoozed.state)
+        assertEquals(AlertLevel.ALARM, s.ledger.level(wake))
+        // A level the alarm carried, noted with a snooze, wins; an unknown key has none.
+        s.ledger.snooze(dentist, now.plus(Duration.ofMinutes(5)), AlertLevel.FULLSCREEN)
+        assertEquals(AlertLevel.FULLSCREEN, s.ledger.level(dentist))
+        s.ledger.snooze("nothing", now, AlertLevel.ALARM)
+        assertEquals(null, s.ledger.level("nothing"))
+        // Forgotten with the reminder.
+        s.ledger.dismiss(wake)
+        now = now.plus(Duration.ofDays(40))
+        s.ledger.prune()
+        assertEquals(null, s.ledger.level(wake))
+    }
 }

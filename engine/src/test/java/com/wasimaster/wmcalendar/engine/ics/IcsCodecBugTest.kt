@@ -154,6 +154,38 @@ class IcsCodecBugTest {
         assertEquals(1, Regex("RELATED-TO:parent-1").findAll(text).count())
     }
 
+    @Test fun aSeriesSplitOffKeepsItsLinkToTheOriginalThroughAFile() {
+        val zone = ZoneId.of("Europe/Berlin")
+        val start = TimeSpec.Zoned(LocalDateTime.of(2026, 1, 5, 9, 0), zone)
+        val master = Item(
+            id = 1, collectionId = 0, uid = "orig@x", title = "Standup", start = start, end = start.plus(Duration.ofMinutes(15)),
+            rules = listOf(com.wasimaster.wmsuite.calendar.RRuleCodec.parse("FREQ=WEEKLY")), parentUid = "proj@x",
+        )
+        val at = LocalDateTime.of(2026, 1, 19, 9, 0)
+        val edited = master.copy(title = "Standup v2", start = master.start.withLocal(at), end = master.start.withLocal(at.plusMinutes(15)))
+        val plan = com.wasimaster.wmcalendar.engine.EditPlanner.planEdit(master, emptyList(), at, edited, com.wasimaster.wmcalendar.engine.EditScope.FOLLOWING)
+        val tail = plan.ops.filterIsInstance<com.wasimaster.wmcalendar.engine.ItemOp.Insert>().single().item
+        assertEquals("orig@x", tail.extra[IcsCodec.EXTRA_SPLIT_FROM])
+        val text = IcsCodec.encode(listOf(IcsSeries(tail)), now = now)
+        assertTrue(text, "RELATED-TO;RELTYPE=SIBLING:orig@x" in text)
+        val back = IcsCodec.decode(text).series.single().master
+        assertEquals("orig@x", back.extra[IcsCodec.EXTRA_SPLIT_FROM])
+        // The parent stays the parent, and the link is not also kept as an unread line.
+        assertEquals("proj@x", back.parentUid)
+        assertEquals(text, IcsCodec.encode(listOf(IcsSeries(back)), now = now))
+        assertEquals(2, Regex("RELATED-TO").findAll(text).count())
+    }
+
+    @Test fun aSiblingLinkFromAnotherAppIsReadAsTheSplitAndOthersKept() {
+        val m = IcsCodec.decode(event("DTSTART:20260101T100000Z", "RELATED-TO;RELTYPE=SIBLING:a", "RELATED-TO;RELTYPE=sibling:b")).series.single().master
+        assertEquals("a", m.extra[IcsCodec.EXTRA_SPLIT_FROM])
+        assertNull(m.parentUid)
+        val text = IcsCodec.encode(listOf(IcsSeries(m)), now = now)
+        assertEquals(1, Regex("RELATED-TO;RELTYPE=SIBLING:a").findAll(text).count())
+        assertTrue(text, "RELATED-TO;RELTYPE=sibling:b" in text)
+        assertEquals(m, IcsCodec.decode(text).series.single().master)
+    }
+
     @Test fun anOffsetDisplayNameUsesTheFilesOwnRules() {
         // Outlook names a zone by its display name and defines it in the file: summer time must apply.
         val tz = "(UTC-05:00) Eastern Time (US & Canada)"

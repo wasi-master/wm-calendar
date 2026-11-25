@@ -156,6 +156,20 @@ fun rememberDescribe(): (LocalDate, List<Instance>) -> String {
     }
 }
 
+/** "9 AM, Standup": an event as TalkBack names it in a day's list of actions. */
+@Composable
+fun rememberDescribeEvent(): (Instance) -> String {
+    val host = LocalHost.current
+    val use24 = Looks.use24h(LocalContext.current, host.prefs)
+    val res = androidx.compose.ui.platform.LocalResources.current
+    return remember(use24, res) {
+        { i ->
+            (if (i.allDay) res.getString(R.string.all_day) else clock(i.startLocal.hour * 60 + i.startLocal.minute, use24)) + ", " +
+                i.title.ifBlank { res.getString(R.string.no_title) }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MonthView(
@@ -325,7 +339,9 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
         val after = rippleOffer
         rippleOffer = null
         scope.launch {
-            val token = host.store.edit(change.instance.masterId, change.instance.key.occurrence, change.edited, scope_)
+            // Refused (the event removed by a sync mid-drag, a full disk): said, not a crash from a scope with no handler.
+            val token = runCatching { host.store.edit(change.instance.masterId, change.instance.key.occurrence, change.edited, scope_) }
+                .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; host.say(it.message ?: it.javaClass.simpleName); return@launch }
             if (after == null || after.second.isZero) host.offerUndo(token)
             else host.offer(context.getString(R.string.ripple_offer, after.first.size), context.getString(R.string.ripple_move)) {
                 host.store.shiftAll(after.first.map { it.masterId to it.key.occurrence }, after.second, context.getQuantityString(R.plurals.ripple_label, after.first.size, after.first.size))
@@ -368,7 +384,9 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
     fun ripple(i: Instance, day: LocalDate, startMin: Int, chain: List<Instance>) {
         val by = Duration.between(i.startLocal, day.atStartOfDay().plusMinutes(startMin.toLong()))
         scope.launch {
-            host.store.shiftAll((listOf(i) + chain).map { it.masterId to it.key.occurrence }, by, context.getQuantityString(R.plurals.ripple_label, chain.size + 1, chain.size + 1))?.let(host::offerUndo)
+            runCatching { host.store.shiftAll((listOf(i) + chain).map { it.masterId to it.key.occurrence }, by, context.getQuantityString(R.plurals.ripple_label, chain.size + 1, chain.size + 1)) }
+                .onSuccess { it?.let(host::offerUndo) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else host.say(it.message ?: it.javaClass.simpleName) }
         }
     }
 
@@ -426,6 +444,8 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
         tapEmptyCreates = p[S.tapEmpty] == "new_event",
         secondZone = secondZone,
         onMoreTap = { d, hidden -> more = d to hidden },
+        describeDay = rememberDescribe(),
+        describeEvent = rememberDescribeEvent(),
         modifier = Modifier.fillMaxSize(),
     )
     more?.let { (d, hidden) -> MoreDialog(d, hidden, style, onOpen = onOpen, onDismiss = { more = null }) }

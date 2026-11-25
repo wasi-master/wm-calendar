@@ -1,5 +1,6 @@
 package com.wasimaster.wmcalendar.ui.calendar
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -121,7 +122,8 @@ fun EventSheet(
     val motion = LocalMotion.current
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(instance != null, enter = fadeIn(motion.fadeIn()), exit = fadeOut(motion.fadeOut())) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickable(remember { MutableInteractionSource() }, null) { onDismiss() })
+            // Out of TalkBack's way: an unnamed "double tap to activate" over the whole screen. The page has its own close.
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clearAndSetSemantics { }.clickable(remember { MutableInteractionSource() }, null) { onDismiss() })
         }
         // Holds the last event while the sheet slides away, so its content does not blank out.
         var shown by remember { mutableStateOf<Instance?>(null) }
@@ -262,9 +264,11 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
         if (removing) return
         removing = true
         scope.launch {
-            val token = runCatching { host.store.delete(i.masterId, i.key.occurrence, scope_) }.getOrNull()
+            val r = runCatching { host.store.delete(i.masterId, i.key.occurrence, scope_) }
+            r.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             onDismiss()
-            if (token == null) return@launch
+            // Refused (a read-only calendar, a full disk): said, so the closing sheet is not read as done.
+            val token = r.getOrElse { host.say(it.message ?: it.javaClass.simpleName); return@launch }
             haptics.confirm()
             host.offerUndo(token)
         }
@@ -313,11 +317,8 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                             val here = coll == null || (!coll.readOnly && coll.holdsEvents)
                             val into = if (here) null
                                 else calendars.filter { !it.readOnly && it.holdsEvents }.let { w -> w.firstOrNull { it.id.toString() == host.prefs[S.defaultCalendar] } ?: w.firstOrNull() }
-                            if (here || into != null) scope.launch {
-                                val (_, token) = host.store.duplicate(i.masterId, into?.id)
-                                haptics.confirm()
-                                host.offerUndo(token)
-                            }
+                            // Through change(): a refused write is said rather than ending the app.
+                            if (here || into != null) host.change { host.store.duplicate(i.masterId, into?.id).second.also { haptics.confirm() } }
                         })
                         if (!i.readOnly) DropdownMenuItem(text = { Text(stringResource(R.string.move_to_calendar)) }, leadingIcon = { Icon(Icons.Outlined.SwapHoriz, null) }, onClick = {
                             more = false
@@ -352,7 +353,7 @@ private fun SheetBody(i: Instance, onDismiss: () -> Unit, onEdit: (Instance) -> 
                         for (c in calendars.filter { !it.readOnly && it.id != i.collectionId && it.holdsEvents }) {
                             DropdownMenuItem(text = { Text(c.title) }, leadingIcon = { Box(Modifier.size(12.dp).clip(CircleShape).background(Color(c.shownColor))) }, onClick = {
                                 moveMenu = false
-                                scope.launch { host.offerUndo(host.store.move(i.masterId, c.id)) }
+                                host.change { host.store.move(i.masterId, c.id) }
                             })
                         }
                     }

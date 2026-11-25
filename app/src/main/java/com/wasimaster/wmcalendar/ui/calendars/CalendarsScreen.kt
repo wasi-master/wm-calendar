@@ -327,7 +327,8 @@ private fun editingSaver(store: com.wasimaster.wmcalendar.data.CalendarStore) = 
     save = { if (it.id == 0L) listOf(0L, it.accountId, it.color.toLong()) else listOf(it.id) },
     restore = { l ->
         if (l[0] != 0L) store.collections.value.firstOrNull { it.id == l[0] }
-        else Collection(accountId = l[1], source = SourceKind.LOCAL, name = "", color = l[2].toInt())
+        else if (l.size == 3) Collection(accountId = l[1], source = SourceKind.LOCAL, name = "", color = l[2].toInt())
+        else null
     },
 ).orNull()
 

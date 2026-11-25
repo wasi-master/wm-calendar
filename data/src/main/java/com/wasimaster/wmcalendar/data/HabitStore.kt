@@ -21,6 +21,8 @@ class HabitStore(private val sql: Sql) {
 
     init { reload() }
 
+    /** Synchronized with [set]: a reload that read before a tap and landed after it lost the tap. */
+    @Synchronized
     fun reload() {
         _habits.value = sql.query("SELECT id, name, icon, color, schedule, target, remind_at, archived, ord, created FROM habit ORDER BY archived, ord, id") {
             Habit(
@@ -73,7 +75,8 @@ class HabitStore(private val sql: Sql) {
         }
     }
 
-    /** Sets [habit]'s count on [day]; returns the count it had. */
+    /** Sets [habit]'s count on [day]; returns the count it had. Synchronized: two taps at once (a widget and the app) each kept only their own. */
+    @Synchronized
     fun set(habit: Long, day: LocalDate, count: Int): Int {
         val before = _log.value[habit]?.get(day) ?: 0
         if (count <= 0) sql.exec("DELETE FROM habit_log WHERE habit_id = ? AND day = ?", habit, day.toString())

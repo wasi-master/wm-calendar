@@ -145,6 +145,23 @@ class ExpansionPropertyTest {
         }
     }
 
+    @Test fun aLongCountedRuleGivesTheSameOccurrencesAsCountingFromTheStart() {
+        // Past 63, a COUNT is read once as the last occurrence it reaches; it must name the same ones.
+        val r = Random(64)
+        repeat(400) { n ->
+            val m0 = PropGen.series(r, allowEndless = false)
+            val text = com.wasimaster.wmsuite.calendar.RRuleCodec.format(m0.rules.single()).replace(Regex("""COUNT=\d+"""), "COUNT=${64 + r.nextInt(400)}").replace(Regex(""";?UNTIL=[^;]+"""), "")
+            val rule = RRuleCodec.parse(if ("COUNT=" in text) text else "$text;COUNT=${64 + r.nextInt(400)}")
+            val m = m0.copy(rules = listOf(rule))
+            val plain = com.wasimaster.wmsuite.calendar.RecurrenceSet(
+                start = m.start.local, zone = Expansion.seriesZone(m), rules = m.rules,
+                rdates = m.rdates.map { Expansion.wallInSeries(m, it) }, exdates = m.exdates.map { Expansion.wallInSeries(m, it) }.toSet(),
+            ).occurrences().take(2000).toList()
+            // Twice: the second read comes from what the first one kept.
+            repeat(2) { assertEquals("case $n: ${m.start} $rule", plain, Expansion.recurrenceSet(m).occurrences().take(2000).toList()) }
+        }
+    }
+
     @Test fun oneOffsShowOnTheDaysTheyTouch() {
         val r = Random(7)
         repeat(3000) { n ->

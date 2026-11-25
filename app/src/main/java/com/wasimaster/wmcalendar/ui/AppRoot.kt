@@ -90,7 +90,9 @@ fun AppRoot() {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                 Box(Modifier.fillMaxSize()) {
                     SharedTransitionLayout {
-                        CompositionLocalProvider(LocalSharedTransition provides this) {
+                        // The settings kit reads a null scope as "shared transitions off". The layout itself stays,
+                        // so turning Reduce motion on or off does not rebuild the graph and lose the back stack.
+                        CompositionLocalProvider(LocalSharedTransition provides this.takeUnless { motion.reduced }) {
                             Graph()
                         }
                     }

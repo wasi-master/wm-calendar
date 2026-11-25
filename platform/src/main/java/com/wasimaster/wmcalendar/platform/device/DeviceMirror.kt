@@ -221,7 +221,8 @@ class DeviceMirror(private val context: Context, private val store: CalendarStor
         }
 
         /** The item here mirroring provider event [eventId], for "open this event" from other apps. */
-        fun itemFor(store: CalendarStore, eventId: Long): Item? = store.collections.value.filter { it.source == SourceKind.DEVICE }
-            .firstNotNullOfOrNull { c -> store.itemsWithExtra(c.id, DeviceCalendars.EXTRA_ID)[eventId.toString()] }?.let { store.itemNow(it) }
+        fun itemFor(store: CalendarStore, eventId: Long): Item? =
+            // Looked up by the id itself: reading every item of every phone calendar for one took seconds on a big one.
+            store.itemsByExtra(store.collections.value.filter { it.source == SourceKind.DEVICE }.map { it.id }, DeviceCalendars.EXTRA_ID, eventId.toString()).firstOrNull()
     }
 }

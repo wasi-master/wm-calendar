@@ -16,4 +16,21 @@ object Moves {
         store.annotate(now.id, before.extra.filterKeys { it.startsWith(prefix) })
         return store.itemNow(now.id)
     }
+
+    /**
+     * Whether series [m] reads as it did when the push of [rows] began: changes here since only
+     * moved it (away and back) and changed none of it or its occurrences. Deleted on the server
+     * meanwhile, such a series is let go; one edited here is written again, the edit winning.
+     */
+    fun untouched(store: CalendarStore, rows: List<CalendarStore.JournalRow>, m: Item): Boolean {
+        val mine = rows.filter { it.actor != "sync" }
+        val first = mine.firstOrNull { it.itemId == m.id } ?: return false
+        val before = first.before ?: return false
+        // Never in another calendar meanwhile: then a row is an edit.
+        if (mine.none { it.itemId == m.id && it.before != null && it.before!!.collectionId != m.collectionId }) return false
+        // An occurrence of it changed, made or taken away here.
+        if (mine.any { it.itemId != m.id && (it.before?.masterId == m.id || store.itemNow(it.itemId)?.masterId == m.id) }) return false
+        fun plain(i: Item) = i.copy(id = 0, collectionId = 0, extra = emptyMap(), created = null, modified = null, sequence = 0)
+        return plain(before) == plain(m)
+    }
 }

@@ -19,6 +19,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import com.wasimaster.wmcalendar.data.ReminderLedger
 import com.wasimaster.wmcalendar.engine.AlertLevel
 import com.wasimaster.wmcalendar.engine.DueAlarm
 import com.wasimaster.wmcalendar.engine.ReminderPlanner
@@ -56,17 +57,47 @@ data class NoteExtras(val lines: List<String> = emptyList(), val actions: List<P
 object Reminders {
     @Volatile var config: () -> ReminderConfig = { ReminderConfig() }
 
+    /**
+     * The reminders the app adds (leaving, waking), handed in at start-up without opening the
+     * store, and put on the ledger wherever this module opens it. Set only from the app's own
+     * start-up coroutine, an alarm that started the process could be planned without them: a
+     * wake-up rang as a plain notification, and the re-arm after it dropped and cancelled the rest.
+     */
+    @Volatile var extraAlarms: ((List<com.wasimaster.wmcalendar.engine.Instance>, Instant, Instant, ZoneId) -> List<DueAlarm>)? = null
+
+    /**
+     * The screen a full-screen reminder opens over the lock screen; null opens the app. Set at
+     * the process's start, before the first unlock too, as the reminder module cannot name it.
+     */
+    @Volatile var alarmScreen: Class<out android.app.Activity>? = null
+
+    /** The store, with [extraAlarms] on its ledger. */
+    internal fun store(context: Context): com.wasimaster.wmcalendar.data.CalendarStore =
+        CalendarDb.store(context).also { s -> extraAlarms?.let { if (s.ledger.extra == null) s.ledger.extra = it } }
+
     const val ACTION_FIRE = "com.wasimaster.wmcalendar.reminders.FIRE"
     const val ACTION_SNOOZE = "com.wasimaster.wmcalendar.reminders.SNOOZE"
     const val ACTION_DISMISS = "com.wasimaster.wmcalendar.reminders.DISMISS"
     const val ACTION_WAKE = "com.wasimaster.wmcalendar.reminders.WAKE"
     const val ACTION_TEST = "com.wasimaster.wmcalendar.reminders.TEST"
+    /** Sent within the app when a reminder is snoozed or dismissed, so its alarm screen closes. */
+    const val ACTION_ANSWERED = "com.wasimaster.wmcalendar.reminders.ANSWERED"
     const val EXTRA_KEY = "key"
     const val EXTRA_MINUTES = "minutes"
     const val EXTRA_TITLE = "title"
     const val EXTRA_AT = "at"
     const val EXTRA_OPEN_ITEM = "open_item"
     const val EXTRA_OPEN_OCC = "open_occurrence"
+    /** The reminder's AlertLevel name, carried where the plan cannot be read (before unlock). */
+    const val EXTRA_LEVEL = "level"
+    // What the alarm screen shows, and nothing more.
+    const val EXTRA_START = "start"
+    const val EXTRA_END = "end"
+    const val EXTRA_ALL_DAY = "all_day"
+    const val EXTRA_PLACE = "place"
+    const val EXTRA_SNOOZES = "snoozes"
+    /** Whether the title and place may show over the lock screen. */
+    const val EXTRA_DETAILS = "details"
 
     const val CH_REMINDERS = "reminders"
     const val CH_ALARMS = "alarms"
@@ -89,7 +120,7 @@ object Reminders {
             return
         }
         ensureChannels(app)
-        val store = CalendarDb.store(app)
+        val store = store(app)
         val ledger = store.ledger
         val now = Instant.now()
         val zone = ZoneId.systemDefault()
@@ -97,9 +128,16 @@ object Reminders {
         val plan = ledger.plan(now.minus(Duration.ofMinutes(2)), now.plus(Duration.ofDays(ReminderPlanner.HORIZON_DAYS)), zone, cfg.defaultLevel)
         ledger.sync(plan, now.minus(Duration.ofMinutes(2)))
         // What rang before unlock is in the ledger's past now, not missed.
-        takeLockedRings(app).forEach { ledger.claim(it) }
+        // Forgotten only once the ledger has them: a store that failed half way keeps them for the next try.
+        val rings = lockedRings(dpPrefs(app))
+        val snoozes = lockedSnoozeMap(dpPrefs(app))
+        // A snooze that already rang after the unlock (its alarm came before this re-arm) is not set
+        // again: taken in now, it would be armed for its past moment and ring a second time.
+        val due = snoozes.filter { (k, t) -> ledger.record(k)?.let { it.state == com.wasimaster.wmcalendar.engine.ReminderState.FIRED && (it.firedAt?.toEpochMilli() ?: 0) >= t - 5_000 } != true }
+        rings.forEach { ledger.claim(it) }
         // A snooze tapped before unlock was set from the copy; the ledger learns of it now.
-        takeLockedSnoozes(app).forEach { (k, t) -> ledger.snooze(k, Instant.ofEpochMilli(t)) }
+        due.forEach { (k, t) -> ledger.snooze(k, Instant.ofEpochMilli(t)) }
+        forgetLocked(app, rings, snoozes)
         // Anything whose moment passed while nothing could ring it is shown now, marked late.
         for (m in ledger.sweepMissed()) Notifier.late(app, m)
         val next = ledger.upcoming(ReminderPlanner.ARM_AT_ONCE)
@@ -107,15 +145,16 @@ object Reminders {
         val am = app.getSystemService(AlarmManager::class.java)
         for (r in next) {
             val at = (r.snoozeUntil ?: r.fireAt).toEpochMilli()
-            val level = byKey[r.key]?.level ?: cfg.defaultLevel
-            setAlarm(app, am, at, fireIntent(app, r.key, requestCode(r.key)), level == AlertLevel.ALARM || level == AlertLevel.FULLSCREEN || cfg.alarmClockForAll)
+            // A snooze outlives its first time in the plan: the ledger keeps the level it was planned at.
+            val level = byKey[r.key]?.level ?: ledger.level(r.key) ?: cfg.defaultLevel
+            setAlarm(app, am, at, fireIntent(app, r.key, requestCode(r.key), level = level), level == AlertLevel.ALARM || level == AlertLevel.FULLSCREEN || cfg.alarmClockForAll)
         }
         ledger.markArmed(next.map { it.key })
         cancelDropped(app, am, ledger, next.map { it.key }.toSet())
         // Wake again when the armed batch runs out, or in six hours, to plan the next ones.
         val wake = (next.lastOrNull()?.let { (it.snoozeUntil ?: it.fireAt).plusSeconds(1) } ?: now.plus(Duration.ofHours(6))).coerceAtMost(now.plus(Duration.ofHours(6)))
         setAlarm(app, am, wake.toEpochMilli(), PendingIntent.getBroadcast(app, 1, Intent(app, ReminderReceiver::class.java).setAction(ACTION_WAKE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT), alarmClock = false, inexact = true)
-        writeMirror(app, ledger.upcoming(MIRROR_SIZE), byKey, cfg)
+        writeMirror(app, ledger.upcoming(MIRROR_SIZE), byKey, cfg, ledger)
         ledger.prune()
         meta(app).edit().putLong("last_rearm", now.toEpochMilli()).putString("last_reason", reason).apply()
     }
@@ -147,16 +186,33 @@ object Reminders {
 
     fun mirrorSize(context: Context): Int = runCatching { JSONArray(dpPrefs(context).getString(MIRROR, "[]")).length() }.getOrDefault(0)
 
-    private fun unlocked(context: Context) = context.getSystemService(UserManager::class.java)?.isUserUnlocked != false
+    internal fun unlocked(context: Context) = context.getSystemService(UserManager::class.java)?.isUserUnlocked != false
 
     fun requestCode(key: String) = key.hashCode() and 0x7fffffff
 
-    fun fireIntent(context: Context, key: String, code: Int, title: String? = null, at: Long = 0): PendingIntent =
+    fun fireIntent(context: Context, key: String, code: Int, title: String? = null, at: Long = 0, level: AlertLevel? = null): PendingIntent =
         PendingIntent.getBroadcast(
             context, code,
-            Intent(context, ReminderReceiver::class.java).setAction(ACTION_FIRE).setData(keyUri(key)).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_AT, at),
+            Intent(context, ReminderReceiver::class.java).setAction(ACTION_FIRE).setData(keyUri(key)).putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_AT, at)
+                .putExtra(EXTRA_LEVEL, level?.name),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+
+    /**
+     * Snoozes ([ACTION_SNOOZE], with [minutes]) or dismisses ([ACTION_DISMISS]) [key] through the
+     * receiver its notification's buttons use, before unlock as after. [title] and [level] are
+     * what the alarm carried, kept on a snooze set before unlock.
+     */
+    fun answer(context: Context, key: String, action: String, minutes: Int = 0, title: String? = null, level: AlertLevel? = null) {
+        require(action == ACTION_SNOOZE || action == ACTION_DISMISS)
+        context.sendBroadcast(answerIntent(context, action, key, minutes, title, level))
+    }
+
+    internal fun answerIntent(context: Context, action: String, key: String, minutes: Int, title: String?, level: AlertLevel?): Intent =
+        Intent(context, ReminderReceiver::class.java).setAction(action).setData(keyUri(key)).putExtra(EXTRA_KEY, key).putExtra(EXTRA_MINUTES, minutes)
+            .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_LEVEL, level?.name)
+
+    internal fun level(name: String?): AlertLevel? = name?.let { runCatching { AlertLevel.valueOf(it) }.getOrNull() }
 
     /**
      * The key as the intent's data. PendingIntents differ only by request code and the intent's
@@ -203,6 +259,23 @@ object Reminders {
         return PendingIntent.getActivity(context, "$itemId|$occurrence".hashCode(), launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
+    /**
+     * The intent of [screen] showing one reminder: its key, title, times and place, the snooze
+     * choices, and the event to open after unlock. [title] null shows the generic one.
+     */
+    fun alarmScreenIntent(context: Context, screen: Class<out android.app.Activity>, a: DueAlarm?, key: String, title: String?, level: AlertLevel, snoozes: List<Int>, details: Boolean): Intent =
+        Intent(context, screen).setData(keyUri(key))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_LEVEL, level.name)
+            .putExtra(EXTRA_SNOOZES, snoozes.toIntArray()).putExtra(EXTRA_DETAILS, details)
+            .apply {
+                if (a != null) {
+                    putExtra(EXTRA_START, a.start.toEpochMilli()).putExtra(EXTRA_END, a.end.toEpochMilli()).putExtra(EXTRA_ALL_DAY, a.allDay)
+                    if (a.location.isNotBlank()) putExtra(EXTRA_PLACE, a.location)
+                    if (a.itemId != 0L) putExtra(EXTRA_OPEN_ITEM, a.itemId).putExtra(EXTRA_OPEN_OCC, a.occurrence.toString())
+                }
+            }
+
     // ---- the before-unlock copy ----
 
     /** Notes that [key] rang before unlock, when the ledger could not be written. */
@@ -219,29 +292,30 @@ object Reminders {
      * and the ledger is told after unlock, so the reminder is not taken as rung and lost.
      */
     @Synchronized
-    fun snoozeLocked(context: Context, key: String, title: String?, at: Long) {
+    fun snoozeLocked(context: Context, key: String, title: String?, at: Long, level: AlertLevel? = null) {
         val prefs = dpPrefs(context)
         val snoozes = lockedSnoozes(prefs).put(key, at)
         prefs.edit().putString(LOCKED_SNOOZES, snoozes.toString()).commit()
-        setAlarm(context, context.getSystemService(AlarmManager::class.java), at, fireIntent(context, key, requestCode(key), title, at), alarmClock = false)
+        setAlarm(context, context.getSystemService(AlarmManager::class.java), at, fireIntent(context, key, requestCode(key), title, at, level), alarmClock = level == AlertLevel.ALARM || level == AlertLevel.FULLSCREEN)
     }
 
     private fun lockedSnoozes(prefs: SharedPreferences): JSONObject =
         runCatching { JSONObject(prefs.getString(LOCKED_SNOOZES, null) ?: "{}") }.getOrDefault(JSONObject())
 
-    private fun takeLockedSnoozes(context: Context): Map<String, Long> {
-        val prefs = dpPrefs(context)
-        val o = lockedSnoozes(prefs)
-        if (o.length() == 0) return emptyMap()
-        prefs.edit().remove(LOCKED_SNOOZES).commit()
-        return o.keys().asSequence().associateWith { o.optLong(it) }
-    }
+    private fun lockedSnoozeMap(prefs: SharedPreferences): Map<String, Long> =
+        lockedSnoozes(prefs).let { o -> o.keys().asSequence().associateWith { o.optLong(it) } }
 
-    private fun takeLockedRings(context: Context): Set<String> {
+    private fun lockedRings(prefs: SharedPreferences): Set<String> = prefs.getStringSet(LOCKED_RINGS, emptySet()).orEmpty().toSet()
+
+    /** Forgets what the ledger has now learnt, keeping anything noted meanwhile (another ring, a newer snooze). */
+    @Synchronized
+    private fun forgetLocked(context: Context, rings: Set<String>, snoozes: Map<String, Long>) {
+        if (rings.isEmpty() && snoozes.isEmpty()) return
         val prefs = dpPrefs(context)
-        val set = prefs.getStringSet(LOCKED_RINGS, emptySet())!!.toSet()
-        if (set.isNotEmpty()) prefs.edit().remove(LOCKED_RINGS).commit()
-        return set
+        val leftRings = lockedRings(prefs) - rings
+        val left = lockedSnoozes(prefs)
+        for ((k, t) in snoozes) if (left.optLong(k, -1) == t) left.remove(k)
+        prefs.edit().putStringSet(LOCKED_RINGS, leftRings).putString(LOCKED_SNOOZES, left.toString()).commit()
     }
 
     private fun dpPrefs(context: Context): SharedPreferences {
@@ -249,28 +323,48 @@ object Reminders {
         return dp.getSharedPreferences("reminder_mirror", Context.MODE_PRIVATE)
     }
 
-    private fun writeMirror(context: Context, list: List<ReminderRecord>, plan: Map<String, DueAlarm>, cfg: ReminderConfig) {
+    private fun writeMirror(context: Context, list: List<ReminderRecord>, plan: Map<String, DueAlarm>, cfg: ReminderConfig, ledger: ReminderLedger) {
         val arr = JSONArray()
         for (r in list) arr.put(JSONObject().apply {
             put("k", r.key)
             put("t", (r.snoozeUntil ?: r.fireAt).toEpochMilli())
             if (cfg.detailsWhenLocked) put("title", r.title)
-            put("alarm", plan[r.key]?.level?.let { it == AlertLevel.ALARM || it == AlertLevel.FULLSCREEN } ?: false)
+            val level = plan[r.key]?.level ?: ledger.level(r.key)
+            put("alarm", level?.let { it == AlertLevel.ALARM || it == AlertLevel.FULLSCREEN } ?: false)
+            // Before unlock the settings cannot be read: without its level a wake-up alarm rang as a plain notification.
+            put("level", (level ?: cfg.defaultLevel).name)
         })
         dpPrefs(context).edit().putString(MIRROR, arr.toString()).apply()
+    }
+
+    /** One alarm the before-unlock copy sets. */
+    data class LockedArm(val key: String, val at: Long, val title: String?, val alarmClock: Boolean, val level: AlertLevel?)
+
+    /**
+     * What to set before unlock: the copy's reminders still to come, less those that rang since
+     * the reboot (a clock change re-arming here would ring them again), and snoozes tapped since
+     * at their snoozed time; one whose time passed while the phone restarted rings at once.
+     */
+    fun lockedPlan(mirror: JSONArray, rings: Set<String>, snoozes: Map<String, Long>, now: Long): List<LockedArm> {
+        val out = ArrayList<LockedArm>()
+        for (i in 0 until mirror.length()) {
+            val o = mirror.optJSONObject(i) ?: continue
+            val key = o.optString("k").takeIf { it.isNotEmpty() } ?: continue
+            val snoozed = snoozes[key]
+            val at = snoozed?.coerceAtLeast(now) ?: o.optLong("t", 0)
+            if (snoozed == null && (key in rings || at < now - 60_000)) continue
+            out += LockedArm(key, at, o.optString("title").takeIf { it.isNotEmpty() }, o.optBoolean("alarm"), level(o.optString("level")))
+        }
+        return out
     }
 
     /** Before unlock the store cannot be read; the copy can, and it is enough to ring on time. */
     private fun armFromMirror(context: Context) {
         val am = context.getSystemService(AlarmManager::class.java)
-        val arr = runCatching { JSONArray(dpPrefs(context).getString(MIRROR, "[]")) }.getOrNull() ?: return
-        val now = System.currentTimeMillis()
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            val at = o.getLong("t")
-            if (at < now - 60_000) continue
-            val key = o.getString("k")
-            setAlarm(context, am, at, fireIntent(context, key, requestCode(key), o.optString("title").takeIf { it.isNotEmpty() }, at), o.optBoolean("alarm"))
+        val prefs = dpPrefs(context)
+        val arr = runCatching { JSONArray(prefs.getString(MIRROR, "[]")) }.getOrNull() ?: return
+        for (a in lockedPlan(arr, lockedRings(prefs), lockedSnoozeMap(prefs), System.currentTimeMillis())) {
+            setAlarm(context, am, a.at, fireIntent(context, a.key, requestCode(a.key), a.title, a.at, a.level), a.alarmClock)
         }
     }
 
@@ -336,9 +430,12 @@ class AuditWorker(context: Context, params: WorkerParameters) : Worker(context, 
 internal object Notifier {
     private val timeFmt = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
 
-    fun show(context: Context, a: DueAlarm?, key: String, fallbackTitle: String?, late: Boolean = false) {
+    /** [levelHint]: the level the alarm carried, for when there is no plan to read it from (before unlock). */
+    fun show(context: Context, a: DueAlarm?, key: String, fallbackTitle: String?, late: Boolean = false, levelHint: AlertLevel? = null) {
         val cfg = Reminders.config()
-        val level = a?.level ?: cfg.defaultLevel
+        val level = a?.level ?: levelHint ?: cfg.defaultLevel
+        // Before unlock the settings cannot be read, but the copy holds a title only when they allow it on the lock screen.
+        val details = cfg.detailsWhenLocked || (fallbackTitle != null && !Reminders.unlocked(context))
         if (level == AlertLevel.SILENT) return
         val channel = when {
             late -> Reminders.CH_LATE
@@ -358,7 +455,7 @@ internal object Notifier {
             .setContentText(if (late) context.getString(R.string.reminder_late, text ?: "") else text)
             .setCategory(if (channel == Reminders.CH_ALARMS) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_EVENT)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(if (cfg.detailsWhenLocked) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+            .setVisibility(if (details) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.ic_reminder).setContentTitle(context.getString(R.string.reminder_generic)).build())
             .setAutoCancel(true)
             .setWhen(a?.start?.toEpochMilli() ?: System.currentTimeMillis())
@@ -373,13 +470,17 @@ internal object Notifier {
         val own = more.actions.take(if (ringing) 1 else 2)
         val snoozes = cfg.snoozeMinutes.take(if (ringing) (if (own.isEmpty()) 2 else 1) else minOf(2, 3 - own.size))
         for ((label, pi) in own) b.addAction(0, label, pi)
-        // Before unlock (no plan), a snooze sets its alarm from the copy, so it carries the title the copy had.
-        for ((i, m) in snoozes.withIndex()) b.addAction(0, context.getString(R.string.snooze_n, m), action(context, Reminders.ACTION_SNOOZE, key, id + i + 1, m, if (a == null) fallbackTitle else null))
+        // Before unlock (no plan), a snooze sets its alarm from the copy, so it carries the title and level the copy had.
+        for ((i, m) in snoozes.withIndex()) b.addAction(0, context.getString(R.string.snooze_n, m), action(context, Reminders.ACTION_SNOOZE, key, id + i + 1, m, if (a == null) fallbackTitle else null, if (a == null) level else null))
         if (ringing || own.isEmpty()) b.addAction(0, context.getString(R.string.dismiss), action(context, Reminders.ACTION_DISMISS, key, id + 9, 0))
         if (channel == Reminders.CH_ALARMS) {
             // Rings until someone answers it.
             b.setOngoing(true)
-            if (level == AlertLevel.FULLSCREEN && canFullScreen(context)) b.setFullScreenIntent(Reminders.openApp(context, a?.itemId ?: 0, a?.occurrence?.toString()), true)
+            if (level == AlertLevel.FULLSCREEN && canFullScreen(context)) {
+                // Its own screen over the lock screen; the app itself would open behind the keyguard.
+                val screen = Reminders.alarmScreen?.let { alarmScreen(context, it, a, key, title.takeIf { a != null || fallbackTitle != null }, level, snoozes, details) }
+                b.setFullScreenIntent(screen ?: Reminders.openApp(context, a?.itemId ?: 0, a?.occurrence?.toString()), true)
+            }
             val n = b.build()
             n.flags = n.flags or android.app.Notification.FLAG_INSISTENT
             post(context, id, n)
@@ -408,9 +509,15 @@ internal object Notifier {
         }
     }
 
-    private fun action(context: Context, action: String, key: String, code: Int, minutes: Int, title: String? = null): PendingIntent = PendingIntent.getBroadcast(
-        context, code,
-        Intent(context, ReminderReceiver::class.java).setAction(action).setData(Reminders.keyUri(key)).putExtra(Reminders.EXTRA_KEY, key).putExtra(Reminders.EXTRA_MINUTES, minutes).putExtra(Reminders.EXTRA_TITLE, title),
+    private fun action(context: Context, action: String, key: String, code: Int, minutes: Int, title: String? = null, level: AlertLevel? = null): PendingIntent = PendingIntent.getBroadcast(
+        context, code, Reminders.answerIntent(context, action, key, minutes, title, level),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
+
+    /** The alarm screen for one reminder: what it shows, and no more. */
+    private fun alarmScreen(context: Context, screen: Class<out android.app.Activity>, a: DueAlarm?, key: String, title: String?, level: AlertLevel, snoozes: List<Int>, details: Boolean): PendingIntent =
+        PendingIntent.getActivity(
+            context, Reminders.requestCode(key), Reminders.alarmScreenIntent(context, screen, a, key, title, level, snoozes, details),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
 }

@@ -118,7 +118,8 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
     private suspend fun pull(accountId: Long, collectionId: Long, url: String, mark: Long): com.wasimaster.wmcalendar.engine.ics.ImportResult {
         val tokKey = "tok:$collectionId"
         val extra = store.accountStore.extra(accountId)
-        val known = store.itemsWithExtra(collectionId, HREF)
+        // Masters by address: an occurrence changed here carries its series' address (and an old ETag) copied with its fields.
+        val known = store.exportSeries(listOf(collectionId)).mapNotNull { s -> s.master.extra[HREF]?.let { it to s.master.id } }.toMap()
         var changed: List<String>
         var deleted: List<String>
         var newToken: String? = null
@@ -201,7 +202,8 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
                         if (!gone && current != null) gone = dav.delete(href, runCatching { dav.get(href).second }.getOrNull())
                         if (gone) pushed++
                     }
-                    if (current != null) store.annotate(current.id, mapOf(HREF to null, ETAG to null))
+                    // Only the keys of the resource that went: moved back home since, it holds its own again (see [Moves.backHome]).
+                    if (current != null && current.extra[HREF] == before.extra[HREF]) store.annotate(current.id, mapOf(HREF to null, ETAG to null))
                 }
                 if (masterId == null || !done.add(masterId)) continue
                 val master = store.itemNow(masterId) ?: continue
@@ -209,6 +211,9 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
                 val coll = colls[master.collectionId] ?: continue
                 if (coll.readOnly) continue
                 val (m, overrides) = store.series(masterId) ?: continue
+                // Only moved away and back since the last push: the copy there is this one, unless it was deleted there, and a
+                // write without an ETag (a server that gives none) would make it again. The next read says which.
+                if (m.extra[HREF] != null && com.wasimaster.wmcalendar.sync.Moves.untouched(store, all, m)) continue
                 val ics = IcsCodec.encode(listOf(IcsSeries(m, overrides)))
                 val href = m.extra[HREF] ?: (coll.remoteId!! + safe(m.uid) + ".ics")
                 when (val res = dav.put(href, ics, m.extra[ETAG], create = m.extra[HREF] == null)) {
@@ -229,6 +234,8 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
                         val moved = if (gone) movedTo(m.uid, collections - coll.id, colls) else null
                         if (moved != null) {
                             if (dav.put(moved.first, ics, moved.second, create = false) is Dav.PutResult.Ok) pushed++
+                        } else if (gone && com.wasimaster.wmcalendar.sync.Moves.untouched(store, all, m)) {
+                            // Only moved here (away and back) while deleted on the server: the delete stands, and the next read takes it away here.
                         } else {
                             (dav.put(href, ics, got.getOrNull()?.second, create = false) as? Dav.PutResult.Ok)?.let { store.annotate(masterId, mapOf(HREF to href, ETAG to it.etag)); pushed++ }
                         }

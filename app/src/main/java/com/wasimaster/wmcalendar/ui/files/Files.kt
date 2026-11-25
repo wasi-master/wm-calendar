@@ -19,8 +19,11 @@ import java.io.IOException
 object Files {
     private const val MAX = 50L * 1024 * 1024
 
-    /** Reads [uri] whole, up to 50 MB. */
-    fun read(context: Context, uri: Uri): ByteArray {
+    /** A settings or theme file: a few kilobytes; anything near this is not one. */
+    const val SMALL = 1L * 1024 * 1024
+
+    /** Reads [uri] whole, up to [max] bytes (50 MB unless said). Blocking: call it off the main thread. */
+    fun read(context: Context, uri: Uri, max: Long = MAX): ByteArray {
         val stream = context.contentResolver.openInputStream(uri) ?: throw IOException(context.getString(R.string.file_unreadable))
         return stream.use { s ->
             val out = java.io.ByteArrayOutputStream()
@@ -30,7 +33,7 @@ object Files {
                 val n = s.read(buf)
                 if (n < 0) break
                 total += n
-                if (total > MAX) throw IOException(context.getString(R.string.file_too_big))
+                if (total > max) throw IOException(context.getString(R.string.file_too_big))
                 out.write(buf, 0, n)
             }
             out.toByteArray()

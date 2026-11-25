@@ -43,4 +43,20 @@ class EditPlannerSplitTest {
         }
         assertEquals(Duration.ofHours(1), master.duration)
     }
+
+    @Test fun aCountedSeriesSplitAtAnExtraDateKeepsItsLastOne() {
+        // Five weekdays from Monday the 2nd, and an extra one on Saturday the 7th at 14:00.
+        val m = master.copy(rules = listOf(RRuleCodec.parse("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=10")), rdates = listOf(at(7, 14)))
+        val k = LocalDateTime.of(2026, 11, 7, 14, 0)
+        val plan = EditPlanner.planEdit(m, emptyList(), k, m.copy(start = at(7, 14), end = at(7, 15), title = "From here"), EditScope.FOLLOWING)
+        val head = (plan.ops[0] as ItemOp.Update).item
+        val tail = (plan.ops[1] as ItemOp.Insert).item
+        fun occ(i: Item) = Expansion.recurrenceSet(i).occurrences().take(100).toList()
+        // The Saturday starts the new series, and the five weekdays after it still follow: none lost to COUNT.
+        // Their time of day comes from the new start (14:00), a known limit of splitting at an extra date,
+        // so only the days are compared here.
+        fun days(l: List<LocalDateTime>) = l.map { it.toLocalDate() }
+        assertEquals(days(occ(m)), days(occ(head) + occ(tail)))
+        assertEquals(listOf(k.toLocalDate()) + (9..13).map { java.time.LocalDate.of(2026, 11, it) }, days(occ(tail)))
+    }
 }

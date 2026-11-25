@@ -1,5 +1,7 @@
 package com.wasimaster.wmcalendar.ui.editor
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -301,7 +303,9 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
                     if (readingPicture) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Outlined.DocumentScanner, stringResource(R.string.picture_read), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (Voice.available(context)) IconButton(onClick = { listen() }) {
+                // Listening is said, not only shown by the red of the microphone.
+                val listeningWord = stringResource(R.string.quick_listening)
+                if (Voice.available(context)) IconButton(onClick = { listen() }, modifier = Modifier.semantics { if (listening != null) stateDescription = listeningWord }) {
                     Icon(Icons.Outlined.Mic, stringResource(R.string.quick_speak), tint = if (listening != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },

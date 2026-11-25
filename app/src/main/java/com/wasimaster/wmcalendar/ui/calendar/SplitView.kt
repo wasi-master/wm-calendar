@@ -1,5 +1,7 @@
 package com.wasimaster.wmcalendar.ui.calendar
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
@@ -216,6 +218,8 @@ internal fun MiniMonth(
                             val d = ws.plusDays(c.toLong())
                             Box(Modifier.weight(1f).fillMaxSize().clearAndSetSemantics {
                                 contentDescription = describe(d, byDay[d].orEmpty())
+                                // The chosen day is marked by its look only; said too.
+                                this.selected = d == selected
                                 onClick { onTap(d); true }
                             })
                         }
@@ -349,6 +353,8 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
                             if (stripOnly) onPick(m.atDay(1))
                             else scope.launch { pager.animateScrollToPage(CENTER + monthsBetween(base, m), animationSpec = motion.glide()) }
                         }
+                        // The month shown is marked by its colour only; said too, with the year a short name leaves out.
+                        .semantics { selected = on; contentDescription = m.month.getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, locale) + " " + m.year }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(label, style = MaterialTheme.typography.labelLarge, color = ink)

@@ -73,7 +73,7 @@ object Plans {
             val last = to.atZone(zone).toLocalDate()
             while (!day.isAfter(last)) {
                 if (p[S.wakeDays] == "all" || day.dayOfWeek !in weekend) {
-                    Wake.plan(day, byDay[day].orEmpty(), lead, latest)?.let { w ->
+                    Wake.plan(day, byDay[day].orEmpty(), lead, latest, zone = zone)?.let { w ->
                         val f = w.first
                         out += DueAlarm(
                             WAKE + day, f.itemId, f.masterId, f.key.occurrence,

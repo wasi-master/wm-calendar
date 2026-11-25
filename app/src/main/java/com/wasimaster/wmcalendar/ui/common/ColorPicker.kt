@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -63,16 +64,22 @@ fun ColorPicker(selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modif
     val known = CALENDAR_COLORS.any { it.first.toInt() == selected }
     var custom by remember { mutableStateOf(!known) }
     Column(modifier) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // No gap between the swatches: each sits in a 48dp touch target, which leaves room enough between the circles.
+        FlowRow {
             for ((v, name) in CALENDAR_COLORS) Swatch(Color(v), v.toInt() == selected, name) { onPick(v.toInt()) }
             val label = stringResource(R.string.color_custom)
             Box(
-                Modifier.size(34.dp).clip(CircleShape)
-                    .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
-                    .then(if (!known) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                Modifier.minimumInteractiveComponentSize().clip(CircleShape)
                     .clickable { custom = !custom }
                     .semantics { contentDescription = label; this.selected = !known },
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+              Box(
+                Modifier.size(34.dp).clip(CircleShape)
+                    .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
+                    .then(if (!known) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier),
+              )
+            }
         }
         AnimatedVisibility(custom) { HueShade(selected, onPick) }
     }
@@ -81,12 +88,15 @@ fun ColorPicker(selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modif
 @Composable
 private fun Swatch(c: Color, on: Boolean, name: String, onClick: () -> Unit) {
     val ring by animateDpAsState(if (on) 3.dp else 0.dp, LocalMotion.current.snap(), label = "ring")
+    // The circle is 34dp; the touch target around it is the 48dp a finger needs.
     Box(
-        Modifier.size(34.dp).clip(CircleShape).background(c)
-            .border(ring, MaterialTheme.colorScheme.onSurface, CircleShape)
+        Modifier.minimumInteractiveComponentSize().clip(CircleShape)
             .clickable(onClick = onClick)
             .semantics { contentDescription = name; selected = on },
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(34.dp).clip(CircleShape).background(c).border(ring, MaterialTheme.colorScheme.onSurface, CircleShape))
+    }
 }
 
 @Composable
@@ -116,9 +126,11 @@ private fun HueShade(selected: Int, onPick: (Int) -> Unit) {
             Text(stringResource(R.string.color_custom), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelLarge)
         }
         Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(10.dp).clip(RoundedCornerShape(5.dp)).background(Brush.horizontalGradient((0..6).map { Color.hsv(it * 60f % 360f, 0.8f, 0.9f) })))
-        Slider(hue, { hue = it; colour(hue, shade).let { c -> given = c; onPick(c) } }, valueRange = 0f..359f, colors = SliderDefaults.colors(thumbColor = Color.hsv(hue, 0.8f, 0.9f)))
+        val hueLabel = stringResource(R.string.color_hue)
+        val shadeLabel = stringResource(R.string.color_shade)
+        Slider(hue, modifier = Modifier.semantics { contentDescription = hueLabel }, onValueChange = { hue = it; colour(hue, shade).let { c -> given = c; onPick(c) } }, valueRange = 0f..359f, colors = SliderDefaults.colors(thumbColor = Color.hsv(hue, 0.8f, 0.9f)))
         Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Brush.horizontalGradient((0..4).map { Color(colour(hue, it / 4f)) })))
-        Slider(shade, { shade = it; colour(hue, shade).let { c -> given = c; onPick(c) } }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = Color(colour(hue, shade))))
+        Slider(shade, modifier = Modifier.semantics { contentDescription = shadeLabel }, onValueChange = { shade = it; colour(hue, shade).let { c -> given = c; onPick(c) } }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = Color(colour(hue, shade))))
     }
 }
 

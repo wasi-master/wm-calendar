@@ -90,6 +90,7 @@ object EditPlanner {
             rdates = master.rdates.map { shifted(master, it, move, newStart) },
             exdates = master.exdates.map { shifted(master, it, move, newStart) },
             sequence = master.sequence + 1,
+            extra = skipped(edited.extra, to = move::wall),
         )
         val ops = ArrayList<ItemOp>()
         ops += ItemOp.Update(updated)
@@ -112,14 +113,20 @@ object EditPlanner {
         val remaining = Expansion.countFrom(master, occurrence)
         val head = master.copy(rules = master.rules.map { cut(it, master, occurrence) }, sequence = master.sequence + 1)
         val move = Move(master, occurrence, edited.start.local)
+        // COUNT counts the rule's own occurrences, EXDATEs among them and RDATEs not: what it has
+        // left. Split at an RDATE, the new series starts on a day that is not the rule's, and its
+        // DTSTART counts as one of the COUNT all the same: one more, or the last one went missing.
+        fun left(old: RecurrenceRule, c: Int): Int {
+            val onRule = RecurrenceExpander.expand(old, master.start.local, Expansion.seriesZone(master), occurrence).firstOrNull() == occurrence
+            return (c - ruleBefore(old, master, occurrence)).coerceAtLeast(0) + if (onRule) 0 else 1
+        }
         val tailRules = if (edited.rules == master.rules) {
-            // COUNT counts the rule's own occurrences, EXDATEs among them and RDATEs not: what it has left.
-            master.rules.map { r -> move.rule(r.count?.let { c -> r.copy(count = (c - ruleBefore(r, master, occurrence)).coerceAtLeast(1)) } ?: r) }
+            master.rules.map { r -> move.rule(r.count?.let { c -> r.copy(count = left(r, c).coerceAtLeast(1)) } ?: r) }
         } else {
             // A new rule that kept the old COUNT (only its days changed) still means the series' total.
             edited.rules.mapIndexed { i, r ->
                 val old = master.rules.getOrNull(i)
-                if (old != null && r.count != null && r.count == old.count) r.copy(count = (r.count!! - ruleBefore(old, master, occurrence)).coerceAtLeast(1)) else r
+                if (old != null && r.count != null && r.count == old.count) r.copy(count = left(old, r.count!!).coerceAtLeast(1)) else r
             }
         }
         val tail = edited.copy(
@@ -129,10 +136,16 @@ object EditPlanner {
             exdates = master.exdates.filter { Expansion.wallInSeries(master, it) >= occurrence }.map { shifted(master, it, move, edited.start) },
             sequence = 0,
             // A new series: the source ids of the one it was split off would make a push overwrite that one.
-            extra = CollectionKeys.unbound(edited.extra) + ("RELATED-TO" to master.uid),
+            extra = skipped(CollectionKeys.unbound(edited.extra), { it >= occurrence }, move::wall) + ("RELATED-TO" to master.uid),
         )
         val ops = ArrayList<ItemOp>()
-        ops += ItemOp.Update(head.copy(rdates = master.rdates.filter { Expansion.wallInSeries(master, it) < occurrence }, exdates = master.exdates.filter { Expansion.wallInSeries(master, it) < occurrence }))
+        ops += ItemOp.Update(
+            head.copy(
+                rdates = master.rdates.filter { Expansion.wallInSeries(master, it) < occurrence },
+                exdates = master.exdates.filter { Expansion.wallInSeries(master, it) < occurrence },
+                extra = skipped(master.extra, { it < occurrence }) { it },
+            ),
+        )
         ops += ItemOp.Insert(tail, ref = 1)
         var lost = 0
         var kept = 0
@@ -210,6 +223,28 @@ object EditPlanner {
         return o.copy(start = o.start.plus(by), end = o.end.plus(by))
     }
 
+    /**
+     * Where [master]'s wall time [t] goes when the series is moved by dragging its occurrence at
+     * [from] to [to], as [planEdit] moves it: a day named by its place in the month keeps its
+     * place, so the times do not all move by the same length.
+     */
+    fun movedTo(master: Item, from: LocalDateTime, to: LocalDateTime, t: LocalDateTime): LocalDateTime {
+        val move = Move(master, from, to)
+        master.rules.forEach { move.rule(it) }
+        return move.wall(t)
+    }
+
+    /**
+     * [extra] with the occurrences a day-off rule took out ([SkipRule.SKIPPED]) kept to those
+     * [keep] allows and moved [to] where the EXDATEs naming them go. Left as they were, the rule
+     * no longer knew those EXDATEs for its own and kept the occurrences out for good.
+     */
+    private fun skipped(extra: Map<String, String>, keep: (LocalDateTime) -> Boolean = { true }, to: (LocalDateTime) -> LocalDateTime): Map<String, String> {
+        val text = extra[SkipRule.SKIPPED] ?: return extra
+        val list = text.split(',').mapNotNull { runCatching { LocalDateTime.parse(it.trim()) }.getOrNull() }.filter(keep).map(to)
+        return if (list.isEmpty()) extra - SkipRule.SKIPPED else extra + (SkipRule.SKIPPED to list.joinToString(","))
+    }
+
     /** How many of [rule]'s own occurrences come before [occurrence]: what its COUNT counts. */
     private fun ruleBefore(rule: RecurrenceRule, master: Item, occurrence: LocalDateTime): Int =
         RecurrenceExpander.expand(rule, master.start.local, Expansion.seriesZone(master)).takeWhile { it < occurrence }.take(100_000).count()
@@ -262,7 +297,11 @@ object EditPlanner {
         fun rule(rule: RecurrenceRule): RecurrenceRule {
             if (delta.isZero) return rule
             val until = when (val u = rule.until) {
-                is Until.AtInstant -> Until.AtInstant(u.instant.plus(delta))
+                // Moved in the series' wall time, as its occurrences are: moved in UTC, a move across
+                // a clock change left an UNTIL at the last occurrence an hour short of it.
+                is Until.AtInstant -> Until.AtInstant(
+                    Expansion.seriesZone(master)?.let { z -> ZonedDateTime.of(LocalDateTime.ofInstant(u.instant, z).plus(delta), z).toInstant() } ?: u.instant.plus(delta),
+                )
                 is Until.Floating -> Until.Floating(u.dateTime.plus(delta))
                 is Until.OnDate -> Until.OnDate(u.date.plusDays(days))
                 null -> null

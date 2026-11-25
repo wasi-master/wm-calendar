@@ -37,20 +37,32 @@ class CalendarApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Before the unlock check: a full-screen reminder rings before the first unlock too.
+        Reminders.alarmScreen = com.wasimaster.wmcalendar.alarm.AlarmActivity::class.java
         // A reboot's reminders ring before the first unlock (the reminder receivers are direct-boot
         // aware), when the settings and the database in credential storage cannot be opened:
         // getSharedPreferences throws, and the process died before anything could ring.
         // The rest waits for the unlock.
-        if (getSystemService(UserManager::class.java)?.isUserUnlocked == false) {
-            ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
+        val um = getSystemService(UserManager::class.java)
+        if (um?.isUserUnlocked == false) {
+            val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
                     runCatching { unregisterReceiver(this) }
-                    start()
+                    startOnce()
                 }
-            }, IntentFilter(Intent.ACTION_USER_UNLOCKED), ContextCompat.RECEIVER_NOT_EXPORTED)
+            }
+            ContextCompat.registerReceiver(this, receiver, IntentFilter(Intent.ACTION_USER_UNLOCKED), ContextCompat.RECEIVER_NOT_EXPORTED)
+            // Unlocked between the check and the registration: the broadcast went by unseen.
+            if (um.isUserUnlocked) { runCatching { unregisterReceiver(receiver) }; startOnce() }
             return
         }
-        start()
+        startOnce()
+    }
+
+    private val started = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun startOnce() {
+        if (started.compareAndSet(false, true)) start()
     }
 
     @OptIn(FlowPreview::class)
@@ -65,14 +77,19 @@ class CalendarApp : Application() {
                 extras = { c, a -> com.wasimaster.wmcalendar.smart.Plans.notes(c, a) },
             )
         }
+        // Here, not only once the store is open below: an alarm that started the process plans
+        // through Reminders.store, which puts these on the ledger before it reads the plan.
+        Reminders.extraAlarms = { list, from, to, zone -> com.wasimaster.wmcalendar.smart.Plans.extra(this@CalendarApp, list, from, to, zone) }
         scope.launch(Dispatchers.IO) {
             val store = Wiring.store(this@CalendarApp)
-            store.ledger.extra = { list, from, to, zone -> com.wasimaster.wmcalendar.smart.Plans.extra(this@CalendarApp, list, from, to, zone) }
+            store.ledger.extra = Reminders.extraAlarms
             store.ensureStarterCalendar(getString(R.string.starter_account), getString(R.string.starter_calendar), 0xFF1E5BC6.toInt())
             runCatching { Reminders.rearm(this@CalendarApp, "start") }
             Reminders.scheduleAudit(this@CalendarApp)
             // A setup the app was killed in the middle of leaves nothing behind.
             runCatching { store.accountStore.sweepUnfinished() }
+            // Backups are optional, so their daily job cannot be the only place the ledger and journal are trimmed.
+            runCatching { Jobs.housekeep(this@CalendarApp) }
             Jobs.schedule(this@CalendarApp)
             store.foldDuplicates = prefs[S.foldDuplicates]
             store.senderPolicy = com.wasimaster.wmcalendar.ui.invites.InviteSetup.policy(store, prefs)

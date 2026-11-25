@@ -94,7 +94,16 @@ object InviteSetup {
         val mine = host.store.senderPolicy.mine
         val changed = (listOf(m) + overrides).map { Invites.respond(it, mine, answer) }
         val word = context.getString(answerLabel(answer))
-        host.offerUndo(host.store.putAll(changed, context.getString(R.string.invite_answered, m.title.ifBlank { context.getString(R.string.no_title) }, word)))
+        // Refused (a calendar gone read-only meanwhile): said, rather than a crash from a scope with no handler.
+        val token = try {
+            host.store.putAll(changed, context.getString(R.string.invite_answered, m.title.ifBlank { context.getString(R.string.no_title) }, word))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            host.say(e.message ?: e.javaClass.simpleName)
+            return
+        }
+        host.offerUndo(token)
         if (answer != Partstat.DECLINED) m.organizer?.let { trust(host.prefs, it) }
     }
 
@@ -313,7 +322,14 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
         }
         val answered = all.first()
         scope.launch {
-            val (_, token) = host.store.import(coll, all, com.wasimaster.wmcalendar.engine.ics.ImportMode.REPLACE, context.getString(R.string.invite_added, one.title), actor = "you")
+            val token = try {
+                host.store.import(coll, all, com.wasimaster.wmcalendar.engine.ics.ImportMode.REPLACE, context.getString(R.string.invite_added, one.title), actor = "you").second
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                host.say(e.message ?: e.javaClass.simpleName)
+                return@launch
+            }
             token?.let(host::offerUndo)
             if (answer != null && answer != Partstat.DECLINED) one.organizer?.let { InviteSetup.trust(p, it) }
             if (answer != null) sent = answered.master to answer
@@ -359,8 +375,7 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
                         val (coll, _) = found ?: return@TextButton
                         scope.launch {
                             // A change from one occurrence on splits the series; a whole new copy replaces what split off before.
-                            write(host, coll, listOf(outcome.series) + outcome.splits, splits.filter { it.uid in outcome.removed }, context.getString(R.string.invite_updated, one.title))
-                            onDone()
+                            if (write(host, coll, listOf(outcome.series) + outcome.splits, splits.filter { it.uid in outcome.removed }, context.getString(R.string.invite_updated, one.title))) onDone()
                         }
                     }) { Text(stringResource(R.string.invite_apply)) }
                 }
@@ -375,8 +390,7 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
                         // and from a "this and every later one" the rest of the series, written as one change: one Undo,
                         // here or from the history, brings it all back.
                         val w = Itip.cancelled(s, outcome, splits)
-                        write(host, coll, w.put, (listOf(s) + splits).filter { it.uid in w.removed }, context.getString(R.string.invite_cancelled, from.orEmpty()))
-                        onDone()
+                        if (write(host, coll, w.put, (listOf(s) + splits).filter { it.uid in w.removed }, context.getString(R.string.invite_cancelled, from.orEmpty()))) onDone()
                     }
                 }) { Text(stringResource(R.string.invite_remove)) }
             }
@@ -391,8 +405,7 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
                     // An answer for one occurrence with no copy of its own gets one, not the whole series.
                     val put = Itip.replied(s, outcome, splits)
                     scope.launch {
-                        write(host, coll, put, emptyList(), applied)
-                        onDone()
+                        if (write(host, coll, put, emptyList(), applied)) onDone()
                     }
                 }) { Text(stringResource(R.string.invite_reply_apply)) }
             }
@@ -405,9 +418,18 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
  * Writes [put] into [coll] (each series over the one with its UID) and deletes [removed], as one
  * change: one Undo, from the snackbar or the "Undo last change" menu, takes all of it back.
  */
-private suspend fun write(host: AppHost, coll: Long, put: List<com.wasimaster.wmcalendar.engine.ics.IcsSeries>, removed: List<com.wasimaster.wmcalendar.engine.ics.IcsSeries>, label: String) {
-    if (put.isEmpty() && removed.isEmpty()) return
-    host.store.import(coll, put, com.wasimaster.wmcalendar.engine.ics.ImportMode.REPLACE, label, actor = "you", remove = removed.map { it.master.id }).second?.let(host::offerUndo)
+private suspend fun write(host: AppHost, coll: Long, put: List<com.wasimaster.wmcalendar.engine.ics.IcsSeries>, removed: List<com.wasimaster.wmcalendar.engine.ics.IcsSeries>, label: String): Boolean {
+    if (put.isEmpty() && removed.isEmpty()) return true
+    // Refused (a calendar gone read-only, a full disk): said, and the screen stays, rather than a crash from a scope with no handler.
+    return try {
+        host.store.import(coll, put, com.wasimaster.wmcalendar.engine.ics.ImportMode.REPLACE, label, actor = "you", remove = removed.map { it.master.id }).second?.let(host::offerUndo)
+        true
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        host.say(e.message ?: e.javaClass.simpleName)
+        false
+    }
 }
 
 private fun changeLabel(c: com.wasimaster.wmcalendar.engine.ics.InviteChange) = when (c) {

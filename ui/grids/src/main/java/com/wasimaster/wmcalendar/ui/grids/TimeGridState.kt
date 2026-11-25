@@ -109,7 +109,8 @@ class TimeGridState private constructor(at: Float, days: Float, hourHeightDp: Fl
          */
         val Saver: Saver<TimeGridState, Any> = listSaver(
             save = { listOf(it.position.targetValue, it.daysVisible.targetValue, it.hourHeightDp, it.scrollToHour, it.scrollY) },
-            restore = { v -> TimeGridState(v[0], v[1], v[2], v[3]).also { it.scrollY = v[4] } },
+            // A shape this build does not know (saved by another version) starts afresh rather than crashing.
+            restore = { v -> runCatching { TimeGridState(v[0], v[1], v[2], v[3]).also { it.scrollY = v[4] } }.getOrNull() },
         )
     }
 }

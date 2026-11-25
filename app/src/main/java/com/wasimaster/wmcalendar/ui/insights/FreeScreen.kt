@@ -62,8 +62,11 @@ fun FreeScreen(onBack: () -> Unit) {
     // Keyed on all it reads: a new zone or weekend, and the minute moving on past a slot's start, give new times.
     val slots by produceState(emptyList<Availability.Slot>(), changed, p[S.freeDays], p[S.freeLength], p[S.workStart], p[S.workEnd], host.now, host.zone, daysOff) {
         value = withContext(Dispatchers.IO) {
+            val days = p[S.freeDays].coerceAtLeast(1)
+            // One query for the whole span; Planner.gaps keeps only what falls inside each day's hours.
+            val all = host.store.queryInstances(DayRange(host.today, host.today.plusDays(days - 1L)), host.zone)
             Availability.free(
-                busy = { d -> host.store.queryInstances(DayRange.of(d), host.zone) },
+                busy = { d -> all.filter { it.startLocal.toLocalDate() <= d } },
                 from = host.today, days = p[S.freeDays], workStart = p[S.workStart], workEnd = p[S.workEnd],
                 min = Duration.ofMinutes(p[S.freeLength].toLong()), now = host.now, zone = host.zone, daysOff = daysOff,
             )

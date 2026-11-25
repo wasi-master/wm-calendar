@@ -271,16 +271,14 @@ object Itip {
         val h = head ?: return IcsSeries(edited, emptyList()) to null
         if (tail == null) {
             // The whole series changed, from its first occurrence: it is the organiser's newer copy of it.
-            val by = Duration.between(m.start.local, h.master.start.local)
-            val moved = records.map { it.copy(from = it.from.plus(by)) }
+            val moved = records.map { it.copy(from = EditPlanner.movedTo(m, wall, start.local, it.from)) }
             return IcsSeries(h.master.copy(sequence = maxOf(m.sequence, one.sequence), extra = h.master.extra - SPLIT_KEY + splitExtra(moved)), h.overrides) to null
         }
         // Named after where it split, so the same change read twice makes the same series.
         val uid = m.uid + "#" + wall.toString().filter(Char::isDigit)
-        val shift = Duration.between(wall, tail.master.start.local)
         // Splits already made later on are in the new series' span now: it names them.
         val kept = records.filter { it.from < wall } + Split(wall, uid)
-        val later = records.filter { it.from >= wall }.map { it.copy(from = it.from.plus(shift)) }
+        val later = records.filter { it.from >= wall }.map { it.copy(from = EditPlanner.movedTo(m, wall, tail.master.start.local, it.from)) }
         // The series up to here is the same version as before: only the organiser's copy of the rest is newer.
         val headMaster = h.master.copy(sequence = m.sequence, extra = h.master.extra - SPLIT_KEY + splitExtra(kept))
         val tailMaster = tail.master.copy(uid = uid, sequence = one.sequence, extra = tail.master.extra - SPLIT_KEY + splitExtra(later))
@@ -376,7 +374,17 @@ object Itip {
      */
     private data class Split(val from: LocalDateTime, val uid: String)
 
-    private fun shift(r: Split, tail: IcsSeries): Duration = Duration.between(r.from, tail.master.start.local)
+    /**
+     * [wall], a time of [s] from where [r] split it, where the series split off there has it: moved
+     * as that split moved the series, which for a day named by its place in the month ("the 2nd
+     * Tuesday") is not the same length of time for every one.
+     */
+    private fun onward(s: IcsSeries, r: Split, tail: IcsSeries, wall: LocalDateTime): LocalDateTime =
+        EditPlanner.movedTo(s.master, r.from, tail.master.start.local, wall)
+
+    /** [onward] the other way: [wall], a time of [tail], where [s] had it before the split. */
+    private fun backward(r: Split, tail: IcsSeries, wall: LocalDateTime): LocalDateTime =
+        EditPlanner.movedTo(tail.master, tail.master.start.local, r.from, wall)
 
     /** Where a split-off series is named in the one it split from, one "time|uid" a line. */
     private const val SPLIT_KEY = "ics:split"
@@ -423,7 +431,7 @@ object Itip {
             val wall = Expansion.wallInSeries(s.master, spec)
             val r = splitsOf(s.master).filter { it.from <= wall }.maxByOrNull { it.from } ?: break
             val tail = splits.firstOrNull { it.uid == r.uid } ?: break
-            spec = tail.master.start.withLocal(wall.plus(shift(r, tail)))
+            spec = tail.master.start.withLocal(onward(s, r, tail, wall))
             s = tail
         }
         return s to spec
@@ -432,15 +440,15 @@ object Itip {
     /** Every changed occurrence in [head]'s family, by the wall time [head] gave it first. */
     private fun held(head: IcsSeries, splits: List<IcsSeries>): Map<LocalDateTime, Item> {
         val out = LinkedHashMap<LocalDateTime, Item>()
-        fun walk(s: IcsSeries, back: Duration, seen: Set<String>) {
-            for (o in s.overrides) out.putIfAbsent(Expansion.wallInSeries(s.master, o.recurrenceId!!).minus(back), o)
+        fun walk(s: IcsSeries, back: (LocalDateTime) -> LocalDateTime, seen: Set<String>) {
+            for (o in s.overrides) out.putIfAbsent(back(Expansion.wallInSeries(s.master, o.recurrenceId!!)), o)
             for (r in splitsOf(s.master)) {
                 if (r.uid in seen) continue
                 val t = splits.firstOrNull { it.uid == r.uid } ?: continue
-                walk(t, back.plus(shift(r, t)), seen + r.uid)
+                walk(t, { w -> back(backward(r, t, w)) }, seen + r.uid)
             }
         }
-        walk(head, Duration.ZERO, setOf(head.uid))
+        walk(head, { it }, setOf(head.uid))
         return out
     }
 

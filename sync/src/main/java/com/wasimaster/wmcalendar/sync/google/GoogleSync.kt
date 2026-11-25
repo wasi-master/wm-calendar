@@ -202,7 +202,9 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
     private suspend fun applyChanges(c: Collection, events: List<JsonObject>, calZone: ZoneId, defaults: List<Int>, mark: Long): ImportResult? {
         if (events.isEmpty()) return ImportResult()
         fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
-        val local = store.itemsWithExtra(c.id, GoogleCodec.ID)
+        // Masters by Google id. Listed by the id alone, an occurrence changed here that still holds its series' id (copied
+        // with its fields, its instance not found when it was written) could stand in for the series, and be read as its master.
+        val local = store.exportSeries(listOf(c.id)).mapNotNull { s -> s.master.extra[GoogleCodec.ID]?.let { it to s.master.id } }.toMap()
         val deleted = HashSet<String>()
         val affected = LinkedHashSet<String>()
         for (e in events) {
@@ -293,7 +295,7 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
                         else store.itemNow(before.masterId!!)?.let { m ->
                             // One occurrence taken away: the series is written again with it skipped.
                             if (m.collectionId == before.collectionId) {
-                                if (done.add(m.id)) pushed += putSeries(c, m.id, changed, byId.values)
+                                if (done.add(m.id)) pushed += putSeries(c, m.id, changed, byId.values, rows)
                                 pushed += restore(c, m, before)
                             }
                         }
@@ -305,7 +307,7 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
                 if (c.readOnly) continue
                 val masterId = now.masterId ?: now.id
                 if (!done.add(masterId)) continue
-                pushed += if (c.source == SourceKind.GOOGLE_TASKS) putTask(c, masterId, taskIds) else putSeries(c, masterId, changed, byId.values)
+                pushed += if (c.source == SourceKind.GOOGLE_TASKS) putTask(c, masterId, taskIds) else putSeries(c, masterId, changed, byId.values, rows)
             }
         } catch (e: Exception) {
             if (mark > since) store.accountStore.setExtra(account.id, mapOf(key to mark.toString()))
@@ -341,7 +343,7 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
         return if (w is GoogleApi.Write.Ok) 1 else 0
     }
 
-    private suspend fun putSeries(c: Collection, masterId: Long, changed: Set<Long>, colls: kotlin.collections.Collection<Collection>): Int {
+    private suspend fun putSeries(c: Collection, masterId: Long, changed: Set<Long>, colls: kotlin.collections.Collection<Collection>, rows: List<CalendarStore.JournalRow>): Int {
         val (m, overrides) = store.series(masterId) ?: return 0
         val calId = c.remoteId!!
         var gid = m.extra[GoogleCodec.ID]
@@ -382,10 +384,12 @@ class GoogleSync(private val store: CalendarStore, private val api: GoogleApi, p
                 val moved = colls.filter { it.id != c.id && it.source == SourceKind.GOOGLE && !it.readOnly }
                     .firstNotNullOfOrNull { o -> api.byUid(o.remoteId ?: return@firstNotNullOfOrNull null, m.uid).firstOrNull()?.let { o.remoteId!! to it } }
                 if (moved != null) return if (api.patch(moved.first, moved.second, GoogleCodec.json(m, zone), null) is GoogleApi.Write.Ok) 1 else 0
+                // Only moved here (away and back) while deleted there: the delete stands, and the next read takes it away here.
+                if (com.wasimaster.wmcalendar.sync.Moves.untouched(store, rows, m)) return 0
                 anew()
             }
-            // Gone from Google meanwhile: written again.
-            GoogleApi.Write.Gone -> anew()
+            // Gone from Google meanwhile: written again if changed here.
+            GoogleApi.Write.Gone -> if (com.wasimaster.wmcalendar.sync.Moves.untouched(store, rows, m)) return 0 else anew()
             else -> w
         }
         if (res is GoogleApi.Write.Ok) {

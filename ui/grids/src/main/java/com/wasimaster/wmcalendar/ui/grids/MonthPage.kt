@@ -1,5 +1,6 @@
 package com.wasimaster.wmcalendar.ui.grids
 
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -277,6 +278,8 @@ fun MonthPage(
                         // Built when TalkBack asks, not on every page turn.
                         Box(Modifier.weight(1f).fillMaxSize().clearAndSetSemantics {
                             contentDescription = describeDay(d, byDay[d].orEmpty())
+                            // The chosen day is marked by its look only; said too.
+                            this.selected = d == selected
                             onClick { onDayTap(d); true }
                         })
                     }

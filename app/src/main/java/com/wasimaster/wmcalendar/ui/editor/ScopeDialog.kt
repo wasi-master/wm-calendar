@@ -1,12 +1,13 @@
 package com.wasimaster.wmcalendar.ui.editor
 
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,10 +68,11 @@ fun ScopeDialog(masterId: Long, occurrence: LocalDateTime, edited: Item?, deleti
                         EditScope.ALL -> R.string.scope_all
                     }
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { pick = s }.padding(vertical = 6.dp),
+                        // One radio button for TalkBack, named by its words and counts.
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).selectable(pick == s, role = androidx.compose.ui.semantics.Role.RadioButton) { pick = s }.padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = pick == s, onClick = { pick = s })
+                        RadioButton(selected = pick == s, onClick = null, modifier = Modifier.minimumInteractiveComponentSize())
                         Column(Modifier.padding(start = 4.dp)) {
                             Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
                             val p = previews[s]

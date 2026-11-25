@@ -200,4 +200,18 @@ class EditPlannerPropertyTest {
         val (_, overrides) = Workdays.apply(m, listOf(byHand), { it == LocalDate.of(2026, 1, 3) }, day(31))
         assertEquals(listOf(byHand), overrides)
     }
+
+    @Test fun anUntilAtTheLastOccurrenceKeepsItWhenTheSeriesMovesAcrossAClockChange() {
+        // Daily at 07:00 London until 31 March, written as the last one's instant (06:00 UTC in summer time).
+        val london = ZoneId.of("Europe/London")
+        val m = Item(
+            id = 1, collectionId = 1, uid = "u", start = TimeSpec.Zoned(LocalDateTime.of(2025, 3, 25, 7, 0), london),
+            end = TimeSpec.Zoned(LocalDateTime.of(2025, 3, 25, 8, 0), london), rules = listOf(RRuleCodec.parse("FREQ=DAILY;UNTIL=20250331T060000Z")),
+        )
+        // Every one two days earlier: the last is now 29 March, before the clocks change.
+        val k = LocalDateTime.of(2025, 3, 31, 7, 0)
+        val edited = opened(m, k).let { it.copy(start = it.start.plus(java.time.Duration.ofDays(-2)), end = it.end.plus(java.time.Duration.ofDays(-2))) }
+        val all = (EditPlanner.planEdit(m, emptyList(), k, edited, EditScope.ALL).ops[0] as ItemOp.Update).item
+        assertEquals((23..29).map { LocalDateTime.of(2025, 3, it, 7, 0) }, occ(all, LocalDateTime.of(2026, 1, 1, 0, 0)))
+    }
 }

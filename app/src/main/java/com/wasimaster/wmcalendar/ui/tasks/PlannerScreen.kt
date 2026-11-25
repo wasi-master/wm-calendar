@@ -1,5 +1,8 @@
 package com.wasimaster.wmcalendar.ui.tasks
 
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -116,8 +119,9 @@ fun PlannerScreen(preselect: Long?, onBack: () -> Unit) {
             item { Section(stringResource(R.string.planner_to_plan, toPlan.size)) }
             if (toPlan.isEmpty()) item { Text(stringResource(R.string.planner_nothing), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             for (t in toPlan) item(key = "t${t.id}") {
-                Row(Modifier.fillMaxWidth().clickable { picked = if (t.id in picked) picked - t.id else picked + t.id }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(t.id in picked, { on -> picked = if (on) picked + t.id else picked - t.id })
+                // One checkbox for TalkBack, the row and its box together, rather than a bare row and a box with no name.
+                Row(Modifier.fillMaxWidth().toggleable(t.id in picked, role = Role.Checkbox) { on -> picked = if (on) picked + t.id else picked - t.id }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(t.id in picked, null, Modifier.minimumInteractiveComponentSize())
                     Column(Modifier.weight(1f)) {
                         Text(t.title)
                         taskWhen(t, host.today)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }

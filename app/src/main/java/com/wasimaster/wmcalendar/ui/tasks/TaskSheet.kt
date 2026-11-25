@@ -90,9 +90,12 @@ val TaskTargetSaver = listSaver<TaskTarget, Any?>(
             is TaskTarget.New -> listOf("new", t.day?.toString(), t.parentUid, t.listId)
         }
     },
+    // A shape this build does not know (saved by another version) opens no sheet rather than crashing.
     restore = { l ->
-        if (l[0] == "edit") TaskTarget.Edit(l[1] as Long)
-        else TaskTarget.New((l[1] as String?)?.let(LocalDate::parse), l[2] as String?, l[3] as Long?)
+        runCatching {
+            if (l[0] == "edit") TaskTarget.Edit(l[1] as Long)
+            else TaskTarget.New((l[1] as String?)?.let(LocalDate::parse), l[2] as String?, l[3] as Long?)
+        }.getOrNull()
     },
 )
 
@@ -104,11 +107,13 @@ private data class TaskDraft(
 private val DraftSaver = listSaver<TaskDraft?, Any?>(
     save = { d -> d?.let { listOf(it.title, it.notes, it.day?.toString(), it.time?.toString(), it.priority, it.repeat?.name, it.listId, it.remind) }.orEmpty() },
     restore = { l ->
-        if (l.isEmpty()) null
-        else TaskDraft(
-            l[0] as String, l[1] as String, (l[2] as String?)?.let(LocalDate::parse), (l[3] as String?)?.let(LocalTime::parse),
-            l[4] as Int, (l[5] as String?)?.let { Freq.valueOf(it) }, l[6] as Long, l[7] as Boolean,
-        )
+        if (l.size != 8) null
+        else runCatching {
+            TaskDraft(
+                l[0] as String, l[1] as String, (l[2] as String?)?.let(LocalDate::parse), (l[3] as String?)?.let(LocalTime::parse),
+                l[4] as Int, (l[5] as String?)?.let { Freq.valueOf(it) }, l[6] as Long, l[7] as Boolean,
+            )
+        }.getOrNull()
     },
 )
 

@@ -2,7 +2,7 @@ package com.wasimaster.wmcalendar.data
 
 /** The store's tables. Every version's steps are kept, so any old database climbs to the newest. */
 object Schema {
-    const val VERSION = 5
+    const val VERSION = 6
 
     /**
      * Index rows longer than this (a series held as one row, a trip of weeks) are kept apart, so a
@@ -89,16 +89,24 @@ object Schema {
         """CREATE INDEX IF NOT EXISTS journal_ts ON journal(ts)""",
     )
 
-    val steps: List<List<String>> = listOf(V1, V2, V3, V4, V5)
+    // Each reminder's level (NOTIFY, ALARM, FULLSCREEN), kept beside the ledger: a snoozed alarm
+    // whose first time had passed out of the plan was re-armed, and mirrored for a reboot, at the
+    // default level, with no alarm clock.
+    private val V6 = listOf(
+        """CREATE TABLE IF NOT EXISTS reminder_level(rkey TEXT PRIMARY KEY, level TEXT NOT NULL)""",
+    )
 
-    /** Brings [sql] up to [VERSION], one version at a time. */
-    fun migrate(sql: Sql) {
+    val steps: List<List<String>> = listOf(V1, V2, V3, V4, V5, V6)
+
+    /** Brings [sql] up to [VERSION], one version at a time. Returns the version it found: 0 for a new database. */
+    fun migrate(sql: Sql): Int {
         sql.exec("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
         val current = sql.one("SELECT value FROM meta WHERE key = 'schema'") { it.string(0) }?.toIntOrNull() ?: 0
-        if (current >= VERSION) return
+        if (current >= VERSION) return current
         sql.transaction {
             for (v in current until VERSION) steps[v].forEach { sql.exec(it) }
             sql.exec("INSERT OR REPLACE INTO meta(key, value) VALUES('schema', ?)", VERSION.toString())
         }
+        return current
     }
 }

@@ -40,7 +40,17 @@ object Changes {
      * Changes the person made themselves are not news to them, nor what first-run setup and
      * adding or removing an account did ("setup"), which the store keeps out of history too.
      */
-    val OWN = setOf("you", "undo", "setup")
+    val OWN = setOf("you", "undo", "setup", "widget")
+
+    /**
+     * Who changes things on the person's own say-so, so that a global Undo may take the latest
+     * back: their edits in the app or on a home-screen widget, a file they imported, a backup
+     * they restored, and an undo (undone in turn, it is done again). Every other actor is a
+     * machine's, whose change the next sync or mirror run would only put back or fight: a
+     * server's "sync", the phone calendar's and the task apps' mirrors ("device"), "setup", the
+     * day-off rule ("workdays"), and other apps ("suite:…", "api:…").
+     */
+    val UNDOABLE = setOf("you", "widget", "import", "restore", "undo")
 
     /**
      * Folds [rows] (oldest first) into one change per event and occurrence: the state before the

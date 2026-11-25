@@ -115,6 +115,17 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- A full-screen reminder over the lock screen, before the first unlock too: that one reminder
+             only, from its intent. Its own task, out of Recents; the app opens only after an unlock. -->
+        <activity
+            android:name=".alarm.AlarmActivity"
+            android:exported="false"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="${applicationId}.alarm"
+            android:label="@string/alarm_label"
+            android:theme="@style/Theme.WmCalendar.Alarm" />
         <!-- For WM suite apps (WM Keyboard): answered only to apps signed with the same key. -->
         <provider android:name=".bridge.KeyboardProvider" android:authorities="com.wasimaster.wmcalendar.keyboard" android:exported="true" />
         <!-- For any other app, once the person allows it under Settings, Other apps. -->

@@ -62,6 +62,12 @@ class SyncEngine(
     companion object {
         /** Seconds the server asked the last failed run to wait, kept until a run succeeds or fails without asking. */
         const val RETRY_AFTER = "retry_after_s"
+        /**
+         * Events the last good run could not write whole to the server (a repeat Outlook cannot
+         * hold, say), one line each, "“title”: what": the run itself went well, so these are not
+         * its error. Gone when there are none. Kept here and shown on the server as far as it can.
+         */
+        const val PROBLEMS = "problems"
     }
 
     /** Pushes and pulls the accounts that take edits (CalDAV) after a change here. */

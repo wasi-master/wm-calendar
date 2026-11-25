@@ -66,10 +66,14 @@ fun SubscribeScreen(onBack: () -> Unit) {
     var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var probe by remember { mutableStateOf<IcsSubscriptions.Probe?>(null) }
-    var name by remember { mutableStateOf("") }
-    var color by remember { mutableIntStateOf(CALENDAR_COLORS[(host.store.collections.value.size * 7 + 3) % CALENDAR_COLORS.size].first.toInt()) }
-    var refresh by remember { mutableIntStateOf(host.prefs[S.subscriptionRefresh]) }
-    var remind by remember { mutableStateOf(false) }
+    // Saved, with whether the person chose them: a rotation checks the address again, and its
+    // answer must not replace a name or colour the person had already picked.
+    var name by rememberSaveable { mutableStateOf("") }
+    var nameTyped by rememberSaveable { mutableStateOf(false) }
+    var color by rememberSaveable { mutableIntStateOf(CALENDAR_COLORS[(host.store.collections.value.size * 7 + 3) % CALENDAR_COLORS.size].first.toInt()) }
+    var colorPicked by rememberSaveable { mutableStateOf(false) }
+    var refresh by rememberSaveable { mutableIntStateOf(host.prefs[S.subscriptionRefresh]) }
+    var remind by rememberSaveable { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     val fmt = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
 
@@ -83,8 +87,8 @@ fun SubscribeScreen(onBack: () -> Unit) {
             checking = false
             r.onSuccess {
                 probe = it
-                name = it.calendar.name?.trim()?.ifEmpty { null } ?: (runCatching { java.net.URI(it.url).host }.getOrNull() ?: "").removePrefix("www.")
-                it.calendar.color?.let { c -> color = c }
+                if (!nameTyped || name.isBlank()) name = it.calendar.name?.trim()?.ifEmpty { null } ?: (runCatching { java.net.URI(it.url).host }.getOrNull() ?: "").removePrefix("www.")
+                if (!colorPicked) it.calendar.color?.let { c -> color = c }
             }.onFailure { error = it.message ?: it.javaClass.simpleName }
         }
     }
@@ -93,7 +97,7 @@ fun SubscribeScreen(onBack: () -> Unit) {
     WmScreen(title = stringResource(R.string.subscribe_title), onBack = onBack, route = "subscribe", icon = { Icon(Icons.Outlined.Link, null) }) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             OutlinedTextField(
-                url, { url = it; probe = null; error = null }, Modifier.fillMaxWidth(),
+                url, { if (it != url) { url = it; probe = null; error = null; nameTyped = false; colorPicked = false } }, Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.subscribe_address)) },
                 placeholder = { Text("webcal://… or https://….ics") },
                 singleLine = true,
@@ -120,8 +124,8 @@ fun SubscribeScreen(onBack: () -> Unit) {
         SettingsGroup(stringResource(R.string.calendar)) {
             item {
                 Column(Modifier.padding(16.dp)) {
-                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.calendar_name)) })
-                    ColorPicker(color, { color = it }, Modifier.padding(top = 16.dp))
+                    OutlinedTextField(name, { name = it; nameTyped = true }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.calendar_name)) })
+                    ColorPicker(color, { color = it; colorPicked = true }, Modifier.padding(top = 16.dp))
                 }
             }
             item {

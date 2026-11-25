@@ -35,6 +35,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.wasimaster.wmcalendar.ui.files.Files
 import com.wasimaster.wmcalendar.BuildConfig
 import com.wasimaster.wmcalendar.R
 import com.wasimaster.wmcalendar.prefs.Control
@@ -255,9 +257,12 @@ private fun AboutRows() {
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        val text = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }.getOrNull()
-        val result = text?.let { t -> runCatching { p.importJson(t) } }
-        host.say(result?.fold({ context.getString(R.string.imported_n, it) }, { it.message ?: "" }) ?: "")
+        // Read off the main thread, and only so much: a wrong file picked could be a video.
+        host.scope.launch {
+            val result = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { Files.text(Files.read(context, uri, Files.SMALL)) } }
+                .mapCatching { p.importJson(it) }
+            host.say(result.fold({ context.getString(R.string.imported_n, it) }, { it.message ?: it.javaClass.simpleName }))
+        }
     }
     SettingsGroup(stringResource(R.string.g_settings)) {
         item { ActionRow(R.string.export_settings, subtitle = null, action = stringResource(R.string.export_settings)) { export.launch("wmcalendar-settings.json") } }

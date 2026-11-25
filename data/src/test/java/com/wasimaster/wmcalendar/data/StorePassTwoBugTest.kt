@@ -113,6 +113,10 @@ class StorePassTwoBugTest {
             Collection(accountId = a, source = SourceKind.CALDAV, name = "Work", color = 3)
         }
         assertEquals(mine, s.lastUndoable())
+        // What the phone's calendar or a task app's mirror wrote, or a day-off rule re-applied, is not the person's to undo.
+        val dentist = s.itemNow(sql.long("SELECT MAX(id) FROM item")!!)!!
+        for (actor in listOf("device", "workdays", "sync", "suite:com.example")) s.put(dentist.copy(title = "Dentist ($actor)"), "Mirror", actor = actor)
+        assertEquals(mine, s.lastUndoable())
         val (_, standup) = s.create(Item(collectionId = dav, uid = "standup@work", title = "Standup", start = at(25, 9)))
         s.accountStore.remove(account)
         assertTrue(s.collections.value.none { it.id == dav })

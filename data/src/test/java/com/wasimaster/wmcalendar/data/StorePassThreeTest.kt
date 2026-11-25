@@ -123,7 +123,7 @@ class StorePassThreeTest {
         sql.exec("CREATE INDEX instance_t0 ON instance(timed, t0)")
         sql.exec("UPDATE meta SET value = '4' WHERE key = 'schema'")
         val (again, _) = store(sql)
-        assertEquals("5", again.meta("schema"))
+        assertEquals(Schema.VERSION.toString(), again.meta("schema"))
         val names = sql.query("SELECT name FROM sqlite_master WHERE type = 'index'") { it.string(0) }
         assertTrue(names.toString(), names.containsAll(listOf("item_uid", "instance_span", "instance_long", "journal_ts")) && "instance_t0" !in names)
         assertEquals(7, again.queryInstances(DayRange(day, day.plusDays(6)), zone).size)

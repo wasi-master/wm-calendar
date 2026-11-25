@@ -63,6 +63,12 @@ object IcsCodec {
     /** A changed occurrence written with RECURRENCE-ID;RANGE=THISANDFUTURE: it changes every later one too. */
     const val EXTRA_RANGE = "ics:range"
 
+    /**
+     * The UID of the series a series was split off ("this and following"), written as
+     * RELATED-TO;RELTYPE=SIBLING: the two are one series cut in two, neither the other's parent.
+     */
+    const val EXTRA_SPLIT_FROM = "RELATED-TO"
+
     /** The PARTSTAT and ROLE values the model holds; any other (CHAIR, COMPLETED, an X- value) is kept as written. */
     private val PARTSTATS = Partstat.entries.map { it.name.replace('_', '-') }.toSet()
     private val ROLES = setOf("REQ-PARTICIPANT", "OPT-PARTICIPANT")
@@ -174,6 +180,8 @@ object IcsCodec {
         val extra = LinkedHashMap<String, String>()
         val attendees = ArrayList<Attendee>()
         val parent = c.all("RELATED-TO").firstOrNull { (it.param("RELTYPE") ?: "PARENT").equals("PARENT", true) }
+        val sibling = c.all("RELATED-TO").firstOrNull { it.param("RELTYPE")?.equals("SIBLING", true) == true && it.value.isNotBlank() }
+        sibling?.let { extra[EXTRA_SPLIT_FROM] = it.value.trim() }
         for (p in c.props) {
             if (p.name == "ATTENDEE") {
                 attendee(p)?.let { a ->
@@ -188,7 +196,7 @@ object IcsCodec {
                     }
                     if (rest.isNotEmpty()) extra[EXTRA_ATTENDEE + a.email.lowercase()] = Prop.paramsText(rest)
                 }
-            } else if (p.name !in MODELLED || (p.name == "RRULE" && rule(p.value) == null) || (p.name == "RELATED-TO" && p !== parent)) {
+            } else if (p.name !in MODELLED || (p.name == "RRULE" && rule(p.value) == null) || (p.name == "RELATED-TO" && p !== parent && p !== sibling)) {
                 extraProps += p.line()
             }
         }
@@ -529,6 +537,7 @@ object IcsCodec {
         if (i.isTask && i.percent != 0) c.add("PERCENT-COMPLETE", i.percent.toString())
         i.completedAt?.let { c.add("COMPLETED", it.atOffset(ZoneOffset.UTC).format(LOCAL) + "Z") }
         i.parentUid?.let { c.add("RELATED-TO", it) }
+        i.extra[EXTRA_SPLIT_FROM]?.takeIf { it.isNotBlank() }?.let { c.add("RELATED-TO", it.trim(), "RELTYPE" to "SIBLING") }
         if (i.sequence != 0) c.add("SEQUENCE", i.sequence.toString())
         i.created?.let { c.add("CREATED", it.atOffset(ZoneOffset.UTC).format(LOCAL) + "Z") }
         i.modified?.let { c.add("LAST-MODIFIED", it.atOffset(ZoneOffset.UTC).format(LOCAL) + "Z") }

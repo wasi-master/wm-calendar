@@ -54,10 +54,13 @@ object Tasks {
             if (next != null) {
                 val shift = Duration.between(task.start.local, next)
                 // COUNT counts the rule's own dates, skipped ones too, so it goes down by every one passed.
+                // An extra date (RDATE) as the new start is not one of them, yet DTSTART always counts: one more.
                 val rules = task.rules.map { r ->
                     r.count?.let { c ->
-                        val passed = RecurrenceExpander.expand(r, task.start.local, Expansion.seriesZone(task)).takeWhile { it < next }.count()
-                        r.copy(count = (c - passed).coerceAtLeast(1))
+                        val zone = Expansion.seriesZone(task)
+                        val passed = RecurrenceExpander.expand(r, task.start.local, zone).takeWhile { it < next }.count()
+                        val onRule = RecurrenceExpander.expand(r, task.start.local, zone, next).firstOrNull() == next
+                        r.copy(count = ((c - passed).coerceAtLeast(0) + if (onRule) 0 else 1).coerceAtLeast(1))
                     } ?: r
                 }
                 val last = task.rules.any { it.count == 1 }

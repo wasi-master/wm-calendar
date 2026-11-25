@@ -1,5 +1,9 @@
 package com.wasimaster.wmcalendar.ui.editor
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -158,14 +162,14 @@ private val DraftSaver: Saver<Draft?, Any> = Saver(
             )
         }
     },
+    // A shape this build does not know (saved by another version) gives no draft, and the event is read afresh.
     restore = { v ->
-        val a = v as List<Any?>
-        Draft(
+        (v as? List<Any?>)?.takeIf { it.size == 13 }?.let { a -> runCatching { Draft(
             title = a[0] as String, allDay = a[1] as Boolean, start = a[2] as LocalDateTime, end = a[3] as LocalDateTime,
             zone = (a[4] as String?)?.let { ZoneId.of(it) }, rules = (a[5] as List<String>).mapNotNull { RRuleCodec.parseOrNull(it) },
             alarms = a[6] as List<Int>, collectionId = a[7] as Long, color = a[8] as Int?, location = a[9] as String,
             notes = a[10] as String, busy = a[11] as Boolean, skip = a[12] as String,
-        )
+        ) }.getOrNull() }
     },
 )
 
@@ -258,19 +262,28 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
         saving = true
         scope.launch {
             var savedId = 0L
-            val token = when (target) {
-                is EditorTarget.New -> host.store.create(item).also { savedId = it.first }.second
-                is EditorTarget.Existing -> {
-                    val master = host.store.item(target.masterId)
-                    if (master?.isRecurring == true && scopeChoice == null) {
-                        asking = item
-                        saving = false
-                        return@launch
+            // A refused write (a calendar gone read-only, a full disk, the event removed by a sync) is said and the
+            // edits stay on screen with Save live again: these coroutines have no handler, so a throw would end the app.
+            val token = try {
+                when (target) {
+                    is EditorTarget.New -> host.store.create(item).also { savedId = it.first }.second
+                    is EditorTarget.Existing -> {
+                        val master = host.store.item(target.masterId)
+                        if (master?.isRecurring == true && scopeChoice == null) {
+                            asking = item
+                            saving = false
+                            return@launch
+                        }
+                        savedId = target.masterId
+                        host.store.edit(target.masterId, target.occurrence, item, scopeChoice ?: EditScope.ALL)
                     }
-                    savedId = target.masterId
-                    // The store throws when the event went while it was open here (a sync removed it): close, don't crash.
-                    runCatching { host.store.edit(target.masterId, target.occurrence, item, scopeChoice ?: EditScope.ALL) }.getOrElse { onDone(); return@launch }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                saving = false
+                host.say(e.message ?: e.javaClass.simpleName)
+                return@launch
             }
             // Days off: skipped or moved occurrences written into the series now.
             if (item.isRecurring && (d.skip.isNotEmpty() || original?.skip?.isNotEmpty() == true) && savedId != 0L) {
@@ -579,18 +592,21 @@ private fun CustomRepeatDialog(initial: RecurrenceRule, start: LocalDate, allDay
                         for (i in 0 until 7) {
                             val day = DayOfWeek.MONDAY.plus(i.toLong())
                             val on = day in days
+                            // Named in full and ticked or not for TalkBack: "T" alone could be Tuesday or Thursday, and the fill is only a colour.
+                            val dayName = day.getDisplayName(TextStyle.FULL, Locale.getDefault())
                             Box(
                                 Modifier.size(36.dp).clip(CircleShape).background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .clickable { days = if (on && days.size > 1) days - day else days + day },
+                                    .toggleable(on, role = androidx.compose.ui.semantics.Role.Checkbox) { days = if (on && days.size > 1) days - day else days + day }
+                                    .clearAndSetSemantics { contentDescription = dayName },
                                 contentAlignment = Alignment.Center,
-                            ) { Text(day.getDisplayName(TextStyle.NARROW, Locale.getDefault()), color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) }
+                            ) { Text(day.getDisplayName(TextStyle.NARROW, androidx.compose.ui.platform.LocalConfiguration.current.locales[0]), color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) }
                         }
                     }
                 }
                 Text(stringResource(R.string.repeat_ends), style = MaterialTheme.typography.labelLarge)
                 for (option in listOf("never", "count", "until")) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { end = option }) {
-                        RadioButton(end == option, onClick = { end = option })
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.selectable(end == option, role = androidx.compose.ui.semantics.Role.RadioButton) { end = option }) {
+                        RadioButton(end == option, onClick = null, modifier = Modifier.minimumInteractiveComponentSize())
                         when (option) {
                             "never" -> Text(stringResource(R.string.repeat_never))
                             "count" -> Row(verticalAlignment = Alignment.CenterVertically) {

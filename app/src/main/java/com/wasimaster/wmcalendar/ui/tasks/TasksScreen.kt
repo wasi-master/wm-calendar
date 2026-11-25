@@ -1,5 +1,7 @@
 package com.wasimaster.wmcalendar.ui.tasks
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -137,16 +139,21 @@ fun TasksScreen(onBack: () -> Unit, open: (String) -> Unit) {
                 }
             } else if (board) Board(tops, color, today, onOpen = { sheet = TaskTarget.Edit(it.id) })
             else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-                val groups = tops.groupBy { Tasks.group(it, today) }
+                val groups = tops.groupBy { Tasks.group(it, today, host.zone) }
                 // Two lists can hold tasks with one uid (a synced list and its copy): a subtask is then a child of both,
                 // and a second row with its id would crash the list. Each task gets one row.
                 val placed = HashSet<Long>()
+                val expandedWord = context.getString(R.string.a11y_expanded)
+                val collapsedWord = context.getString(R.string.a11y_collapsed)
                 for (g in Tasks.Group.entries) {
                     val list = groups[g]?.let { if (g == Tasks.Group.DONE) it.sortedByDescending { t -> t.completedAt } else it.sortedWith(Tasks.order) } ?: continue
                     val collapsible = g == Tasks.Group.DONE
                     item(key = "h-$g") {
                         Row(
-                            Modifier.fillMaxWidth().let { if (collapsible) it.clickable { showDone = !showDone } else it }.padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                            Modifier.fillMaxWidth().let { if (collapsible) it.clickable { showDone = !showDone } else it }
+                                // Said open or shut: the arrow alone tells only by its look.
+                                .let { if (collapsible) it.semantics { stateDescription = if (showDone) expandedWord else collapsedWord } else it }
+                                .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -194,7 +201,7 @@ private fun groupLabel(g: Tasks.Group) = when (g) {
 @Composable
 private fun TaskMenu(t: Item, onDone: () -> Unit, open: (String) -> Unit, edit: () -> Unit) {
     val host = LocalHost.current
-    val context = LocalContext.current
+    val context = androidx.compose.ui.platform.LocalResources.current
     val today = host.today
     DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { onDone(); edit() })
     DropdownMenuItem(text = { Text(stringResource(R.string.today)) }, onClick = {
@@ -245,7 +252,7 @@ private fun QuickAdd(onAdd: (String, java.time.LocalDate?, Int) -> Unit) {
 @Composable
 private fun Board(tasks: List<Item>, color: (Item) -> Color, today: java.time.LocalDate, onOpen: (Item) -> Unit) {
     val host = LocalHost.current
-    val context = LocalContext.current
+    val context = androidx.compose.ui.platform.LocalResources.current
     val columns = listOf(
         R.string.board_todo to tasks.filter { !it.isDone && it.status != Status.IN_PROCESS },
         R.string.board_doing to tasks.filter { it.status == Status.IN_PROCESS },

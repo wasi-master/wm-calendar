@@ -1,9 +1,9 @@
 package com.wasimaster.wmcalendar.ui.tasks
 
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +36,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -108,8 +107,9 @@ fun TaskCheck(done: Boolean, color: Color, onToggle: () -> Unit, size: Dp = 24.d
     val label = stringResource(R.string.task_done)
     Box(
         modifier.size(size + 16.dp).clip(CircleShape)
-            .clickable(role = Role.Checkbox) { if (!done) haptics.confirm() else haptics.click(); onToggle() }
-            .semantics { contentDescription = label; stateDescription = if (done) "✓" else "" },
+            // Checked or not, as TalkBack says it for any checkbox: a "✓" state was read out as "check mark" or nothing.
+            .toggleable(done, role = Role.Checkbox) { if (!done) haptics.confirm() else haptics.click(); onToggle() }
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(size)) {
@@ -158,7 +158,9 @@ fun TaskRow(
             val w = taskWhen(task, today)
             if (w != null || subtasks > 0 || task.isRecurring || task.description.isNotBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    w?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
+                    // Overdue is said, not only coloured red.
+                    val overdueWord = stringResource(R.string.tasks_overdue)
+                    w?.let { Text(it, Modifier.semantics { if (overdue) contentDescription = "$it, $overdueWord" }, style = MaterialTheme.typography.bodySmall, color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
                     if (task.isRecurring) Icon(Icons.Outlined.Repeat, stringResource(R.string.repeats), Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (subtasks > 0) Text("$subtasksDone/$subtasks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (task.description.isNotBlank() && w == null) Text(task.description.lineSequence().first(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

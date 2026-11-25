@@ -80,6 +80,21 @@ class EngineBugTest {
         assertTrue("the 3rd was the last", Tasks.complete(second, now).isDone)
     }
 
+    @Test fun aCompletedExtraDateDoesNotComeBack() {
+        // Four Mondays from 5 January, and one extra Wednesday, the 7th.
+        val today = LocalDate.of(2026, 1, 5)
+        val t = Tasks.new(1, "Bins", today, today = today).copy(
+            rules = listOf(RRuleCodec.parse("FREQ=WEEKLY;BYDAY=MO;COUNT=4")), rdates = listOf(TimeSpec.AllDay(LocalDate.of(2026, 1, 7))),
+        )
+        val second = Tasks.complete(t, Instant.EPOCH)
+        assertEquals(LocalDate.of(2026, 1, 7), second.start.date)
+        val third = Tasks.complete(second, Instant.EPOCH)
+        // Done on the 7th: the next one is the 12th, and the 7th is not shown again before it.
+        assertEquals(LocalDate.of(2026, 1, 12), third.start.date)
+        // And the four Mondays all still come: the extra day, standing first, does not use one up.
+        assertEquals(listOf(12, 19, 26).map { LocalDate.of(2026, 1, it) }, Expansion.recurrenceSet(third).occurrences().map { it.toLocalDate() }.toList())
+    }
+
     @Test fun completingARepeatingTaskMovesThroughTheSameDatesAsTheSeries() {
         val r = Random(8)
         repeat(300) { n ->

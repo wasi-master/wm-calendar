@@ -1151,7 +1151,7 @@
     <string name="apps_refuse">Refuse</string>
     <string name="apps_forget">Forget</string>
     <string name="tasker_title">Add to WM Calendar</string>
-    <string name="tasker_info">Write the event as you would in quick add. Tasker variables work, so %evtitle at %evtime reads the time out of them when it runs.</string>
+    <string name="tasker_info" formatted="false">Write the event as you would in quick add. Tasker variables work, so %evtitle at %evtime reads the time out of them when it runs.</string>
     <string name="tasker_text">What to add</string>
     <string name="tasker_as_event">Adds an event (tap for a task)</string>
     <string name="tasker_as_task">Adds a task (tap for an event)</string>
@@ -1342,4 +1342,14 @@
     <string name="widget_preview_habit_read_streak" translatable="false">9</string>
     <string name="widget_preview_check" translatable="false">✓</string>
     <string name="widget_preview_plus" translatable="false">+</string>
+    <!-- Read by TalkBack: the custom colour sliders, a fold's state, the microphone while it listens, a zone's hour bar. -->
+    <string name="color_hue">Hue</string>
+    <string name="color_shade">Shade</string>
+    <string name="a11y_expanded">Expanded</string>
+    <string name="a11y_collapsed">Collapsed</string>
+    <string name="quick_listening">Listening</string>
+    <string name="zones_hour">Hour in %1$s</string>
+    <!-- The full-screen reminder over the lock screen. -->
+    <string name="alarm_label">Reminder</string>
+    <string name="alarm_open">Open</string>
 </resources>

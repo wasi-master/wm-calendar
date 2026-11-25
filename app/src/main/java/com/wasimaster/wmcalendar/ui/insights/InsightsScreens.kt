@@ -1,5 +1,10 @@
 package com.wasimaster.wmcalendar.ui.insights
 
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.layout.heightIn
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Canvas
@@ -154,10 +159,11 @@ fun InsightsScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit = {}) {
                 val order = DayOfWeek.entries.let { all -> val f = Looks.firstDay(p); all.drop(f.value - 1) + all.take(f.value - 1) }
                 val max = r.byWeekday.values.maxOrNull()?.coerceAtLeast(1) ?: 1
                 val bar = MaterialTheme.colorScheme.primary
-                Row(Modifier.fillMaxWidth().height(140.dp).padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+                // At least this tall, and taller in large text: a fixed height cut the day letters off at twice the font size.
+                Row(Modifier.fillMaxWidth().heightIn(min = 140.dp).padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
                     for (d in order) {
                         val m = r.byWeekday[d] ?: 0
-                        Column(Modifier.weight(1f).semantics { contentDescription = d.getDisplayName(TextStyle.FULL, Locale.getDefault()) + ", " + hours(m) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = d.getDisplayName(TextStyle.FULL, Locale.getDefault()) + ", " + hours(m) }, horizontalAlignment = Alignment.CenterHorizontally) {
                             Canvas(Modifier.width(18.dp).height(100.dp)) {
                                 val h = size.height * m / max
                                 drawRoundRect(bar, Offset(0f, size.height - h), Size(size.width, h), CornerRadius(6f, 6f))
@@ -293,8 +299,16 @@ fun ZonesScreen(onBack: () -> Unit, onNew: (LocalDateTime) -> Unit) {
                     val lit = MaterialTheme.colorScheme.primaryContainer
                     val dark = MaterialTheme.colorScheme.surfaceVariant
                     val pick = MaterialTheme.colorScheme.primary
+                    // An hour bar is a slider to TalkBack: it reads the hour picked, and swipes up or down move it.
+                    val hourLabel = stringResource(R.string.zones_hour, z.id.substringAfterLast('/').replace('_', ' '))
+                    val hourNow = com.wasimaster.wmcalendar.ui.grids.clock(at.hour * 60 + at.minute, use24)
                     Canvas(Modifier.fillMaxWidth().height(28.dp).pointerInput(Unit) {
                         detectTapGestures { o -> hour = (o.x / (size.width / 24f)).toInt().coerceIn(0, 23) }
+                    }.semantics {
+                        contentDescription = hourLabel
+                        stateDescription = hourNow
+                        progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(hour.toFloat(), 0f..23f, 22)
+                        setProgress { v -> hour = kotlin.math.round(v).toInt().coerceIn(0, 23); true }
                     }) {
                         val cw = size.width / 24f
                         for (h in 0 until 24) {

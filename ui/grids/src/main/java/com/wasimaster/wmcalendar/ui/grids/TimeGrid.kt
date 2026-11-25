@@ -53,6 +53,12 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.graphics.graphicsLayer
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
@@ -125,6 +131,10 @@ fun TimeGrid(
     usual: List<FloatArray>? = null,
     /** A tap on "+N": the day, and every event it stands for. Without it the tap opens the first of them. */
     onMoreTap: ((LocalDate, List<Instance>) -> Unit)? = null,
+    /** What TalkBack reads for a day and its events. Without it the grid gives screen readers nothing. */
+    describeDay: ((LocalDate, List<Instance>) -> String)? = null,
+    /** An event's name in a day's list of actions, which opens it. */
+    describeEvent: ((Instance) -> String)? = null,
 ) {
     val density = LocalDensity.current
     val motion = LocalMotion.current
@@ -805,6 +815,35 @@ fun TimeGrid(
                 val hgt = 3.5.dp.toPx() * (1f - 2f * open)
                 val path = androidx.compose.ui.graphics.Path().apply { moveTo(cx - w, cy - hgt / 2f); lineTo(cx, cy + hgt / 2f); lineTo(cx + w, cy - hgt / 2f) }
                 drawPath(path, colors.onSurfaceVariant, style = Stroke(2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            }
+        }
+        // The canvas says nothing of itself: one node per day shown, laid over its column, for TalkBack and
+        // switch access. It reads the day and its events, a double tap opens the day, and each event is opened
+        // from the node's actions. Placed at layout, so a swipe moves the nodes without recomposing; built only
+        // while a service that reads them is on.
+        val describe = describeDay
+        if (describe != null && rememberAccessibilityOn()) {
+            val eventLabel = describeEvent
+            for (e in visible.first.toEpochDay()..visible.last.toEpochDay()) {
+                val d = LocalDate.ofEpochDay(e)
+                val list = remember(instances, d) {
+                    instances.filter { daysWithin(it, d, d) != null }.sortedWith(compareBy({ !it.allDay }, { it.startLocal }))
+                }
+                androidx.compose.foundation.layout.Box(
+                    Modifier
+                        .layout { m, c ->
+                            val g = live.geo
+                            val p = m.measure(Constraints.fixed(g.colW.roundToInt().coerceAtLeast(1), c.maxHeight))
+                            layout(p.width, p.height) { p.place(g.xOf(d).roundToInt(), 0) }
+                        }
+                        .clearAndSetSemantics {
+                            contentDescription = describe(d, list)
+                            onClick { cbHeader(d); true }
+                            if (eventLabel != null && list.isNotEmpty()) {
+                                customActions = list.map { i -> CustomAccessibilityAction(eventLabel(i)) { cbTap(i); true } }
+                            }
+                        },
+                )
             }
         }
     }

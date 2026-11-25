@@ -1,5 +1,8 @@
 package com.wasimaster.wmcalendar.ui.calendar
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -465,6 +468,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     SwipeDrawer(
         drawer = drawer,
         wide = wide,
+        // The event page covers the calendar: TalkBack must not wander onto the days behind it. Beside it, it does not.
+        hidden = detail != null && !(wide && p[S.sidePane]),
         drawerContent = {
             Drawer(kind, p[S.viewsOffered].map(ViewKind::of), onView = {
                 scope.launch { drawer.close() }
@@ -863,11 +868,12 @@ private fun DrawerBody(current: ViewKind, offered: List<ViewKind>, onView: (View
                 }
             for (c in list) {
                 Row(
-                    Modifier.fillMaxWidth().clickable { scope.launch { host.store.setVisible(c.id, !c.visible) } }.padding(horizontal = 20.dp),
+                    // One checkbox for TalkBack, named by the calendar, rather than a bare row and a box with no name.
+                    Modifier.fillMaxWidth().toggleable(c.visible, role = androidx.compose.ui.semantics.Role.Checkbox) { v -> scope.launch { host.store.setVisible(c.id, v) } }.padding(horizontal = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(
-                        checked = c.visible, onCheckedChange = { v -> scope.launch { host.store.setVisible(c.id, v) } },
+                        checked = c.visible, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize(),
                         colors = CheckboxDefaults.colors(checkedColor = Color(c.shownColor), uncheckedColor = Color(c.shownColor)),
                     )
                     Text(c.title, Modifier.weight(1f), maxLines = 1)
@@ -917,8 +923,11 @@ private fun Modifier.pressTracker(into: FloatArray): Modifier = this
  * recomposes this alone, not the whole calendar screen around it, so it never drops a frame.
  */
 @Composable
-private fun SwipeDrawer(drawer: androidx.compose.material3.DrawerState, wide: Boolean, drawerContent: @Composable () -> Unit, content: @Composable () -> Unit) {
-    ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = !wide && drawer.isOpen, drawerContent = drawerContent, content = content)
+private fun SwipeDrawer(drawer: androidx.compose.material3.DrawerState, wide: Boolean, hidden: Boolean, drawerContent: @Composable () -> Unit, content: @Composable () -> Unit) {
+    ModalNavigationDrawer(
+        drawerState = drawer, gesturesEnabled = !wide && drawer.isOpen, drawerContent = drawerContent, content = content,
+        modifier = if (hidden) Modifier.clearAndSetSemantics { } else Modifier,
+    )
 }
 
 /**
@@ -948,7 +957,8 @@ private fun AddMenu(
         Box(
             Modifier.fillMaxSize()
                 .drawBehind { drawRect(Color.Black.copy(alpha = scrim.value)) }
-                .then(if (open) Modifier.clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = onDismiss) else Modifier),
+                // Out of TalkBack's way, as an unnamed button over the whole screen: the add button itself turns into the close.
+                .then(if (open) Modifier.clearAndSetSemantics { }.clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = onDismiss) else Modifier),
         )
         Column(
             Modifier.align(if (end) Alignment.BottomEnd else Alignment.BottomStart).navigationBarsPadding()

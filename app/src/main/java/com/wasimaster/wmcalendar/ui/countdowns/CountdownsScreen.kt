@@ -92,11 +92,14 @@ internal fun iconText(typed: String): String? =
 /** A countdown field by field, so an open dialog and what was typed in it survive a rotation or the app being killed. */
 internal val CountdownSaver = listSaver<Countdown, Any?>(
     save = { listOf(it.id, it.title, it.target.toString(), it.allDay, it.color, it.icon, it.yearly, it.itemUid, it.order, it.showOnWidget) },
+    // A shape this build does not know (saved by another version) is dropped rather than crashing.
     restore = {
-        Countdown(
-            it[0] as Long, it[1] as String, LocalDateTime.parse(it[2] as String), it[3] as Boolean, it[4] as Int,
-            it[5] as String?, it[6] as Boolean, it[7] as String?, it[8] as Int, it[9] as Boolean,
-        )
+        runCatching {
+            Countdown(
+                it[0] as Long, it[1] as String, LocalDateTime.parse(it[2] as String), it[3] as Boolean, it[4] as Int,
+                it[5] as String?, it[6] as Boolean, it[7] as String?, it[8] as Int, it[9] as Boolean,
+            )
+        }.getOrNull()
     },
 )
 
@@ -110,7 +113,7 @@ fun CountdownsScreen(onBack: () -> Unit) {
     val now = host.now
     val unit = host.prefs[S.countdownUnit]
     val showPast = host.prefs[S.countdownPast]
-    val list = all.map { it to Countdowns.remaining(it, now) }.filter { showPast || !it.second.past }
+    val list = all.map { it to Countdowns.remaining(it, now, host.zone) }.filter { showPast || !it.second.past }
         .sortedWith(compareBy({ it.second.past }, { if (it.second.past) -Countdowns.next(it.first, now).toLocalDate().toEpochDay() else Countdowns.next(it.first, now).toLocalDate().toEpochDay() }))
     Scaffold(
         topBar = {

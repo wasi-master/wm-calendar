@@ -52,4 +52,23 @@ class WorkdaysTest {
         val (m, _) = Workdays.apply(first.first, first.second, { it == LocalDate.of(2026, 12, 20) }, LocalDateTime.of(2027, 1, 1, 0, 0))
         assertEquals(listOf(LocalDate.of(2026, 12, 20)), m.exdates.map { it.date })
     }
+
+    @Test fun aSeriesMovedAfterItsDaysOffWereTakenOutLetsTheRuleFindThemAgain() {
+        val until = LocalDateTime.of(2027, 1, 1, 0, 0)
+        val (m, _) = Workdays.apply(daily("skip:h"), emptyList(), off(false), until)
+        // Every one a day later, for all of them, opened on the 15th.
+        val k = LocalDateTime.of(2026, 12, 15, 9, 0)
+        val edited = m.copy(start = m.start.withLocal(k.plusDays(1)), end = m.end.withLocal(k.plusDays(1).plusMinutes(15)))
+        val all = (EditPlanner.planEdit(m, emptyList(), k, edited, EditScope.ALL).ops[0] as ItemOp.Update).item
+        // The holidays still fall on the 16th and 25th: those two are out, and only those.
+        val (after, o) = Workdays.apply(all, emptyList(), off(false), until)
+        assertEquals((15..28).map { LocalDate.of(2026, 12, it) }.filter { it !in holidays }, days(after, o))
+        // And from the 20th on a day later, split off: each half still knows its own.
+        val k2 = LocalDateTime.of(2026, 12, 20, 9, 0)
+        val plan = EditPlanner.planEdit(m, emptyList(), k2, m.copy(start = m.start.withLocal(k2.plusDays(1)), end = m.end.withLocal(k2.plusDays(1).plusMinutes(15))), EditScope.FOLLOWING)
+        val head = Workdays.apply((plan.ops[0] as ItemOp.Update).item, emptyList(), off(false), until).first
+        val tail = Workdays.apply((plan.ops[1] as ItemOp.Insert).item, emptyList(), off(false), until).first
+        assertEquals((14..19).map { LocalDate.of(2026, 12, it) }.filter { it !in holidays }, days(head, emptyList()))
+        assertEquals((21..28).map { LocalDate.of(2026, 12, it) }.filter { it !in holidays }, days(tail, emptyList()))
+    }
 }

@@ -51,7 +51,10 @@ import com.wasimaster.wmsuite.settings.ActionRow
 import com.wasimaster.wmsuite.settings.SettingsGroup
 import com.wasimaster.wmsuite.settings.ToggleSetting
 import com.wasimaster.wmsuite.settings.WmScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.wasimaster.wmcalendar.ui.files.Files
 
 /** A ready-made look: a name, and the values of the theme's settings. */
 private data class Preset(val name: Int, val values: Map<String, Any?>, val swatch: List<Long>)
@@ -99,8 +102,12 @@ fun ThemeStudio(onBack: () -> Unit) {
     }
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        val text = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }.getOrNull() ?: return@rememberLauncherForActivityResult
-        withUndo(context.getString(R.string.studio_loaded)) { p.importJson(text, "wmcalendar-theme", Looks.THEME_KEYS) }
+        // Read off the main thread, and only so much: a wrong file picked could be a video.
+        host.scope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { Files.text(Files.read(context, uri, Files.SMALL)) } }
+                .getOrElse { host.say(it.message ?: it.javaClass.simpleName); return@launch }
+            withUndo(context.getString(R.string.studio_loaded)) { p.importJson(text, "wmcalendar-theme", Looks.THEME_KEYS) }
+        }
     }
 
     WmScreen(title = stringResource(R.string.studio_title), onBack = onBack, route = "theme", icon = { Icon(Icons.Outlined.Palette, null) }) {

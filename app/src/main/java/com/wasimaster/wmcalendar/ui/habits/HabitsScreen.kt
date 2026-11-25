@@ -1,5 +1,8 @@
 package com.wasimaster.wmcalendar.ui.habits
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -120,11 +123,14 @@ fun checkIn(host: AppHost, habit: Habit, day: LocalDate, count: Int, onMilestone
 /** A habit field by field, so an open dialog and what was typed in it survive a rotation or the app being killed. */
 internal val HabitSaver = listSaver<Habit, Any?>(
     save = { listOf(it.id, it.name, it.icon, it.color, it.schedule.encode(), it.target, it.remindAt?.toString(), it.archived, it.order, it.created.toString()) },
+    // A shape this build does not know (saved by another version) is dropped rather than crashing.
     restore = {
-        Habit(
-            it[0] as Long, it[1] as String, it[2] as String?, it[3] as Int, HabitSchedule.decode(it[4] as String), it[5] as Int,
-            (it[6] as String?)?.let(java.time.LocalTime::parse), it[7] as Boolean, it[8] as Int, LocalDate.parse(it[9] as String),
-        )
+        runCatching {
+            Habit(
+                it[0] as Long, it[1] as String, it[2] as String?, it[3] as Int, HabitSchedule.decode(it[4] as String), it[5] as Int,
+                (it[6] as String?)?.let(java.time.LocalTime::parse), it[7] as Boolean, it[8] as Int, LocalDate.parse(it[9] as String),
+            )
+        }.getOrNull()
     },
 )
 
@@ -210,7 +216,12 @@ private fun HabitCard(h: Habit, log: Map<LocalDate, Int>, today: LocalDate, firs
                             Modifier.padding(top = 4.dp).size(28.dp).clip(CircleShape)
                                 .background(if (fill > 0) color.copy(alpha = 0.25f + 0.75f * fill) else if (due) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
                                 .clickable(enabled = !d.isBefore(h.created), role = Role.Checkbox) { checkIn(host, h, d, if (c >= h.target) 0 else h.target, onMilestone) }
-                                .semantics { contentDescription = d.toString(); stateDescription = "$c/${h.target}" },
+                                // The date as words, not "2026-11-26"; ticked as any checkbox is, with the count beside it.
+                                .semantics {
+                                    contentDescription = d.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL))
+                                    stateDescription = "$c/${h.target}"
+                                    toggleableState = androidx.compose.ui.state.ToggleableState(c >= h.target)
+                                },
                             contentAlignment = Alignment.Center,
                         ) { Text(d.dayOfMonth.toString(), fontSize = 11.sp, color = if (fill >= 1f) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface) }
                     }
@@ -328,7 +339,7 @@ private fun HabitDialog(start: Habit, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(h.icon.orEmpty(), { h = h.copy(icon = com.wasimaster.wmcalendar.ui.countdowns.iconText(it)) }, Modifier.size(width = 72.dp, height = 64.dp), singleLine = true, label = { Text(stringResource(R.string.habit_icon)) })
+                    OutlinedTextField(h.icon.orEmpty(), { h = h.copy(icon = com.wasimaster.wmcalendar.ui.countdowns.iconText(it)) }, Modifier.width(72.dp).heightIn(min = 64.dp), singleLine = true, label = { Text(stringResource(R.string.habit_icon)) })
                     OutlinedTextField(h.name, { h = h.copy(name = it) }, Modifier.weight(1f).padding(start = 8.dp), singleLine = true, label = { Text(stringResource(R.string.habit_name)) })
                 }
                 Text(stringResource(R.string.habit_how_often), Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge)
