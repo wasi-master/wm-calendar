@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Privacy policy · WM Calendar</title>
+<meta name="description" content="What WM Calendar collects (nothing), what leaves the phone and only when you turn it on, and why it asks for each permission.">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #f7f6f3; --fg: #1b1b1a; --muted: #62615d; --line: #e3e1dc; --accent: #c4502f; font-family: "Google Sans Flex", "Google Sans", Roboto, system-ui, sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121211; --fg: #ecebe7; --muted: #a3a19b; --line: #2e2d2a; --accent: #ff9a7a; } }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  main { max-width: 640px; margin: 0 auto; padding: 56px 24px 72px; }
+  header a { display: inline-flex; align-items: center; gap: 10px; color: var(--fg); text-decoration: none; font-weight: 600; }
+  h1 { font-size: 34px; margin: 28px 0 4px; }
+  h2 { font-size: 20px; margin: 36px 0 8px; }
+  p, li, td { color: var(--muted); line-height: 1.6; }
+  td { vertical-align: top; padding: 8px 12px 8px 0; border-top: 1px solid var(--line); }
+  td:first-child { color: var(--fg); white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; }
+  code { font-size: .92em; }
+  a { color: var(--accent); }
+  .date { margin-top: 0; }
+</style>
+</head>
+<body>
+<main>
+  <header><a href="/"><img src="/icon.svg" width="28" height="28" alt="">WM Calendar</a></header>
+  <h1>Privacy policy</h1>
+  <p class="date">Last updated 25 November 2026.</p>
+
+  <p>WM Calendar is a calendar, task and habit app for Android. It has no account to make and no server of ours that your data passes through. The developer does not collect, receive or sell anything about you.</p>
+
+  <h2>What stays on your phone</h2>
+  <p>Events, tasks, habits, countdowns and settings live in the app's own database on the phone. The app has no analytics, no crash reporting and no advertising. Backups are written only to a folder you choose, as plain .ics files and settings in a zip.</p>
+
+  <h2>When something leaves your phone</h2>
+  <p>Nothing is sent anywhere until you turn on a feature that needs it. Each one talks directly to the service it names, and only for that feature.</p>
+  <table>
+    <tr><td>Calendar accounts</td><td>When you connect Google Calendar, Outlook or Microsoft 365, or a CalDAV server such as Nextcloud, iCloud or Fastmail, the events and tasks in the calendars you sync are exchanged with that account.</td></tr>
+    <tr><td>Subscriptions</td><td>When you subscribe to a calendar by its address, the app downloads that address.</td></tr>
+    <tr><td>Weather</td><td>When the weather is on, the coordinates of the place you chose by name are sent to Open-Meteo. The phone's location is never asked for.</td></tr>
+    <tr><td>AI reading</td><td>Off until you turn it on. Then only the sentence typed into quick add, today's date and your time zone are sent, to the model provider you picked, with your own key.</td></tr>
+  </table>
+
+  <h2>Google and Microsoft accounts</h2>
+  <p>You sign in on the service's own page in your browser, so WM Calendar never sees your password. The service hands back a sign-in token, which the app keeps encrypted on the phone with a key that never leaves it. CalDAV passwords are kept the same way. Both are left out of Android's backups, and removing the account removes them.</p>
+  <p>For Google, the app asks for access to Google Calendar and Google Tasks, and uses it only to show, create, change and delete your events and tasks as you ask. WM Calendar's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. Data from Google is not used for advertising, not sold, not read by people and not used to train models.</p>
+  <p>To revoke access, remove the account in WM Calendar, then remove WM Calendar from your account's connected apps on Google or Microsoft.</p>
+
+  <h2>Permissions</h2>
+  <p>Each permission is asked for when you first use the feature that needs it.</p>
+  <table>
+    <tr><td>Calendar</td><td>To show and edit the calendars already on your phone, such as those synced by Google or DAVx5.</td></tr>
+    <tr><td>Contacts</td><td>Only if you turn on the birthdays calendar, to show birthdays and anniversaries saved in your contacts. Nothing from contacts leaves the phone.</td></tr>
+    <tr><td>Microphone</td><td>The microphone button in quick add, for speaking an event. Speech is handled by WM Keyboard's recogniser when installed, otherwise by the phone's own.</td></tr>
+    <tr><td>Notifications, alarms and start at boot</td><td>To ring reminders at the exact minute, and to set them again after the phone restarts.</td></tr>
+    <tr><td>Tasks apps</td><td>To show lists from OpenTasks and Tasks.org, if you have them.</td></tr>
+    <tr><td>Internet</td><td>Only for the features listed above. The offline build has no internet permission at all.</td></tr>
+  </table>
+
+  <h2>Other WM apps</h2>
+  <p>If WM Keyboard or another WM app is installed, WM Calendar can exchange data with it on the phone. It only does so with apps signed with the same key, and the exchange never leaves the phone.</p>
+
+  <h2>Children</h2>
+  <p>WM Calendar is not aimed at children and collects nothing from anyone.</p>
+
+  <h2>Changes and contact</h2>
+  <p>Changes to this policy are published on this page with a new date. Questions go to the developer's e-mail address shown on WM Calendar's Google Play page.</p>
+</main>
+</body>
+</html>
