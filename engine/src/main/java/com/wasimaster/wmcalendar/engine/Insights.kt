@@ -60,8 +60,10 @@ object Insights {
                 t = next
             }
         }
-        val allDay = instances.count { it.allDay && !it.isTask && it.status != Status.CANCELLED && it.startDay <= range.last && it.endDay >= range.first }
-        val done = instances.count { it.isTask && it.done && it.startDay in range.first..range.last }
+        // Once each, as the timed ones: a list gathered day by day holds a three-day event three times.
+        val once = instances.distinctBy { it.key }
+        val allDay = once.count { it.allDay && !it.isTask && it.status != Status.CANCELLED && it.startDay <= range.last && it.endDay >= range.first }
+        val done = once.count { it.isTask && it.done && it.startDay in range.first..range.last }
         return Report(
             range = range, busyMinutes = busy, events = events, withGuests = guests, allDay = allDay, tasksDone = done,
             byCalendar = byCal,

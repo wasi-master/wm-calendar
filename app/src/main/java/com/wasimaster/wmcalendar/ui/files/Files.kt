@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.wasimaster.wmcalendar.R
 import com.wasimaster.wmcalendar.data.CalendarStore
+import com.wasimaster.wmcalendar.engine.ics.ContentLines
 import com.wasimaster.wmcalendar.engine.ics.IcsCodec
 import com.wasimaster.wmcalendar.engine.ics.IcsSeries
 import java.io.File
@@ -47,11 +48,13 @@ object Files {
      */
     fun text(bytes: ByteArray): String {
         fun at(i: Int) = bytes[i].toInt() and 0xFF
+        // Lines fold at 75 octets, which can split a UTF-8 character: join the folds before decoding.
+        fun utf8(from: Int) = String(ContentLines.unfoldBytes(bytes.copyOfRange(from, bytes.size)), Charsets.UTF_8)
         return when {
-            bytes.size >= 3 && at(0) == 0xEF && at(1) == 0xBB && at(2) == 0xBF -> String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            bytes.size >= 3 && at(0) == 0xEF && at(1) == 0xBB && at(2) == 0xBF -> utf8(3)
             bytes.size >= 2 && at(0) == 0xFF && at(1) == 0xFE -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
             bytes.size >= 2 && at(0) == 0xFE && at(1) == 0xFF -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
-            else -> String(bytes, Charsets.UTF_8)
+            else -> utf8(0)
         }
     }
 

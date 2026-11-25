@@ -14,15 +14,16 @@ object Ripple {
      */
     fun chain(day: List<Instance>, first: Instance, gap: Duration = Duration.ofMinutes(5), movable: (Instance) -> Boolean = { true }): List<Instance> {
         if (first.allDay) return emptyList()
-        var edge = first.endLocal
+        // In real time: across a clock going back, a wall time an hour on can come first.
+        var edge = first.end
         val out = ArrayList<Instance>()
         val later = day.asSequence()
-            .filter { !it.allDay && !it.isTask && it.key != first.key && it.startLocal > first.startLocal && it.status != Status.CANCELLED }
+            .filter { !it.allDay && !it.isTask && it.key != first.key && it.start > first.start && it.status != Status.CANCELLED }
             .distinctBy { it.key }
-            .sortedBy { it.startLocal }
+            .sortedBy { it.start }
         for (i in later) {
-            if (i.startLocal > edge.plus(gap)) break
-            if (i.endLocal > edge) edge = i.endLocal
+            if (i.start > edge.plus(gap)) break
+            if (i.end > edge) edge = i.end
             if (movable(i)) out += i
         }
         return out

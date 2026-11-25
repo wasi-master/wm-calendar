@@ -15,6 +15,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -56,6 +57,13 @@ object IcsCodec {
     /** An attendee's parameters as the file gave them, so RSVP, CUTYPE and the rest survive. */
     const val EXTRA_ATTENDEE = "ics:att:"
 
+    /** The organiser's parameters as the file gave them (CN, SENT-BY…), by address, so they survive a round trip. */
+    const val EXTRA_ORGANIZER = "ics:org:"
+
+    /** The PARTSTAT and ROLE values the model holds; any other (CHAIR, COMPLETED, an X- value) is kept as written. */
+    private val PARTSTATS = Partstat.entries.map { it.name.replace('_', '-') }.toSet()
+    private val ROLES = setOf("REQ-PARTICIPANT", "OPT-PARTICIPANT")
+
     private val MODELLED = setOf(
         "UID", "DTSTART", "DTEND", "DURATION", "DUE", "SUMMARY", "DESCRIPTION", "LOCATION", "URL", "RRULE", "RDATE", "EXDATE",
         "RECURRENCE-ID", "STATUS", "TRANSP", "CLASS", "ATTENDEE", "ORGANIZER", "CATEGORIES", "PRIORITY", "PERCENT-COMPLETE",
@@ -82,7 +90,7 @@ object IcsCodec {
             name = name ?: (cal.value("X-WR-CALNAME") ?: cal.value("NAME"))?.let(ContentLines::unescape)
             desc = desc ?: (cal.value("X-WR-CALDESC") ?: cal.value("DESCRIPTION"))?.let(ContentLines::unescape)
             color = color ?: (cal.value("X-APPLE-CALENDAR-COLOR") ?: cal.value("X-WR-CALCOLOR") ?: cal.value("COLOR"))?.let(::parseColor)
-            val tzs = cal.children.filter { it.name == "VTIMEZONE" }.mapNotNull { c -> c.value("TZID")?.let { it to c } }.toMap()
+            val tzs = cal.children.filter { it.name == "VTIMEZONE" }.mapNotNull { c -> c.value("TZID")?.trim()?.let { it to c } }.toMap()
             calZone = calZone ?: cal.value("X-WR-TIMEZONE")?.let { IcsZones.resolve(it, tzs) }
             val ctx = Ctx(tzs, calZone ?: defaultZone, calZone)
             for (c in cal.children) {
@@ -140,7 +148,7 @@ object IcsCodec {
             if (!isTask) return null
             start = due ?: TimeSpec.AllDay((c.value("DTSTAMP") ?: c.value("CREATED"))?.let { parseInstant(it) }?.atZone(ctx.zone)?.toLocalDate() ?: LocalDate.now(ctx.zone))
         }
-        val rules = c.all("RRULE").mapNotNull { RRuleCodec.parseOrNull(it.value) }
+        val rules = c.all("RRULE").mapNotNull { rule(it.value) }
         // A lone event written in UTC reads better in the calendar's own zone; the instant is the same.
         if (rules.isEmpty() && start is TimeSpec.Zoned && start.zone == ZoneOffset.UTC && ctx.calZone != null) start = inZone(start, ctx.calZone)
         var end: TimeSpec = c.first("DTEND")?.let { time(it, ctx) }
@@ -148,6 +156,12 @@ object IcsCodec {
             ?: if (start.isAllDay) start.plus(Duration.ofDays(1)) else start
         // An end in another zone (UTC, or a flight's arrival) is read in the start's: the model keeps one zone per event.
         if (end is TimeSpec.Zoned && start is TimeSpec.Zoned && end.zone != start.zone) end = inZone(end, start.zone)
+        // Exchange writes a whole-day event as midnight to midnight in a zone, marked as all day.
+        val outlookAllDay = listOf("X-MICROSOFT-CDO-ALLDAYEVENT", "X-MICROSOFT-MSNCALENDAR-ALLDAYEVENT").any { c.value(it)?.trim().equals("TRUE", ignoreCase = true) }
+        if (outlookAllDay && !start.isAllDay && start.local.toLocalTime() == LocalTime.MIDNIGHT && end.local.toLocalTime() == LocalTime.MIDNIGHT && end > start) {
+            start = TimeSpec.AllDay(start.local.toLocalDate())
+            end = TimeSpec.AllDay(end.local.toLocalDate())
+        }
         // An all-day start with a timed end (or the reverse) is broken; follow the start.
         if (start.isAllDay != end.isAllDay) end = if (start.isAllDay) TimeSpec.AllDay(maxOf(start.date.plusDays(1), end.date)) else start.withLocal(end.local)
         if (end < start) end = start
@@ -161,10 +175,17 @@ object IcsCodec {
             if (p.name == "ATTENDEE") {
                 attendee(p)?.let { a ->
                     attendees += a
-                    val rest = p.params.filter { it.first !in setOf("CN", "PARTSTAT", "ROLE") }
+                    val rest = p.params.filter { (k, v) ->
+                        when (k) {
+                            "CN" -> false
+                            "PARTSTAT" -> v.uppercase() !in PARTSTATS
+                            "ROLE" -> v.uppercase() !in ROLES
+                            else -> true
+                        }
+                    }
                     if (rest.isNotEmpty()) extra[EXTRA_ATTENDEE + a.email.lowercase()] = Prop.paramsText(rest)
                 }
-            } else if (p.name !in MODELLED || (p.name == "RRULE" && RRuleCodec.parseOrNull(p.value) == null) || (p.name == "RELATED-TO" && p !== parent)) {
+            } else if (p.name !in MODELLED || (p.name == "RRULE" && rule(p.value) == null) || (p.name == "RELATED-TO" && p !== parent)) {
                 extraProps += p.line()
             }
         }
@@ -178,7 +199,9 @@ object IcsCodec {
         if (comps.isNotEmpty()) extra[EXTRA_COMPS] = comps.joinToString("\n")
         if (noStart) extra[EXTRA_NO_START] = "1"
 
-        val organizer = c.first("ORGANIZER")?.let { email(it.value) }
+        val organizerProp = c.first("ORGANIZER")
+        val organizer = organizerProp?.let { email(it.value) }
+        if (organizer != null && organizerProp.params.isNotEmpty()) extra[EXTRA_ORGANIZER + organizer.lowercase()] = Prop.paramsText(organizerProp.params)
         return Item(
             collectionId = 0,
             uid = uid,
@@ -219,6 +242,20 @@ object IcsCodec {
             modified = c.value("LAST-MODIFIED")?.let(::parseInstant),
         )
     }
+
+    private val LEAP_UNTIL = Regex("""(UNTIL=\d{8}T\d{4})60""", RegexOption.IGNORE_CASE)
+
+    /** An RRULE, with a leap second in its UNTIL read as the second before. */
+    private fun rule(text: String) = RRuleCodec.parseOrNull(if ('6' in text) text.replace(LEAP_UNTIL) { it.groupValues[1] + "59" } else text)
+
+    /**
+     * "yyyyMMddTHHmmss" (or without seconds) as a wall time. RFC 5545 allows second 60, a leap
+     * second, which java.time does not: it is read as :59, keeping the minute and the day.
+     */
+    private fun parseLocal(core: String): LocalDateTime? = runCatching {
+        if (core.length >= 15) LocalDateTime.parse(core.take(15).let { if (it.endsWith("60")) it.dropLast(2) + "59" else it }, LOCAL)
+        else LocalDateTime.parse(core.take(13), DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmm"))
+    }.getOrNull()
 
     private fun inZone(t: TimeSpec.Zoned, zone: ZoneId) = TimeSpec.Zoned(t.local.atZone(t.zone).withZoneSameInstant(zone).toLocalDateTime(), zone)
 
@@ -286,10 +323,7 @@ object IcsCodec {
         }
         val utc = v.endsWith("Z") || v.endsWith("z")
         val core = v.trimEnd('Z', 'z')
-        val local = runCatching {
-            if (core.length >= 15) LocalDateTime.parse(core.take(15), DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss"))
-            else LocalDateTime.parse(core.take(13), DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmm"))
-        }.getOrNull() ?: return null
+        val local = parseLocal(core) ?: return null
         if (utc) return TimeSpec.Zoned(local, ZoneOffset.UTC)
         if (tzid != null) {
             val z = ctx.zones.getOrPut(tzid) { IcsZones.resolve(tzid, ctx.tzs) ?: ctx.zone }
@@ -301,7 +335,7 @@ object IcsCodec {
     fun parseInstant(v: String): Instant? {
         val s = v.trim()
         val core = s.trimEnd('Z', 'z')
-        val local = runCatching { LocalDateTime.parse(core.take(15), DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")) }.getOrNull()
+        val local = core.takeIf { it.length >= 15 }?.let(::parseLocal)
             ?: runCatching { LocalDate.parse(core.take(8), DateTimeFormatter.BASIC_ISO_DATE).atStartOfDay() }.getOrNull()
             ?: return null
         return local.toInstant(ZoneOffset.UTC)
@@ -449,13 +483,23 @@ object IcsCodec {
         }
         if (!i.isTask) c.add("TRANSP", if (i.busy) "OPAQUE" else "TRANSPARENT")
         if (i.privacy != Privacy.PUBLIC) c.add("CLASS", i.privacy.name)
-        i.organizer?.let { c.add("ORGANIZER", uri(it)) }
+        i.organizer?.let { o ->
+            // Its CN and the rest as read; else the name it has on the guest list.
+            val params = i.extra[EXTRA_ORGANIZER + o.lowercase()]?.let { Prop.parseParams(it).filter { (k, _) -> k.isNotEmpty() } }
+                ?: i.attendees.firstOrNull { it.email.equals(o, ignoreCase = true) && it.name.isNotEmpty() }?.let { listOf("CN" to it.name) }
+                ?: emptyList()
+            c.props += Prop("ORGANIZER", params, uri(o))
+        }
         for (a in i.attendees) {
             val params = ArrayList<Pair<String, String>>()
+            val kept = i.extra[EXTRA_ATTENDEE + a.email.lowercase()]?.let { Prop.parseParams(it).filter { (k, _) -> k.isNotEmpty() } } ?: emptyList()
             if (a.name.isNotEmpty()) params += "CN" to a.name
-            params += "PARTSTAT" to a.partstat.name.replace('_', '-')
-            if (a.optional) params += "ROLE" to "OPT-PARTICIPANT"
-            i.extra[EXTRA_ATTENDEE + a.email.lowercase()]?.let { params += Prop.parseParams(it).filter { (k, _) -> k.isNotEmpty() } }
+            // A PARTSTAT or ROLE the model has no word for (a task's COMPLETED, a CHAIR) goes back as
+            // written while what the model holds still agrees with it.
+            params += "PARTSTAT" to (kept.firstOrNull { it.first == "PARTSTAT" }?.second?.takeIf { a.partstat == Partstat.NEEDS_ACTION } ?: a.partstat.name.replace('_', '-'))
+            val role = kept.firstOrNull { it.first == "ROLE" }?.second?.takeIf { it.equals("NON-PARTICIPANT", ignoreCase = true) == a.optional }
+            (role ?: if (a.optional) "OPT-PARTICIPANT" else null)?.let { params += "ROLE" to it }
+            params += kept.filter { it.first != "PARTSTAT" && it.first != "ROLE" }
             c.props += Prop("ATTENDEE", params, uri(a.email))
         }
         if (i.categories.isNotEmpty()) c.add("CATEGORIES", i.categories.joinToString(",") { ContentLines.escape(it) })

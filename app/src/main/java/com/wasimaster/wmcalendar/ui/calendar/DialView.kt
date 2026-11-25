@@ -100,19 +100,25 @@ fun DialView(day: LocalDate, onDay: (LocalDate) -> Unit, onOpen: (Instance) -> U
     val nowFrac = if (day == host.today) (host.now.hour * 60 + host.now.minute) / 1440f else -1f
     val grow by animateFloatAsState(1f, motion.glide(), label = "dial")
     val described = stringResource(R.string.dial_desc, longDate(day), arcs.size)
+    // Right to left, the day before is on the right: its arrow points right and a swipe leftward reaches it.
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .pointerInput(day) {
+            .pointerInput(day, rtl) {
                 var dx = 0f
-                detectHorizontalDragGestures(onDragEnd = { if (dx > 120) onDay(day.minusDays(1)) else if (dx < -120) onDay(day.plusDays(1)); dx = 0f }) { _, d -> dx += d }
+                detectHorizontalDragGestures(onDragEnd = {
+                    val back = if (rtl) -dx else dx
+                    if (back > 120) onDay(day.minusDays(1)) else if (back < -120) onDay(day.plusDays(1))
+                    dx = 0f
+                }) { _, d -> dx += d }
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { onDay(day.minusDays(1)) }) { Icon(Icons.Outlined.ChevronLeft, stringResource(R.string.previous)) }
+            IconButton(onClick = { onDay(day.minusDays(1)) }) { Icon(if (rtl) Icons.Outlined.ChevronRight else Icons.Outlined.ChevronLeft, stringResource(R.string.previous)) }
             Text(longDate(day), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = if (day == host.today) cal.today else MaterialTheme.colorScheme.onSurface)
-            IconButton(onClick = { onDay(day.plusDays(1)) }) { Icon(Icons.Outlined.ChevronRight, stringResource(R.string.next)) }
+            IconButton(onClick = { onDay(day.plusDays(1)) }) { Icon(if (rtl) Icons.Outlined.ChevronLeft else Icons.Outlined.ChevronRight, stringResource(R.string.next)) }
         }
         Box(Modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1f).padding(16.dp).semantics { contentDescription = described }) {
             Canvas(

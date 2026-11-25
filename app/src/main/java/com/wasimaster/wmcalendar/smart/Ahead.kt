@@ -21,18 +21,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 /**
  * Where events are, worked out ahead of their reminders: the places written in the next two
@@ -89,16 +91,23 @@ object Ahead {
             for (text in events.map { it.location.trim() }.distinct()) {
                 if (Travel.parse(text) != null || g.contains(key(text))) continue
                 // The first place the search finds; "none" so a place it cannot find is not asked again.
-                val hit = runCatching { Weather.search(text).firstOrNull() }.getOrNull()
-                g.edit().putString(key(text), hit?.let { "${it.lat},${it.lon}" } ?: "none").apply()
+                // A search that failed (no network, a server error) found nothing either way, and
+                // is asked again next time rather than written off for good.
+                val found = runCatching { Weather.search(text) }.getOrNull() ?: continue
+                g.edit().putString(key(text), found.firstOrNull()?.let { coords(it.lat, it.lon) } ?: "none").apply()
             }
         }
         if (p[S.venueWeather]) {
             val fallback = Place.decode(p[S.weatherPlace])?.let { Travel.Point(it.lat, it.lon) }
+            val kept = wx(context).all
             val w = wx(context).edit().clear()
+            // One forecast per place, however many events are there.
+            val fetched = HashMap<Travel.Point, String?>()
             for (i in events) {
                 val at = point(context, i.location) ?: fallback ?: continue
-                hour(at, i.startLocal)?.let { w.putString(lineKey(i), it) }
+                val text = fetched.getOrPut(at) { fetch(at) }
+                // A forecast that could not be fetched now keeps the one fetched before.
+                (text?.let { hourAt(it, i.start) } ?: kept[lineKey(i)] as? String)?.let { w.putString(lineKey(i), it) }
             }
             w.apply()
         }
@@ -109,29 +118,44 @@ object Ahead {
 
     /** The kept forecast for [i]'s hour: weather code, °C, chance of rain. */
     fun forecast(context: Context, i: Instance): Triple<Int, Double, Int?>? =
-        wx(context).getString(lineKey(i), null)?.split('|')?.takeIf { it.size == 3 }?.let { Triple(it[0].toIntOrNull() ?: return null, it[1].toDoubleOrNull() ?: return null, it[2].toIntOrNull()) }
+        wx(context).getString(lineKey(i), null)?.split('|')?.takeIf { it.size == 3 }
+            ?.let { Triple(it[0].toIntOrNull() ?: return null, it[1].toDoubleOrNull()?.takeIf { t -> t.isFinite() } ?: return null, it[2].toIntOrNull()) }
 
-    private fun hour(at: Travel.Point, local: LocalDateTime): String? {
+    /**
+     * Coordinates as Travel.parse reads them. Double's own text turns 0.0005 into "5.0E-4",
+     * which it does not, and a place near the equator or the Greenwich line would be lost.
+     */
+    internal fun coords(lat: Double, lon: Double) = "%.5f,%.5f".format(java.util.Locale.ROOT, lat, lon)
+
+    /**
+     * Three days of hourly forecast at [at], with times in UTC: the phone's zone id is not always
+     * one the service knows, and UTC hours are each there once, whatever the clocks do.
+     */
+    private fun fetch(at: Travel.Point): String? {
         val url = "https://api.open-meteo.com/v1/forecast".toHttpUrl().newBuilder()
             .addQueryParameter("latitude", "%.3f".format(java.util.Locale.ROOT, at.lat))
             .addQueryParameter("longitude", "%.3f".format(java.util.Locale.ROOT, at.lon))
             .addQueryParameter("hourly", "weather_code,temperature_2m,precipitation_probability")
-            .addQueryParameter("timezone", ZoneId.systemDefault().id)
-            .addQueryParameter("forecast_days", "3").build()
+            .addQueryParameter("timezone", "GMT")
+            // UTC days: one more, so the third local day is all there west of Greenwich too.
+            .addQueryParameter("forecast_days", "4").build()
         return runCatching {
-            client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                if (!r.isSuccessful) return null
-                val hourly = Json.parseToJsonElement(r.body.string()).jsonObject["hourly"]?.jsonObject ?: return null
-                val times = (hourly["time"] as? JsonArray)?.map { (it as? JsonPrimitive)?.contentOrNull } ?: return null
-                val want = local.truncatedTo(ChronoUnit.HOURS).toString().take(16)
-                val idx = times.indexOfFirst { it == want }.takeIf { it >= 0 } ?: return null
-                val code = ((hourly["weather_code"] as? JsonArray)?.getOrNull(idx) as? JsonPrimitive)?.intOrNull ?: return null
-                val temp = ((hourly["temperature_2m"] as? JsonArray)?.getOrNull(idx) as? JsonPrimitive)?.doubleOrNull ?: return null
-                val rain = ((hourly["precipitation_probability"] as? JsonArray)?.getOrNull(idx) as? JsonPrimitive)?.intOrNull
-                "$code|$temp|${rain ?: ""}"
-            }
+            client.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body.string() else null }
         }.getOrNull()
     }
+
+    /** From a forecast [fetch] got, the hour [start] falls in, as kept: weather code, °C, chance of rain. */
+    internal fun hourAt(text: String, start: Instant): String? = runCatching {
+        val hourly = (Json.parseToJsonElement(text) as? JsonObject)?.get("hourly") as? JsonObject ?: return null
+        val times = (hourly["time"] as? JsonArray)?.map { (it as? JsonPrimitive)?.contentOrNull } ?: return null
+        val want = LocalDateTime.ofInstant(start, ZoneOffset.UTC).truncatedTo(ChronoUnit.HOURS).toString().take(16)
+        val idx = times.indexOfFirst { it == want }.takeIf { it >= 0 } ?: return null
+        fun num(k: String) = ((hourly[k] as? JsonArray)?.getOrNull(idx) as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
+        val code = num("weather_code")?.roundToInt() ?: return null
+        val temp = num("temperature_2m") ?: return null
+        val rain = num("precipitation_probability")?.roundToInt()
+        "$code|$temp|${rain ?: ""}"
+    }.getOrNull()
 }
 
 class AheadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {

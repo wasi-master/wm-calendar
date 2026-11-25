@@ -45,16 +45,20 @@ class JdbcSql(url: String = "jdbc:sqlite::memory:") : Sql {
         }
     }
 
+    /** Whether a nested transaction failed: as on the phone, the outer one then rolls back even if it carries on. */
+    private var childFailed = false
+
     override fun <T> transaction(block: () -> T): T {
         if (depth > 0) {
             depth++
-            try { return block() } finally { depth-- }
+            try { return block() } catch (e: Throwable) { childFailed = true; throw e } finally { depth-- }
         }
         conn.autoCommit = false
         depth = 1
+        childFailed = false
         try {
             val r = block()
-            conn.commit()
+            if (childFailed) conn.rollback() else conn.commit()
             return r
         } catch (e: Throwable) {
             conn.rollback()

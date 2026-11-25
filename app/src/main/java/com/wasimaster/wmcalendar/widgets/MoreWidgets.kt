@@ -21,7 +21,6 @@ import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
-import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -51,10 +50,13 @@ import com.wasimaster.wmcalendar.engine.Item
 import com.wasimaster.wmcalendar.engine.Tasks
 import com.wasimaster.wmcalendar.settings.S
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 private fun openRoute(context: Context, route: String): Action = actionStartActivity(
     Intent(context, MainActivity::class.java).setAction("com.wasimaster.wmcalendar.OPEN").putExtra("route", route)
@@ -63,15 +65,28 @@ private fun openRoute(context: Context, route: String): Action = actionStartActi
 
 private val ID = ActionParameters.Key<Long>("id")
 
+/** The date a task was shown for, so a second tap on a widget not yet redrawn does nothing. */
+private val SHOWN = ActionParameters.Key<String>("shown")
+
+/** One tap at a time: two quick taps would both read the same task or count and write over each other. */
+private val taps = Mutex()
+
+private fun shownFor(t: Item) = Tasks.whenOf(t)?.local?.toString().orEmpty()
+
 /** Ticks a task from the widget, as the app would (a repeating one moves on). */
 class ToggleTaskAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val id = parameters[ID] ?: return
         val store = Wiring.store(context)
-        withContext(Dispatchers.IO) {
-            val t = store.itemNow(id) ?: return@withContext
-            val next = if (t.isDone) Tasks.reopen(t) else Tasks.complete(t, Instant.now())
-            store.put(next, context.getString(R.string.task_completed, t.title), actor = "widget")
+        taps.withLock {
+            withContext(Dispatchers.IO) {
+                val t = store.itemNow(id) ?: return@withContext
+                // The widget lists open tasks only. One already done, or a repeating one already
+                // moved on to its next date, was ticked by an earlier tap: a second must not take
+                // it back or skip a date.
+                if (t.isDone || parameters[SHOWN]?.let { it != shownFor(t) } == true) return@withContext
+                store.put(Tasks.complete(t, Instant.now()), context.getString(R.string.task_completed, t.title), actor = "widget")
+            }
         }
         WidgetKit.updateAll(context)
     }
@@ -82,11 +97,13 @@ class CheckInAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val id = parameters[ID] ?: return
         val habits = Wiring.store(context).habits
-        withContext(Dispatchers.IO) {
-            val h = habits.habits.value.firstOrNull { it.id == id } ?: return@withContext
-            val today = LocalDate.now()
-            val c = habits.log.value[id]?.get(today) ?: 0
-            habits.set(id, today, if (c >= h.target) 0 else c + 1)
+        taps.withLock {
+            withContext(Dispatchers.IO) {
+                val h = habits.habits.value.firstOrNull { it.id == id } ?: return@withContext
+                val today = LocalDate.now()
+                val c = habits.log.value[id]?.get(today) ?: 0
+                habits.set(id, today, if (c >= h.target) 0 else c + 1)
+            }
         }
         WidgetKit.updateAll(context)
     }
@@ -96,15 +113,23 @@ class CheckInAction : ActionCallback {
 class TasksWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
+    private class Data(val today: LocalDate, val zone: ZoneId, val list: List<Item>, val colors: WidgetColors, val colls: Map<Long, com.wasimaster.wmcalendar.engine.Collection>)
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val today = LocalDate.now()
-        val list = withContext(Dispatchers.IO) {
-            Wiring.store(context).tasks().filter { !it.isDone && Tasks.whenOf(it)?.date?.let { d -> !d.isAfter(today) } ?: true }
-                .sortedWith(compareBy<Item> { Tasks.group(it, today).ordinal }.then(Tasks.order)).take(30)
-        }
-        val colors = WidgetKit.colors(context)
-        val colls = Wiring.store(context).collections.value.associateBy { it.id }
-        provideContent {
+        provideLive({
+            val zone = ZoneId.systemDefault()
+            val today = LocalDate.now(zone)
+            // The day on the person's clock: a task due at 09:00 in New York is tomorrow's in Dhaka.
+            val list = withContext(Dispatchers.IO) {
+                Wiring.store(context).tasks().filter { !it.isDone && Tasks.dayOf(it, zone)?.let { d -> !d.isAfter(today) } ?: true }
+                    .sortedWith(compareBy<Item> { Tasks.group(it, today, zone).ordinal }.then(Tasks.order)).take(30)
+            }
+            Data(today, zone, list, WidgetKit.colors(context), Wiring.store(context).collections.value.associateBy { it.id })
+        }) { data ->
+            val today = data.today
+            val list = data.list
+            val colors = data.colors
+            val colls = data.colls
             val ts = colors.textSize
             Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp).padding(14.dp)) {
                 Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -123,16 +148,16 @@ class TasksWidget : GlanceAppWidget() {
                 LazyColumn(GlanceModifier.fillMaxSize()) {
                     items(list, itemId = { it.id }) { t ->
                         val c = ColorProvider(Color(t.color ?: colls[t.collectionId]?.shownColor ?: 0xFF2E7D5B.toInt()))
-                        val overdue = Tasks.group(t, today) == Tasks.Group.OVERDUE
+                        val overdue = Tasks.group(t, today, data.zone) == Tasks.Group.OVERDUE
                         Row(GlanceModifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(
-                                GlanceModifier.size(26.dp).cornerRadius(13.dp).background(c).padding(2.dp).clickable(actionRunCallback<ToggleTaskAction>(actionParametersOf(ID to t.id)))
+                                GlanceModifier.size(26.dp).cornerRadius(13.dp).background(c).padding(2.dp).clickable(actionRunCallback<ToggleTaskAction>(actionParametersOf(ID to t.id, SHOWN to shownFor(t))))
                                     .semantics { contentDescription = context.getString(R.string.task_mark_done) },
                                 contentAlignment = Alignment.Center,
                             ) { Box(GlanceModifier.fillMaxSize().cornerRadius(11.dp).background(colors.background)) {} }
                             Spacer(GlanceModifier.width(10.dp))
                             Column(GlanceModifier.defaultWeight().clickable(openRoute(context, "tasks"))) {
-                                Text(t.title, style = WidgetKit.style(colors.text, ts.sp, FontWeight.Medium), maxLines = 2)
+                                Text(t.title.ifBlank { context.getString(R.string.no_title) }, style = WidgetKit.style(colors.text, ts.sp, FontWeight.Medium), maxLines = 2)
                                 if (overdue) Text(context.getString(R.string.tasks_overdue), style = WidgetKit.style(colors.alert, (ts - 2).sp))
                             }
                         }
@@ -152,13 +177,14 @@ class CountdownWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val now = LocalDateTime.now()
-        val list = withContext(Dispatchers.IO) {
-            val all = Wiring.store(context).countdowns.also { it.reload() }.all.value
-            all.filter { it.showOnWidget }.map { it to Countdowns.remaining(it, now) }.filter { !it.second.past }.sortedBy { Countdowns.next(it.first, now) }
-        }
-        val colors = WidgetKit.colors(context)
-        provideContent {
+        provideLive({
+            val now = LocalDateTime.now()
+            val list = withContext(Dispatchers.IO) {
+                val all = Wiring.store(context).countdowns.also { it.reload() }.all.value
+                all.filter { it.showOnWidget }.map { it to Countdowns.remaining(it, now) }.filter { !it.second.past }.sortedBy { Countdowns.next(it.first, now) }
+            }
+            list to WidgetKit.colors(context)
+        }) { (list, colors) ->
             val ts = colors.textSize
             val big = LocalSize.current.height > 160.dp
             // One cell tall leaves about 60 dp: less padding, and the title on one line.
@@ -199,15 +225,22 @@ class CountdownWidgetReceiver : GlanceAppWidgetReceiver() {
 class HabitsWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
+    private class Data(val today: LocalDate, val list: List<com.wasimaster.wmcalendar.engine.Habit>, val log: Map<Long, Map<LocalDate, Int>>, val colors: WidgetColors)
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val today = LocalDate.now()
-        val store = Wiring.store(context).habits
-        val (list, log) = withContext(Dispatchers.IO) {
-            store.reload()
-            store.habits.value.filter { !it.archived && Habits.isDue(it, today) } to store.log.value
-        }
-        val colors = WidgetKit.colors(context)
-        provideContent {
+        provideLive({
+            val today = LocalDate.now()
+            val store = Wiring.store(context).habits
+            val (list, log) = withContext(Dispatchers.IO) {
+                store.reload()
+                store.habits.value.filter { !it.archived && Habits.isDue(it, today) } to store.log.value
+            }
+            Data(today, list, log, WidgetKit.colors(context))
+        }) { data ->
+            val today = data.today
+            val list = data.list
+            val log = data.log
+            val colors = data.colors
             val ts = colors.textSize
             Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp).padding(14.dp)) {
                 Text(context.getString(R.string.habits_title), GlanceModifier.clickable(openRoute(context, "habits")), style = WidgetKit.style(colors.text, (ts + 3).sp, FontWeight.Bold))

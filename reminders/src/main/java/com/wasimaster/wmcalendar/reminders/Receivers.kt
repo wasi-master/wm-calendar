@@ -20,6 +20,19 @@ class ReminderReceiver : BroadcastReceiver() {
         thread(name = "reminder") {
             try {
                 handle(app, intent)
+            } catch (_: Throwable) {
+                // Uncaught on this thread it would end the process, and the reminder with it:
+                // a store that cannot be opened still rings, from what the alarm carried, unless
+                // it already rang before the failure.
+                if (intent.action == Reminders.ACTION_FIRE) intent.getStringExtra(Reminders.EXTRA_KEY)?.let { key ->
+                    runCatching {
+                        val shown = app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == Reminders.requestCode(key) }
+                        if (!shown) {
+                            Reminders.ensureChannels(app)
+                            Notifier.show(app, null, key, intent.getStringExtra(Reminders.EXTRA_TITLE))
+                        }
+                    }
+                }
             } finally {
                 pending.finish()
             }
@@ -101,8 +114,10 @@ class RearmReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         thread(name = "rearm") {
             try {
-                Reminders.rearm(app, intent.action?.substringAfterLast('.') ?: "broadcast")
-                if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Reminders.scheduleAudit(app)
+                // A failure here (a store that cannot be opened yet) must not end the process at
+                // boot; the hourly audit and the app's start re-arm again.
+                runCatching { Reminders.rearm(app, intent.action?.substringAfterLast('.') ?: "broadcast") }
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) runCatching { Reminders.scheduleAudit(app) }
             } finally {
                 pending.finish()
             }

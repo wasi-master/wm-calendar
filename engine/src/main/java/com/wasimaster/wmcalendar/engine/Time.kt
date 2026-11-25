@@ -38,10 +38,14 @@ sealed interface TimeSpec : Comparable<TimeSpec> {
         is AllDay -> date.atStartOfDay(viewZone).toInstant()
     }
 
-    /** The wall time this falls on in [viewZone]. */
+    /**
+     * The wall time this falls on in [viewZone]: the wall time of [instant]. A time the clocks
+     * skip (02:30 on a spring-forward night) is shown where it happens, 03:30, not at a time that
+     * does not exist there; a whole day stays at its midnight.
+     */
     fun localIn(viewZone: ZoneId): LocalDateTime = when (this) {
-        is Zoned -> if (zone == viewZone) local else ZonedDateTime.of(local, zone).withZoneSameInstant(viewZone).toLocalDateTime()
-        is Floating -> local
+        is Zoned -> ZonedDateTime.of(local, zone).withZoneSameInstant(viewZone).toLocalDateTime()
+        is Floating -> ZonedDateTime.of(local, viewZone).toLocalDateTime()
         is AllDay -> local
     }
 

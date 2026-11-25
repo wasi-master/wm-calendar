@@ -3,8 +3,10 @@
     <application>
         <!-- Rings one reminder, and handles its Snooze and Dismiss. -->
         <receiver android:name=".ReminderReceiver" android:exported="false" android:directBootAware="true" />
-        <!-- Everything that clears or shifts alarms: a reboot (before and after unlock), an update, a clock or zone change. -->
-        <receiver android:name=".RearmReceiver" android:exported="true" android:directBootAware="true">
+        <!-- Everything that clears or shifts alarms: a reboot (before and after unlock), an update, a clock or zone change.
+             All are sent by the system, which reaches a receiver that is not exported (as WorkManager's own
+             RescheduleReceiver does); exported, any app could make it re-plan every reminder as often as it liked. -->
+        <receiver android:name=".RearmReceiver" android:exported="false" android:directBootAware="true">
             <intent-filter>
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

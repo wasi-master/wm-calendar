@@ -95,11 +95,14 @@ object Plans {
         val store = Wiring.store(context)
         val item = store.itemNow(a.itemId) ?: return NoteExtras()
         val zone = ZoneId.systemDefault()
+        // The day the occurrence is on here. Its occurrence time is the series' own wall time,
+        // which for one moved to another day, or kept in another zone, names a different day.
+        val onDay = DayRange.of(a.start.atZone(zone).toLocalDate())
         val lines = ArrayList<String>()
         val actions = ArrayList<Pair<String, PendingIntent>>()
         val code = (a.key.hashCode() and 0x0fffffff) * 8
         if (a.key.startsWith(LEAVE)) {
-            val dayList = store.queryInstances(DayRange.of(a.occurrence.toLocalDate()), zone)
+            val dayList = store.queryInstances(onDay, zone)
             dayList.firstOrNull { it.masterId == a.masterId && it.key.occurrence == a.occurrence }?.let { target ->
                 trip(context, dayList, target)?.let { (prev, d, _) ->
                     val modeWord = context.getString(when (mode(context)) { Travel.Mode.WALK -> R.string.c_walk; Travel.Mode.BIKE -> R.string.c_bike; Travel.Mode.TRANSIT -> R.string.c_transit; Travel.Mode.CAR -> R.string.c_car }).lowercase()
@@ -109,7 +112,7 @@ object Plans {
             }
         }
         if (p[S.venueWeather] && !a.allDay) {
-            val wanted = store.queryInstances(DayRange.of(a.occurrence.toLocalDate()), zone).firstOrNull { it.masterId == a.masterId && it.key.occurrence == a.occurrence }
+            val wanted = store.queryInstances(onDay, zone).firstOrNull { it.masterId == a.masterId && it.key.occurrence == a.occurrence }
             wanted?.let { Ahead.forecast(context, it) }?.let { (wcode, temp, rain) ->
                 val icon = DayWeather(a.occurrence.toLocalDate(), wcode, temp, temp, rain).icon
                 lines += context.getString(R.string.venue_weather_line, icon, Weather.temp(temp, p[S.weatherUnit] == "F"), a.start.atZone(zone).toLocalTime().format(timeFmt)) +
@@ -132,7 +135,7 @@ object Plans {
             val m = p[S.lateMinutes]
             val late = Intent(context, LateActivity::class.java)
                 .putExtra(LateActivity.EXTRA_MASTER, a.masterId).putExtra(LateActivity.EXTRA_OCCURRENCE, a.occurrence.toString())
-                .putExtra(LateActivity.EXTRA_MINUTES, m).putExtra(LateActivity.EXTRA_NOTE, a.key)
+                .putExtra(LateActivity.EXTRA_MINUTES, m).putExtra(LateActivity.EXTRA_NOTE, a.key).putExtra(LateActivity.EXTRA_START, a.start.toEpochMilli())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             // Late comes second: the way into the meeting is what most people reach for first.
             actions.add(minOf(1, actions.size), context.getString(R.string.late_action, m) to

@@ -32,25 +32,28 @@ class FastText {
     /** Line height for text of [sizePx], so callers can centre it. */
     fun height(sizePx: Float, weight: Int = 500): Float = pen(sizePx, weight).height
 
-    /** Draws [text] with its top at [top], from [left], cut at [right], or ending in an ellipsis there when [ellipsize]. */
-    fun DrawScope.draw(text: String, left: Float, top: Float, right: Float, sizePx: Float, color: Color, weight: Int = 500, strike: Boolean = false, alpha: Float = 1f, ellipsize: Boolean = false) {
+    /**
+     * Draws [text] with its top at [top], from [left], cut at [right], or ending in an ellipsis there when [ellipsize].
+     * With [alignEnd] the line stands against [right] instead, as text does in a right-to-left layout, and is cut at [left].
+     */
+    fun DrawScope.draw(text: String, left: Float, top: Float, right: Float, sizePx: Float, color: Color, weight: Int = 500, strike: Boolean = false, alpha: Float = 1f, ellipsize: Boolean = false, alignEnd: Boolean = false) {
         if (right <= left || text.isEmpty()) return
         val pen = pen(sizePx, weight)
         val p = pen.paint
         p.color = color.copy(alpha = color.alpha * alpha).toArgb()
         p.isStrikeThruText = strike
-        if (ellipsize) {
-            val room = right - left
+        val room = right - left
+        val shown = if (!ellipsize) text else {
             val all = p.breakText(text, true, room, null)
-            val shown = if (all >= text.length) text else {
-                val n = p.breakText(text, true, room - p.measureText(ELLIPSIS), null)
+            if (all >= text.length) text else {
+                val n = p.breakText(text, true, (room - p.measureText(ELLIPSIS)).coerceAtLeast(0f), null)
                 text.substring(0, n).trimEnd() + ELLIPSIS
             }
-            drawContext.canvas.nativeCanvas.drawText(shown, left, top - pen.ascent, p)
-            return
         }
+        val x = if (alignEnd) right - p.measureText(shown) else left
+        // Clipped either way: an ellipsis wider than a very narrow room must not spill past it.
         clipRect(left, top - 2f, right, top + pen.height + 2f) {
-            drawContext.canvas.nativeCanvas.drawText(text, left, top - pen.ascent, p)
+            drawContext.canvas.nativeCanvas.drawText(shown, x, top - pen.ascent, p)
         }
     }
 
@@ -76,12 +79,14 @@ fun rememberAccessibilityOn(): Boolean {
     return on.value
 }
 
-private val lastingMeasurers = HashMap<List<Any>, androidx.compose.ui.text.TextMeasurer>()
+private val lastingMeasurers = HashMap<List<Any>, Pair<androidx.compose.ui.text.font.FontFamily.Resolver, androidx.compose.ui.text.TextMeasurer>>()
 
 /**
  * A text measurer that outlives the view using it: a view built again on a switch finds every day
  * number and label it laid out before still laid out, so its first frame draws instead of measuring.
- * One per [name], density and font setup, kept for the life of the process.
+ * One per [name], density and layout direction, kept for the life of the process. Each window has a
+ * font resolver of its own, so a window built again (a rotation) replaces the measurer rather than
+ * adding one: kept by resolver, every turn of the phone would leave a full cache of layouts behind.
  */
 @androidx.compose.runtime.Composable
 fun rememberLastingMeasurer(name: String, cacheSize: Int): androidx.compose.ui.text.TextMeasurer {
@@ -90,9 +95,9 @@ fun rememberLastingMeasurer(name: String, cacheSize: Int): androidx.compose.ui.t
     val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
     return androidx.compose.runtime.remember(name, resolver, density, dir) {
         synchronized(lastingMeasurers) {
-            lastingMeasurers.getOrPut(listOf(name, resolver, density.density, density.fontScale, dir)) {
-                androidx.compose.ui.text.TextMeasurer(resolver, density, dir, cacheSize)
-            }
+            val key = listOf(name, density.density, density.fontScale, dir)
+            lastingMeasurers[key]?.takeIf { it.first === resolver }?.second
+                ?: androidx.compose.ui.text.TextMeasurer(resolver, density, dir, cacheSize).also { lastingMeasurers[key] = resolver to it }
         }
     }
 }

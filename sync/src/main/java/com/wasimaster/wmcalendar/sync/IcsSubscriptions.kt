@@ -63,23 +63,23 @@ object IcsSubscriptions {
     /** Fetches [input] once and reads it, for the subscribe screen. */
     fun probe(http: Http, input: String, zone: ZoneId): Probe {
         val url = normalise(input)
-        val res = fetch(http, url, emptyMap(), input.trim().startsWith("webcal://", true))
+        val res = fetch(http, url, emptyMap())
         val body = res.body ?: throw SyncProblem("The server sent nothing", SyncProblem.Kind.SERVER)
-        return Probe(res.finalUrl, read(body, res, zone), res.header("ETag"), res.header("Last-Modified"))
+        // A file cut off part way is not marked as read, so the next refresh fetches it whole.
+        val whole = whole(body)
+        return Probe(res.finalUrl, read(body, res, zone), res.header("ETag")?.takeIf { whole }, res.header("Last-Modified")?.takeIf { whole })
     }
 
-    private fun fetch(http: Http, url: String, headers: Map<String, String>, wasWebcal: Boolean): HttpResponse {
+    /** Whether the file ends as a whole calendar does, with END:VCALENDAR (in UTF-16 too). */
+    private fun whole(body: ByteArray) =
+        String(body.copyOfRange(maxOf(0, body.size - 64), body.size), Charsets.ISO_8859_1).replace("\u0000", "").trimEnd().endsWith("END:VCALENDAR", ignoreCase = true)
+
+    private fun fetch(http: Http, url: String, headers: Map<String, String>): HttpResponse {
+        // webcal:// is read as https only: the app may not fetch plain http, so trying it would only hide the real error.
         val res = try {
             http.get(url, headers)
         } catch (e: IOException) {
-            // webcal:// says nothing about TLS; some servers only speak plain http.
-            if (wasWebcal && url.startsWith("https://")) {
-                try {
-                    http.get("http://" + url.removePrefix("https://"), headers)
-                } catch (_: IOException) {
-                    throw SyncProblem(e.message ?: "No connection", SyncProblem.Kind.NETWORK)
-                }
-            } else throw SyncProblem(e.message ?: "No connection", SyncProblem.Kind.NETWORK)
+            throw SyncProblem(e.message ?: "No connection", SyncProblem.Kind.NETWORK)
         }
         when (res.code) {
             in 200..299, 304 -> return res
@@ -92,7 +92,9 @@ object IcsSubscriptions {
     private fun read(body: ByteArray, res: HttpResponse, zone: ZoneId): IcsCalendar {
         val charset = res.header("Content-Type")?.let { Regex("charset=([^;]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.trim() }
             ?.let { runCatching { Charset.forName(it) }.getOrNull() } ?: Charsets.UTF_8
-        val text = String(body, charset)
+        // Folds joined in the bytes, before decoding: a long line folded inside a multibyte character keeps it.
+        val wide = charset.name().uppercase().let { it.startsWith("UTF-16") || it.startsWith("UTF-32") }
+        val text = String(if (wide) body else com.wasimaster.wmcalendar.engine.ics.ContentLines.unfoldBytes(body), charset)
         if (!text.contains("BEGIN:VCALENDAR", ignoreCase = true) && !text.contains("BEGIN:VEVENT", ignoreCase = true)) {
             throw SyncProblem(
                 if (text.trimStart().startsWith("<")) "This address opens a web page, not a calendar file. Look for an iCal or .ics link." else "This is not a calendar file",
@@ -145,17 +147,22 @@ object IcsSubscriptions {
             extra[ETAG]?.let { put("If-None-Match", it) }
             extra[LAST_MODIFIED]?.let { put("If-Modified-Since", it) }
         }
-        val res = fetch(http, account.baseUrl, headers, false)
+        val res = fetch(http, account.baseUrl, headers)
         if (res.code == 304) return RefreshOutcome(unchanged = true)
-        val cal = read(res.body ?: ByteArray(0), res, zone)
+        val body = res.body ?: ByteArray(0)
+        val cal = read(body, res, zone)
         val before = store.seriesCount(coll.id)
         val now = cal.series.size
+        // A file cut off part way (the connection dropped) comes with the whole file's ETag: kept, every refresh after
+        // would get 304 and it would stay cut. With a copy here it is refused; without one it is used but not marked as read.
+        val whole = whole(body)
+        if (!whole && before > 0) throw SyncProblem("The file came only in part; the copy here is kept", SyncProblem.Kind.SERVER)
         if (!acceptShrink && before >= 10 && now < before / 2) {
             store.accountStore.setExtra(account.id, mapOf(HELD to now.toString()))
             throw SyncProblem("The file now has $now events instead of $before. The old copy is kept until you choose.", SyncProblem.Kind.SHRANK)
         }
         val r = store.replaceContents(coll.id, cal.series, "Refresh “${coll.title}”")
-        store.accountStore.setExtra(account.id, mapOf(ETAG to res.header("ETag"), LAST_MODIFIED to res.header("Last-Modified"), HELD to null, COUNT to now.toString()))
+        store.accountStore.setExtra(account.id, mapOf(ETAG to res.header("ETag")?.takeIf { whole }, LAST_MODIFIED to res.header("Last-Modified")?.takeIf { whole }, HELD to null, COUNT to now.toString()))
         return RefreshOutcome(added = r.added, updated = r.updated, removed = r.removed)
     }
 

@@ -9,6 +9,21 @@ import java.net.URLDecoder
  * one of them is shown and rings, the others are kept as shadows.
  */
 object CollectionKeys {
+    /**
+     * Prefixes of the extra keys that tie one item to one object at its source: its Google or
+     * Outlook event id, CalDAV href and ETag, phone row, tasks-provider row.
+     */
+    val SOURCE_BOUND = listOf("dav:", "device:", "google:", "graph:", "tp:")
+
+    fun isSourceBound(key: String): Boolean = SOURCE_BOUND.any { key.startsWith(it) }
+
+    /**
+     * [extra] without the keys naming an object at the source: for an item made from another
+     * (a new changed occurrence, a series split off), which has no object there yet. Kept, the
+     * next push would write it over the one it was made from, the whole series on Google or Outlook.
+     */
+    fun unbound(extra: Map<String, String>): Map<String, String> = extra.filterKeys { !isSourceBound(it) }
+
     /** A Google calendar by its id ("someone@gmail.com", "…@group.calendar.google.com"). */
     fun google(id: String): String = "google:" + id.trim().lowercase()
 

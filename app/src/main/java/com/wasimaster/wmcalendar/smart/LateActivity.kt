@@ -9,12 +9,14 @@ import androidx.core.app.NotificationManagerCompat
 import com.wasimaster.wmcalendar.R
 import com.wasimaster.wmcalendar.Wiring
 import com.wasimaster.wmcalendar.engine.DayRange
+import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.engine.Invites
 import com.wasimaster.wmcalendar.engine.Ripple
 import com.wasimaster.wmcalendar.reminders.Reminders
 import com.wasimaster.wmcalendar.settings.S
 import kotlinx.coroutines.runBlocking
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -30,6 +32,8 @@ class LateActivity : Activity() {
         const val EXTRA_OCCURRENCE = "occurrence"
         const val EXTRA_MINUTES = "minutes"
         const val EXTRA_NOTE = "note"
+        /** The occurrence's start, epoch milliseconds: what day it is on here. */
+        const val EXTRA_START = "start"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,8 +46,17 @@ class LateActivity : Activity() {
         val store = Wiring.store(this)
         val p = Wiring.prefs(this)
         val zone = ZoneId.systemDefault()
-        val day = store.queryInstances(DayRange.of(occurrence.toLocalDate()), zone)
-        val target = day.firstOrNull { it.masterId == masterId && it.key.occurrence == occurrence }
+        // The occurrence time is the series' own wall time: one moved to another day, or kept in
+        // another zone, is on a different day here. Its start says which; the occurrence's own
+        // date is the fallback, for a reminder posted before the start was passed along.
+        val start = intent.getLongExtra(EXTRA_START, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        var day = emptyList<Instance>()
+        var target: Instance? = null
+        for (d in listOfNotNull(start, occurrence.toLocalDate()).distinct()) {
+            day = store.queryInstances(DayRange.of(d), zone)
+            target = day.firstOrNull { it.masterId == masterId && it.key.occurrence == occurrence }
+            if (target != null) break
+        }
         val mine = store.senderPolicy.mine
         if (target != null) {
             val chain = Ripple.chain(day, target, Duration.ofMinutes(p[S.rippleGap].toLong())) { Ripple.ownAndWritable(it, mine) }

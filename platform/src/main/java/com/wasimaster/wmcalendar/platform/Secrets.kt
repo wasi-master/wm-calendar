@@ -30,12 +30,39 @@ object Secrets {
 
     private fun prefs(context: Context) = context.getSharedPreferences("secrets", Context.MODE_PRIVATE)
 
+    /** Drops a key the key store holds but can no longer use. */
+    @Synchronized
+    private fun dropKey() {
+        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
+    }
+
+    private fun seal(value: String): ByteArray {
+        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        return c.iv + c.doFinal(value.toByteArray())
+    }
+
+    /**
+     * Seals and keeps [value] under [name], or forgets it when null. Throws when the key store
+     * cannot seal it; the value kept before is forgotten then, so a changed password that could
+     * not be saved is not quietly replaced by the old one.
+     */
     fun put(context: Context, name: String, value: String?) {
         if (value == null) {
             prefs(context).edit().remove(name).apply(); return
         }
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val out = c.iv + c.doFinal(value.toByteArray())
+        val out = try {
+            try {
+                seal(value)
+            } catch (e: java.security.InvalidKeyException) {
+                // The key is there but unusable (the key store was reset under it): what it sealed
+                // cannot be opened either way, so a new key seals this.
+                dropKey()
+                seal(value)
+            }
+        } catch (t: Exception) {
+            prefs(context).edit().remove(name).apply()
+            throw t
+        }
         prefs(context).edit().putString(name, Base64.encodeToString(out, Base64.NO_WRAP)).apply()
     }
 

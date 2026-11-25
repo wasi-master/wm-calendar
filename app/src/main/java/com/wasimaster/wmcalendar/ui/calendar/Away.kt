@@ -160,11 +160,13 @@ fun LookBackBar(moments: List<CalendarStore.Moment>, index: Int, onIndex: (Int) 
             )
             if (count > 0) Slider(
                 value = (count - 1 - index.coerceAtMost(count)).toFloat().let { if (index >= count) count.toFloat() else it },
-                onValueChange = { v -> val pos = v.toInt(); onIndex(if (pos >= count) count else count - 1 - pos) },
+                // Rounded: a snapped step can arrive as 2.9999, which toInt() would put one change back.
+                onValueChange = { v -> val pos = kotlin.math.round(v).toInt(); onIndex(if (pos >= count) count else count - 1 - pos) },
                 valueRange = 0f..count.toFloat(), steps = (count - 1).coerceAtLeast(0),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = index < count - 1, onClick = { onIndex(index + 1) }) { Text(stringResource(R.string.past_older)) }
+                // From "now" (past the end) the next older is the newest change, index 0.
+                TextButton(enabled = index < count - 1 || (count > 0 && index >= count), onClick = { onIndex(if (index >= count) 0 else index + 1) }) { Text(stringResource(R.string.past_older)) }
                 TextButton(enabled = index in 0 until count, onClick = { onIndex(if (index == 0) count else index - 1) }) { Text(stringResource(R.string.past_newer)) }
                 Text("", Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text(stringResource(R.string.past_close)) }

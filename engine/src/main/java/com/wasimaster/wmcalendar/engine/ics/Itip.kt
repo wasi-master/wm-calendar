@@ -62,13 +62,27 @@ object Itip {
         val one = incoming.master
         return when (message.method) {
             ItipMethod.PUBLISH, ItipMethod.REQUEST, ItipMethod.ADD -> request(incoming, existing)
-            ItipMethod.CANCEL -> ItipOutcome.Cancel(one.uid, if (one.recurrenceId != null) message.series.mapNotNull { it.master.recurrenceId?.let { r -> inSeries(existing, r) } } else emptyList())
+            // A cancel or an answer to an older version than the calendar holds (SEQUENCE lower) is out of date.
+            ItipMethod.CANCEL -> if (stale(one, existing)) ItipOutcome.Current
+            else ItipOutcome.Cancel(one.uid, if (one.recurrenceId != null) message.series.mapNotNull { it.master.recurrenceId?.let { r -> inSeries(existing, r) } } else emptyList())
             ItipMethod.REPLY -> {
                 val who = one.attendees.firstOrNull() ?: return ItipOutcome.Unsupported("REPLY")
+                if (stale(one, existing)) return ItipOutcome.Current
                 ItipOutcome.Reply(one.uid, one.recurrenceId?.let { inSeries(existing, it) }, Invites.norm(who.email), who.partstat)
             }
             else -> ItipOutcome.Unsupported(message.method.name)
         }
+    }
+
+    /**
+     * Whether [one] has a lower SEQUENCE than the copy of it in [existing]: the series', or for one
+     * occurrence that occurrence's own copy (an occurrence never changed has no number of its own).
+     */
+    private fun stale(one: Item, existing: IcsSeries?): Boolean {
+        existing ?: return false
+        val m = existing.master
+        val mine = one.recurrenceId?.let { r -> existing.overrides.firstOrNull { o -> o.recurrenceId?.let { Expansion.wallInSeries(m, it) } == Expansion.wallInSeries(m, r) } ?: return false } ?: m
+        return one.sequence < mine.sequence
     }
 
     /**
@@ -108,7 +122,7 @@ object Itip {
         val merged = keepPersonal(one, existing.master)
         val changes = changes(existing.master, merged)
         if (changes.isEmpty() && one.sequence == existing.master.sequence && incoming.overrides.size == existing.overrides.size) return ItipOutcome.Current
-        return ItipOutcome.Update(IcsSeries(merged, incoming.overrides.map { keepPersonal(it, existing.overrides.firstOrNull { o -> o.recurrenceId?.local == it.recurrenceId?.local } ?: existing.master) }), changes)
+        return ItipOutcome.Update(IcsSeries(merged, incoming.overrides.map { keepPersonal(it, existing.overrides.firstOrNull { o -> o.recurrenceId?.let { r -> Expansion.wallInSeries(existing.master, r) } == it.recurrenceId?.let { r -> Expansion.wallInSeries(existing.master, r) } } ?: existing.master) }), changes)
     }
 
     /** The organiser's copy, with what the person set for themselves kept: reminders, colour, icon, ids. */
@@ -146,6 +160,8 @@ object Itip {
             collectionId = 0, uid = uid, title = item.title, start = item.start, end = item.end,
             recurrenceId = item.recurrenceId, organizer = item.organizer, sequence = item.sequence,
             attendees = listOf(Attendee(me.email, me.name, answer)),
+            // The organiser's line as the invitation wrote it, CN and all.
+            extra = item.extra.filterKeys { it.startsWith(IcsCodec.EXTRA_ORGANIZER) },
         )
         return IcsCodec.encode(listOf(IcsSeries(one)), now = now, method = "REPLY")
     }

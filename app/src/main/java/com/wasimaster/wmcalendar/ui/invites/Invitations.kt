@@ -34,6 +34,7 @@ import androidx.core.content.FileProvider
 import com.wasimaster.wmcalendar.R
 import com.wasimaster.wmcalendar.data.CalendarStore
 import com.wasimaster.wmcalendar.engine.Attendee
+import com.wasimaster.wmcalendar.engine.Expansion
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.engine.Invites
 import com.wasimaster.wmcalendar.engine.Item
@@ -79,7 +80,8 @@ object InviteSetup {
     }
 
     fun block(p: PrefStore, sender: String) {
-        val s = sender.trim().lowercase()
+        // As the policy compares it: "mailto:" kept on would never match, nor take the sender off the trusted list.
+        val s = Invites.norm(sender)
         p[S.blockedSenders] = SenderPolicy.write(SenderPolicy.read(p[S.blockedSenders]) + s)
         p[S.trustedSenders] = SenderPolicy.write(SenderPolicy.read(p[S.trustedSenders]) - s)
     }
@@ -361,9 +363,16 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
                 TextButton(modifier = Modifier.padding(16.dp), onClick = {
                     val (_, s) = found ?: return@TextButton
                     scope.launch {
-                        val token = if (outcome.occurrences.isEmpty()) host.store.delete(s.master.id, s.master.start.local, com.wasimaster.wmcalendar.engine.EditScope.ALL, "you")
-                        else outcome.occurrences.map { host.store.delete(s.master.id, it.local, com.wasimaster.wmcalendar.engine.EditScope.THIS, "you") }.last()
-                        host.offerUndo(token)
+                        if (outcome.occurrences.isEmpty()) {
+                            host.offerUndo(host.store.delete(s.master.id, s.master.start.local, com.wasimaster.wmcalendar.engine.EditScope.ALL, "you"))
+                        } else {
+                            // Each occurrence in the series' own clock, whatever zone the organiser wrote it in.
+                            val tokens = outcome.occurrences.map { Expansion.wallInSeries(s.master, it) }.distinct()
+                                .map { host.store.delete(s.master.id, it, com.wasimaster.wmcalendar.engine.EditScope.THIS, "you") }
+                            // One Undo brings every one of them back, the latest change first.
+                            if (tokens.size == 1) host.offerUndo(tokens.single())
+                            else host.sayUndo(tokens.last().label) { host.scope.launch { tokens.asReversed().forEach { host.store.undo(it) } } }
+                        }
                         onDone()
                     }
                 }) { Text(stringResource(R.string.invite_remove)) }
@@ -373,8 +382,10 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
             item("reply") {
                 TextButton(modifier = Modifier.padding(16.dp), onClick = {
                     val (_, s) = found ?: return@TextButton
-                    val rid = outcome.occurrence?.local
-                    val items = if (rid == null) listOf(s.master) + s.overrides else s.overrides.filter { it.recurrenceId?.local == rid }.ifEmpty { listOf(s.master) }
+                    // RFC 5545 names an occurrence by its moment, not its wall time: an id written in the
+                    // organiser's zone or in UTC is matched in the series' own clock (by date for whole days).
+                    val rid = outcome.occurrence?.let { Expansion.wallInSeries(s.master, it) }
+                    val items = if (rid == null) listOf(s.master) + s.overrides else s.overrides.filter { o -> o.recurrenceId?.let { Expansion.wallInSeries(s.master, it) } == rid }.ifEmpty { listOf(s.master) }
                     scope.launch {
                         host.offerUndo(host.store.putAll(items.map { Itip.applyReply(it, outcome.email, outcome.answer) }, context.getString(R.string.invite_reply_applied, outcome.email)))
                         onDone()

@@ -6,6 +6,8 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import com.wasimaster.wmcalendar.engine.DayRange
 import java.time.DayOfWeek
@@ -27,10 +29,13 @@ enum class DaySnap { DAY, PAGE, WEEK, FREE }
  * moving between them is a morph and never a jump.
  */
 @Stable
-class TimeGridState(anchor: LocalDate, days: Int, hourHeightDp: Float, val scrollToHour: Float = 8f) {
+class TimeGridState private constructor(at: Float, days: Float, hourHeightDp: Float, val scrollToHour: Float) {
+    constructor(anchor: LocalDate, days: Int, hourHeightDp: Float, scrollToHour: Float = 8f) :
+        this(anchor.toEpochDay().toFloat(), days.toFloat(), hourHeightDp, scrollToHour)
+
     /** The left edge, as an epoch day. */
-    val position = Animatable(anchor.toEpochDay().toFloat())
-    val daysVisible = Animatable(days.toFloat())
+    val position = Animatable(at)
+    val daysVisible = Animatable(days)
     var hourHeightDp by mutableFloatStateOf(hourHeightDp)
     /** Vertical scroll in px; set to [scrollToHour] on first layout. */
     var scrollY by mutableFloatStateOf(-1f)
@@ -95,5 +100,16 @@ class TimeGridState(anchor: LocalDate, days: Int, hourHeightDp: Float, val scrol
             launch { daysVisible.animateTo(days.toFloat(), spec) }
             launch { position.animateTo(start.toEpochDay().toFloat(), spec) }
         }
+    }
+
+    companion object {
+        /**
+         * Where the grid stands, how many days, the hour height a pinch left and the scroll, kept
+         * across a rotation or a trip to the editor: coming back must not jump to another week or zoom.
+         */
+        val Saver: Saver<TimeGridState, Any> = listSaver(
+            save = { listOf(it.position.targetValue, it.daysVisible.targetValue, it.hourHeightDp, it.scrollToHour, it.scrollY) },
+            restore = { v -> TimeGridState(v[0], v[1], v[2], v[3]).also { it.scrollY = v[4] } },
+        )
     }
 }

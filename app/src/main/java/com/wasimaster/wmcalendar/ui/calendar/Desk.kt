@@ -180,10 +180,12 @@ fun CommandPalette(commands: (String) -> List<Command>, onDismiss: () -> Unit) {
     if (at >= list.size) at = (list.size - 1).coerceAtLeast(0)
     val focus = remember { FocusRequester() }
     val listState = rememberLazyListState()
-    LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(at) { if (list.isNotEmpty()) listState.animateScrollToItem(at) }
     fun run(i: Int) { list.getOrNull(i)?.let { onDismiss(); it.run() } }
     Dialog(onDismissRequest = onDismiss) {
+        // Asked from inside the dialog's own window, once its field is there: from outside it can
+        // run first and throw "FocusRequester is not initialized".
+        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = 560.dp)) {
             Column(Modifier.padding(12.dp)) {
                 OutlinedTextField(
@@ -191,7 +193,7 @@ fun CommandPalette(commands: (String) -> List<Command>, onDismiss: () -> Unit) {
                     Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (e.key) {
-                            Key.DirectionDown -> { at = (at + 1).coerceAtMost(list.size - 1); true }
+                            Key.DirectionDown -> { at = (at + 1).coerceAtMost(list.size - 1).coerceAtLeast(0); true }
                             Key.DirectionUp -> { at = (at - 1).coerceAtLeast(0); true }
                             Key.Escape -> { onDismiss(); true }
                             else -> false
@@ -244,12 +246,13 @@ fun KeysScreen(onBack: () -> Unit) {
     editing?.let { a ->
         var got by remember(a) { mutableStateOf<Combo?>(null) }
         val focus = remember { FocusRequester() }
-        LaunchedEffect(a) { focus.requestFocus() }
         val clash = got?.let { g -> now.entries.firstOrNull { it.value == g && it.key != a }?.key }
         AlertDialog(
             onDismissRequest = { editing = null },
             title = { Text(stringResource(a.label)) },
             text = {
+                // Inside the dialog's window, where the box is: asked from outside it can come first and throw.
+                LaunchedEffect(a) { runCatching { focus.requestFocus() } }
                 Box(Modifier.fillMaxWidth().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
                     if (e.type == KeyEventType.KeyDown && !Combo.isModifier(e)) { got = Combo.of(e); true } else false
                 }) {

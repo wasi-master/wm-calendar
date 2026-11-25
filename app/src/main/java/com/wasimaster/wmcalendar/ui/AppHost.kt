@@ -50,6 +50,8 @@ class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefSto
 
     /** Shows what was done with an Undo button; the store can take any change back. */
     fun offerUndo(token: UndoToken) {
+        // Group 0 is the store's "nothing was changed" (an event gone by the time it was edited): no Undo to offer.
+        if (token.group <= 0L) return
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
             val seconds = prefs[S.undoSeconds]
@@ -57,8 +59,21 @@ class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefSto
                 snackbar.showSnackbar(token.label, context.getString(R.string.undo), withDismissAction = true, duration = SnackbarDuration.Indefinite)
             }
             if (result == null) snackbar.currentSnackbarData?.dismiss()
-            if (result == SnackbarResult.ActionPerformed) store.undo(token)
+            if (result == SnackbarResult.ActionPerformed) attempt { store.undo(token) }
         }
+    }
+
+    /**
+     * Runs a store call from a button, saying what went wrong instead of letting it end the app:
+     * these coroutines have no handler, so a refused change (a read-only calendar, a full disk) would crash.
+     */
+    private suspend fun <T> attempt(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        say(e.message ?: e.javaClass.simpleName)
+        null
     }
 
     /** Shows [text] with an Undo that runs [undo]; for what the journal does not hold (habits, countdowns). */
@@ -81,7 +96,7 @@ class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefSto
                 snackbar.showSnackbar(text, action, withDismissAction = true, duration = SnackbarDuration.Indefinite)
             }
             if (result == null) snackbar.currentSnackbarData?.dismiss()
-            if (result == SnackbarResult.ActionPerformed) run()?.let { offerUndo(it) }
+            if (result == SnackbarResult.ActionPerformed) attempt { run() }?.let { offerUndo(it) }
         }
     }
 
@@ -94,7 +109,7 @@ class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefSto
 
     /** Runs a change and offers to take it back. */
     fun change(block: suspend () -> UndoToken) {
-        scope.launch { offerUndo(block()) }
+        scope.launch { attempt(block)?.let { offerUndo(it) } }
     }
 }
 

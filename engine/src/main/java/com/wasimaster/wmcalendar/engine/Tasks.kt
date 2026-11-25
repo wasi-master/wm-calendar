@@ -19,9 +19,16 @@ object Tasks {
 
     fun hasDate(task: Item): Boolean = whenOf(task) != null
 
-    fun group(task: Item, today: LocalDate): Group {
+    /**
+     * The day a task is for, on the person's clock in [zone]: a task due at 09:00 in New York is
+     * on the next day in Dhaka. A whole-day or floating one is on its own date anywhere.
+     */
+    fun dayOf(task: Item, zone: ZoneId): LocalDate? = whenOf(task)?.localIn(zone)?.toLocalDate()
+
+    /** Where [task] sits in the list on [today], the person being in [zone]. */
+    fun group(task: Item, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Group {
         if (task.isDone) return Group.DONE
-        val day = whenOf(task)?.date ?: return Group.SOMEDAY
+        val day = dayOf(task, zone) ?: return Group.SOMEDAY
         return when {
             day.isBefore(today) -> Group.OVERDUE
             day == today -> Group.TODAY
@@ -33,7 +40,8 @@ object Tasks {
 
     /** High first (1), then by when, then by title; no priority (0) sorts with the lowest. */
     val order: Comparator<Item> = compareBy<Item> { if (it.priority == 0) 10 else it.priority }
-        .thenBy(nullsLast()) { whenOf(it)?.local }
+        // On one clock: two tasks due in different zones go by which comes first.
+        .thenBy(nullsLast()) { whenOf(it)?.localIn(ZoneId.systemDefault()) }
         .thenBy { it.title.lowercase() }
 
     /**

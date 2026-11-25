@@ -210,7 +210,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val style = Looks.grid(context, p)
     val nDays = p[S.nDays]
-    val gridState = remember {
+    // Saved: back from the editor or settings, or turned on its side, the grid stays on the days, zoom and hour it was left at.
+    val gridState = rememberSaveable(saver = TimeGridState.Saver) {
         // A week opened at launch starts on the week's first day, as a swipe or Today would leave it.
         val anchor = if (kind.isGrid && kind.days(nDays) == 7) selectedDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(style.firstDay)) else selectedDate
         TimeGridState(anchor, kind.days(nDays), p[S.hourHeight], p[S.scrollTo].toFloat()).also {
@@ -220,9 +221,19 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     }
     gridState.firstDay = style.firstDay
     gridState.snap = Looks.daySnap(p)
+    // The hour height setting, changed while away, still applies: only a pinch since it was set is kept over it.
+    var hourPref by rememberSaveable { mutableStateOf(p[S.hourHeight]) }
+    LaunchedEffect(p[S.hourHeight]) {
+        if (p[S.hourHeight] != hourPref) {
+            hourPref = p[S.hourHeight]
+            gridState.hourHeightDp = hourPref
+        }
+    }
 
-    fun switchTo(next: ViewKind, anchor: LocalDate = selectedDate, zoom: Boolean = false) {
+    fun switchTo(next: ViewKind, at: LocalDate? = null, zoom: Boolean = false) {
         if (next == kind) return
+        // Leaving a day or week view, the next view opens where it was swiped to, not on a day chosen before the swipe.
+        val anchor = at ?: if (kind.isGrid && selectedDate !in gridState.visible) gridState.centerDay.also { selected = it.toString() } else selectedDate
         zoomFromTap = zoom
         // Between month, schedule and the time views the events fly to their new places; within the
         // time views the grid morphs on its own, so nothing needs to fly.
@@ -235,6 +246,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         morphVeil.floatValue = if (morphRun != null) 1f else 0f
         haptics.click()
         val was = kind
+        // The schedule opens on the chosen day: its title starts there, not on a month another view was swiped to.
+        if (next == ViewKind.AGENDA) shownMonth = YearMonth.from(anchor)
         view = next.name
         p[S.lastView] = next.name
         // Started at once, not next frame: the grid's first frame is already on the right days, with their events.
@@ -285,7 +298,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     val gridDay by remember(gridState) { androidx.compose.runtime.derivedStateOf { gridState.centerDay } }
     val titleMonth: () -> YearMonth = {
         when {
-            kind == ViewKind.MONTH || kind == ViewKind.SPLIT -> shownMonthState.value
+            // The schedule too: its title follows the month scrolled to, as the month views' do.
+            kind == ViewKind.MONTH || kind == ViewKind.SPLIT || kind == ViewKind.AGENDA -> shownMonthState.value
             kind.isGrid -> gridMonth
             else -> YearMonth.from(selectedDate)
         }
@@ -330,7 +344,9 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     /** One page back or on: a day, a week, a month or a year, as the view shows. */
     fun step(dir: Int) {
         if (kind.isGrid) {
-            scope.launch { gridState.goTo(gridState.centerDay.plusDays((dir * kind.days(nDays)).toLong()), motion.glide()) }
+            // From the left edge the grid is going to: from the middle day, three days would move four on and two back.
+            val left = LocalDate.ofEpochDay(kotlin.math.round(gridState.position.targetValue).toLong())
+            scope.launch { gridState.goTo(left.plusDays((dir * kind.days(nDays)).toLong()), motion.glide()) }
         } else TodaySignal.bump(when (kind) {
             // From the month on screen, which a swipe may have moved away from the chosen day's.
             ViewKind.MONTH, ViewKind.SPLIT -> (if (YearMonth.from(selectedDate) == shownMonth) selectedDate else shownMonth.atDay(1)).plusMonths(dir.toLong())

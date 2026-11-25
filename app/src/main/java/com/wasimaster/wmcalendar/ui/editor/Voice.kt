@@ -24,9 +24,15 @@ object Voice {
         return there && pm.checkSignatures(context.packageName, KEYBOARD.packageName) == PackageManager.SIGNATURE_MATCH
     }
 
-    /** Listens once; [onPartial] while speaking, [onDone] with the final text or null. Returns a stopper. */
-    fun listen(context: Context, language: String?, onPartial: (String) -> Unit, onDone: (String?) -> Unit, onError: (Int) -> Unit): () -> Unit {
-        val rec = if (keyboard(context)) SpeechRecognizer.createSpeechRecognizer(context, KEYBOARD) else SpeechRecognizer.createSpeechRecognizer(context)
+    /** A recogniser at work: [stop] ends listening and still gives the text; [cancel] drops it and frees the service. */
+    class Session(val stop: () -> Unit, val cancel: () -> Unit)
+
+    /** Listens once; [onPartial] while speaking, [onDone] with the final text or null. */
+    fun listen(context: Context, language: String?, onPartial: (String) -> Unit, onDone: (String?) -> Unit, onError: (Int) -> Unit): Session {
+        // Bound to the app, not the screen: a recogniser still running when the activity goes
+        // (rotation, back) would otherwise leak the activity's connection to the speech service.
+        val app = context.applicationContext
+        val rec = if (keyboard(app)) SpeechRecognizer.createSpeechRecognizer(app, KEYBOARD) else SpeechRecognizer.createSpeechRecognizer(app)
         fun first(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
         rec.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -44,6 +50,7 @@ object Voice {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
         })
-        return { runCatching { rec.stopListening() } }
+        // Once the screen is gone no result will be read, and none may come: destroy it then, or it stays bound.
+        return Session(stop = { runCatching { rec.stopListening() } }, cancel = { runCatching { rec.cancel(); rec.destroy() } })
     }
 }

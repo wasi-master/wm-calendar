@@ -105,10 +105,12 @@ fun PlannerScreen(preselect: Long?, onBack: () -> Unit) {
     }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
             item {
+                // The row flips right to left; the arrows are not mirrored icons, so they swap to keep pointing outward.
+                val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { day = day.minusDays(1) }) { Icon(Icons.Outlined.ChevronLeft, stringResource(R.string.previous)) }
+                    IconButton(onClick = { day = day.minusDays(1) }) { Icon(if (rtl) Icons.Outlined.ChevronRight else Icons.Outlined.ChevronLeft, stringResource(R.string.previous)) }
                     Text(longDate(day), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    IconButton(onClick = { day = day.plusDays(1) }) { Icon(Icons.Outlined.ChevronRight, stringResource(R.string.next)) }
+                    IconButton(onClick = { day = day.plusDays(1) }) { Icon(if (rtl) Icons.Outlined.ChevronLeft else Icons.Outlined.ChevronRight, stringResource(R.string.next)) }
                 }
             }
             item { Section(stringResource(R.string.planner_to_plan, toPlan.size)) }

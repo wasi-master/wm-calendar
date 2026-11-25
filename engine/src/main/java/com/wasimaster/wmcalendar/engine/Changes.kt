@@ -36,8 +36,11 @@ object Changes {
     /** One journal entry about an item. */
     data class Row(val actor: String, val at: Instant, val op: String, val before: Item?, val after: Item?)
 
-    /** Changes the person made themselves are not news to them. */
-    val OWN = setOf("you", "undo")
+    /**
+     * Changes the person made themselves are not news to them, nor what first-run setup and
+     * adding or removing an account did ("setup"), which the store keeps out of history too.
+     */
+    val OWN = setOf("you", "undo", "setup")
 
     /**
      * Folds [rows] (oldest first) into one change per event and occurrence: the state before the
@@ -50,7 +53,7 @@ object Changes {
         for (r in rows) {
             if (r.actor in OWN) continue
             val it = r.after ?: r.before ?: continue
-            val k = it.uid to it.recurrenceId?.local?.toString()
+            val k = it.uid to it.recurrenceId?.let(::moment)
             byKey.getOrPut(k) { Acc(r, r) }.last = r
         }
         val out = ArrayList<Change>()
@@ -65,9 +68,9 @@ object Changes {
                 after == null -> Kind.REMOVED
                 after.status == Status.CANCELLED && before?.status != Status.CANCELLED -> Kind.CANCELLED
                 // A new override of a series is a change to an occurrence that was there already.
-                before == null && occurrence != null -> if (after.start.local != occurrence.local) Kind.MOVED else Kind.CHANGED
+                before == null && occurrence != null -> if (moment(after.start) != moment(occurrence)) Kind.MOVED else Kind.CHANGED
                 before == null -> Kind.ADDED
-                before.start != after.start || before.end != after.end -> Kind.MOVED
+                moment(before.start) != moment(after.start) || moment(before.end) != moment(after.end) -> Kind.MOVED
                 same(before, after) -> continue
                 else -> Kind.CHANGED
             }
@@ -75,6 +78,13 @@ object Changes {
         }
         return out.sortedByDescending { it.at }
     }
+
+    /**
+     * When [t] is, as one string: a zoned time by its instant, so 09:00 in New York and the
+     * 14:00 UTC a server writes back for it are one time, and an occurrence id written either
+     * way is one occurrence; other times by their wall time.
+     */
+    private fun moment(t: TimeSpec): String = if (t is TimeSpec.Zoned) t.instant(t.zone).toString() else t.local.toString()
 
     private fun same(a: Item, b: Item): Boolean =
         a.copy(modified = null, sequence = 0, extra = emptyMap()) == b.copy(modified = null, sequence = 0, extra = emptyMap())

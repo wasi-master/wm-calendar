@@ -123,6 +123,8 @@ fun TimeGrid(
     ghosts: List<GhostBlock> = emptyList(),
     /** How often each hour is busy in a usual week, 0 to 1: seven rows from Monday, 24 hours each. */
     usual: List<FloatArray>? = null,
+    /** A tap on "+N": the day, and every event it stands for. Without it the tap opens the first of them. */
+    onMoreTap: ((LocalDate, List<Instance>) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val motion = LocalMotion.current
@@ -149,6 +151,7 @@ fun TimeGrid(
     val cbSecondary by rememberUpdatedState(onSecondary)
     val cbCopy by rememberUpdatedState(onCopy)
     val cbShift by rememberUpdatedState(onShiftMove)
+    val cbMore by rememberUpdatedState(onMoreTap)
     var ctrlHeld by remember { mutableStateOf(false) }
     var shiftHeld by remember { mutableStateOf(false) }
     var hovering by remember { mutableStateOf(false) }
@@ -162,8 +165,11 @@ fun TimeGrid(
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
         val gutter = with(density) { (if (secondZone != null) 88.dp else 52.dp).toPx() }
-        val headerH = with(density) { 58.dp.toPx() }
-        val laneH = with(density) { 27.dp.toPx() }
+        // Tall enough for the day's name and number, and a bar's title, in large text too.
+        val headerH = with(density) {
+            maxOf(58.dp.toPx(), 5.dp.toPx() + measurer.measure("M", typo.labelMedium).size.height + 2.dp.toPx() + measurer.measure("30", typo.titleLarge.copy(fontSize = 21.sp)).size.height + 6.dp.toPx())
+        }
+        val laneH = with(density) { maxOf(27.dp.toPx(), measurer.measure("M", typo.labelLarge).size.height + 7.dp.toPx()) }
         // Where the first lane of the all-day strip starts, as the bars are drawn.
         val laneTop = headerH + with(density) { 4.dp.toPx() }
         // All-day strip: the lanes the visible days need, at most three before it scrolls into "+N".
@@ -181,7 +187,7 @@ fun TimeGrid(
         // Lanes shown, fractional while the strip opens or folds.
         val shownLanes = if (canFold) 2f + (full - 2) * open else full.toFloat()
         val lanes = kotlin.math.ceil(shownLanes - 0.001f).toInt()
-        val moreH = if (canFold) with(density) { 20.dp.toPx() } else 0f
+        val moreH = if (canFold) with(density) { maxOf(20.dp.toPx(), measurer.measure("+9", typo.labelMedium).size.height + 4.dp.toPx()) } else 0f
         val allDayH = if (full == 0) with(density) { 6.dp.toPx() } else shownLanes * laneH + moreH + with(density) { 8.dp.toPx() }
         val moreTop = headerH + 4f * density.density + shownLanes * laneH
         val bodyTop = headerH + allDayH
@@ -198,7 +204,7 @@ fun TimeGrid(
 
         val geo = GridGeo(w, gutter, headerH, allDayH, bodyTop, hourPx, style.firstHour, state)
         // What a tap reads when it lands: the gesture loop outlives this composition, so it must not keep these from the first one.
-        val live by rememberUpdatedState(GridLive(geo, spanBars, bodyTop, canFold, moreTop, lanes, visible.first, bodyH, hours) { d: LocalDate -> placed(d) })
+        val live by rememberUpdatedState(GridLive(geo, spanBars, bodyTop, canFold, moreTop, lanes, visible.first, bodyH, hours, full) { d: LocalDate -> placed(d) })
         // Where the grid's events are now, asked for only when the view is about to change: for the morph.
         val registry = LocalMorph.current
         val placedAt = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
@@ -257,7 +263,8 @@ fun TimeGrid(
             when {
                 p.y < headerH -> null
                 p.y < bodyTop -> geo.barAt(p, spanBars, laneH, visible.first, lanes, laneTop)
-                else -> geo.dayAt(p.x)?.let { d -> geo.blockAt(p, d, placed(d))?.instance }
+                // A "+N" block is no one event: a right click there is on the slot.
+                else -> geo.dayAt(p.x)?.let { d -> geo.blockAt(p, d, placed(d))?.takeIf { it.hidden.isEmpty() }?.instance }
             }
         }
         val mouseSlot by rememberUpdatedState { p: Offset ->
@@ -364,13 +371,24 @@ fun TimeGrid(
                             when {
                                 p.y < headerH -> geo.dayAt(p.x)?.let { cbHeader(it) }
                                 p.y < lv.bodyTop -> {
+                                    // Opened, the row under the lanes lists what still did not fit in them.
+                                    val beyond = if (allDayOpen && lv.canFold && p.y >= lv.moreTop) geo.dayAt(p.x)?.let { d ->
+                                        val col = d.toEpochDay() - lv.first.toEpochDay()
+                                        d to lv.spanBars.filter { it.lane >= lv.full && col in it.firstCol..it.lastCol }.map { it.instance }
+                                    } else null
+                                    val more = cbMore
+                                    if (beyond != null && beyond.second.isNotEmpty() && more != null) { more(beyond.first, beyond.second); return@awaitEachGesture }
                                     if (lv.canFold && (p.y >= lv.moreTop || p.x < geo.gutter)) { allDayOpen = !allDayOpen; haptics.click(); return@awaitEachGesture }
                                     val bar = geo.barAt(p, lv.spanBars, laneH, lv.first, lv.lanes, laneTop)
                                     if (bar != null) cbTap(bar) else geo.dayAt(p.x)?.let { cbHeader(it) }
                                 }
                                 else -> {
                                     val hit = geo.dayAt(p.x)?.let { d -> geo.blockAt(p, d, lv.placed(d)) }
-                                    if (hit != null) {
+                                    val more = cbMore
+                                    if (hit != null && hit.hidden.isNotEmpty() && more != null) {
+                                        // "+N": every event it stands for, not only the first.
+                                        more(hit.day, hit.hidden)
+                                    } else if (hit != null) {
                                         cbTap(hit.instance)
                                     } else {
                                         val d = geo.dayAt(p.x) ?: return@awaitEachGesture
@@ -673,8 +691,9 @@ fun TimeGrid(
                     val colRight = if (secondZone != null) g.gutter / 2f else g.gutter
                     drawText(t, topLeft = Offset(colRight - t.size.width - 6.dp.toPx(), y - t.size.height / 2f))
                     secondZone?.let { z ->
-                        // From midnight, as the last line is hour 24, which atTime() refuses.
-                        val there = today.atStartOfDay().plusHours(hr.toLong()).atZone(z.home).withZoneSameInstant(z.zone).toLocalTime()
+                        // From midnight, as the last line is hour 24, which atTime() refuses. On the day in the middle of the
+                        // view, not today: a week past a clock change in either zone reads the offset it will have then.
+                        val there = LocalDate.ofEpochDay(floor(pos + days / 2f).toLong()).atStartOfDay().plusHours(hr.toLong()).atZone(z.home).withZoneSameInstant(z.zone).toLocalTime()
                         val t2 = measurer.measure(clock(there.hour * 60 + there.minute, style.use24h), label.copy(color = colors.onSurfaceVariant.copy(alpha = 0.65f)))
                         drawText(t2, topLeft = Offset(g.gutter - t2.size.width - 6.dp.toPx(), y - t2.size.height / 2f))
                     }
@@ -683,7 +702,7 @@ fun TimeGrid(
             // ---- header and all-day strip ----
             drawRect(cal.page, Offset(0f, 0f), Size(size.width, bodyTop))
             secondZone?.let { z ->
-                val t = measurer.measure(z.label, typo.labelSmall.copy(color = colors.onSurfaceVariant))
+                val t = measurer.measure(z.label, typo.labelSmall.copy(color = colors.onSurfaceVariant), overflow = TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = (g.gutter - 8.dp.toPx()).toInt().coerceAtLeast(1)))
                 drawText(t, topLeft = Offset(g.gutter - t.size.width - 6.dp.toPx(), headerH - t.size.height - 4.dp.toPx()))
             }
             clipRect(g.gutter, 0f, size.width, bodyTop) {
@@ -709,12 +728,17 @@ fun TimeGrid(
                     val t = measurer.measure(chipTitle(b.instance, ""), typo.labelLarge.copy(color = p.text.copy(alpha = a), fontWeight = FontWeight.Medium), constraints = Constraints(maxWidth = (x1 - x0 - 8.dp.toPx()).toInt().coerceAtLeast(1)), overflow = TextOverflow.Clip, softWrap = false, maxLines = 1)
                     clipRect(x0, y, x1 - 2.dp.toPx(), y + laneH) { drawText(t, topLeft = Offset(x0 + 5.dp.toPx(), y + (laneH - 3.dp.toPx() - t.size.height) / 2f)) }
                 }
-                // Under each day, how many all-day events the folded strip leaves out.
-                if (canFold && open < 1f) for (col in 0 until visible.days) {
-                    val n = spanBars.count { it.lane >= 2 && col in it.firstCol..it.lastCol }
-                    if (n == 0) continue
-                    val t = measurer.measure("+$n", typo.labelMedium.copy(color = colors.onSurfaceVariant.copy(alpha = 1f - (open * 2.5f).coerceAtMost(1f)), fontWeight = FontWeight.SemiBold))
-                    drawText(t, topLeft = Offset(g.xOf(visible.first.plusDays(col.toLong())) + 6.dp.toPx(), moreTop + (moreH - t.size.height) / 2f))
+                // Under each day, how many all-day events the folded strip leaves out; opened, how many
+                // are past its last lane, which a tap there lists.
+                if (canFold) for (col in 0 until visible.days) {
+                    val folded = spanBars.count { it.lane >= 2 && col in it.firstCol..it.lastCol }
+                    val beyond = spanBars.count { it.lane >= full && col in it.firstCol..it.lastCol }
+                    val x = g.xOf(visible.first.plusDays(col.toLong())) + 6.dp.toPx()
+                    for ((n, alpha) in listOf(folded to 1f - (open * 2.5f).coerceAtMost(1f), beyond to open)) {
+                        if (n == 0 || alpha <= 0f) continue
+                        val t = measurer.measure("+$n", typo.labelMedium.copy(color = colors.onSurfaceVariant.copy(alpha = alpha), fontWeight = FontWeight.SemiBold))
+                        drawText(t, topLeft = Offset(x, moreTop + (moreH - t.size.height) / 2f))
+                    }
                 }
                 drag?.takeIf { it.allDay }?.let { dr ->
                     val x = g.xOf(dr.day)
@@ -924,6 +948,8 @@ internal class GridLive(
     val first: LocalDate,
     val bodyH: Float,
     val hours: Int,
+    /** The most lanes the opened strip shows; bars past them are reached through its "+N". */
+    val full: Int,
     val placed: (LocalDate) -> List<Placed>,
 )
 

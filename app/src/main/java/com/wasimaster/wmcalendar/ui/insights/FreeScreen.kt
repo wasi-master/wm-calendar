@@ -58,12 +58,14 @@ fun FreeScreen(onBack: () -> Unit) {
     var picking by remember { mutableStateOf(false) }
     val theirs = p[S.freeZone].takeIf { it.isNotEmpty() }?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: host.zone
     val changed = host.store.changes.collectAsState().value
-    val slots by produceState(emptyList<Availability.Slot>(), changed, p[S.freeDays], p[S.freeLength], p[S.workStart], p[S.workEnd], host.today) {
+    val daysOff = Looks.weekend(p)
+    // Keyed on all it reads: a new zone or weekend, and the minute moving on past a slot's start, give new times.
+    val slots by produceState(emptyList<Availability.Slot>(), changed, p[S.freeDays], p[S.freeLength], p[S.workStart], p[S.workEnd], host.now, host.zone, daysOff) {
         value = withContext(Dispatchers.IO) {
             Availability.free(
                 busy = { d -> host.store.queryInstances(DayRange.of(d), host.zone) },
                 from = host.today, days = p[S.freeDays], workStart = p[S.workStart], workEnd = p[S.workEnd],
-                min = Duration.ofMinutes(p[S.freeLength].toLong()), now = host.now, zone = host.zone, daysOff = Looks.weekend(p),
+                min = Duration.ofMinutes(p[S.freeLength].toLong()), now = host.now, zone = host.zone, daysOff = daysOff,
             )
         }
     }

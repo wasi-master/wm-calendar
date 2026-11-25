@@ -41,14 +41,17 @@ object Meetings {
     /** "tel:+1 646 558 8656,,123456#" and the like, as calendar services write them. */
     private val TEL = Regex("""tel:([+\d][\d\s().-]{6,})(?:[,;]+(\d{3,})#?)?""", RegexOption.IGNORE_CASE)
 
-    /** A phone number with a word for it nearby: "Dial: +44 20 3481 5237", "Phone +1 (646) 558-8656". */
-    private val PHONE = Regex("""(?:dial|phone|call|tel(?:ephone)?)([^\d+]{0,24})(\+?\d[\d\s().-]{6,}\d)""", RegexOption.IGNORE_CASE)
+    /**
+     * A phone number with a word for it nearby: "Dial: +44 20 3481 5237", "Phone +1 (646) 558-8656".
+     * Whole words only, or the "tel" of "Hotel" and the "call" of "Recall" would make a room number one.
+     */
+    private val PHONE = Regex("""\b(?:dial|phone|call|tel(?:ephone)?)([^\d+]{0,24})(\+?\d[\d\s().-]{6,}\d)""", RegexOption.IGNORE_CASE)
 
     /** Words that make the number after them a meeting code, not a phone number: "Phone Conference ID: 987 654 321". */
     private val CODE_WORDS = Regex("""\b(?:id|code|pin|passcode|password)\b""", RegexOption.IGNORE_CASE)
 
     /** The code that goes with it: "Meeting ID: 812 3456 7890", "PIN: 123 456#", "Conference ID: 98765". */
-    private val PIN = Regex("""(?:meeting id|meeting code|webinar id|conference id|access code|participant code|passcode|pin|code)\s*[:#]?\s*(\d[\d\s-]{2,18}\d)""", RegexOption.IGNORE_CASE)
+    private val PIN = Regex("""\b(?:meeting id|meeting code|webinar id|conference id|access code|participant code|passcode|pin|code)\s*[:#]?\s*(\d[\d\s-]{2,18}\d)""", RegexOption.IGNORE_CASE)
 
     fun find(item: Item): Way = find(listOf(item.url, item.location, item.description))
 

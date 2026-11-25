@@ -6,11 +6,11 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -62,7 +62,6 @@ fun BackupFolderRow() {
 fun BackupRows(open: (String) -> Unit) {
     val host = LocalHost.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var tick by remember { mutableIntStateOf(0) }
     var running by remember { mutableStateOf(false) }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -78,8 +77,10 @@ fun BackupRows(open: (String) -> Unit) {
                 R.string.backup_now, subtitle = stringResource(if (folder.isEmpty()) R.string.backup_now_needs_folder else R.string.backup_now_sum),
                 action = stringResource(R.string.backup_now_go), enabled = folder.isNotEmpty() && !running,
             ) {
+                if (running) return@ActionRow
                 running = true
-                scope.launch {
+                // The app's scope: leaving the page mid-backup must not cut the file short.
+                host.scope.launch {
                     val r = Backups.toFolder(context, Uri.parse(folder))
                     running = false
                     tick++
@@ -108,7 +109,9 @@ fun BackupRows(open: (String) -> Unit) {
 @Composable
 fun SyncRows(open: (String) -> Unit) {
     val host = LocalHost.current
-    val subs = host.store.accounts.value.count { it.kind == SourceKind.ICS_URL }
+    // Collected, so the count follows subscriptions added or removed while the page is open.
+    val accounts by host.store.accounts.collectAsState()
+    val subs = accounts.count { it.kind == SourceKind.ICS_URL }
     SettingsGroup(stringResource(R.string.sync_title)) {
         item { NavRow(title = stringResource(R.string.sync_title), subtitle = androidx.compose.ui.res.pluralStringResource(R.plurals.sync_row_sum, subs, subs), route = "sync") { open("sync") } }
         if (!BuildConfig.OFFLINE) item { NavRow(title = stringResource(R.string.subscribe_title), subtitle = stringResource(R.string.subscribe_row_sum), route = "subscribe") { open("subscribe") } }

@@ -57,13 +57,30 @@ object TaskerPlugin {
             ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }.also { p[S.taskerToken] = it }
         }
     }
+
+    /** "Tasker · net.dinglisch.android.taskerm": the app the edit screen will hand the action to; null when none will get it. */
+    @Suppress("DEPRECATION")
+    fun callerLabel(context: Context, pkg: String?): String? {
+        pkg ?: return null
+        val name = runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrNull()?.takeIf { it.isNotBlank() && it != pkg }
+        return if (name != null) "$name · $pkg" else pkg
+    }
 }
 
 /** Where Tasker sends the person to set the action up. */
 class TaskerEditActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val old = intent.getBundleExtra(TaskerPlugin.EXTRA_BUNDLE)
+        // Any app can open this screen for a result, and Save hands that app the token, which
+        // adds events whenever it likes. So the screen says which app is asking (Tasker, MacroDroid,
+        // or something else), and a window drawn over it cannot steer the tap on Save.
+        window.decorView.filterTouchesWhenObscured = true
+        val caller = TaskerPlugin.callerLabel(this, callingPackage)
+        // Extras from an app that cannot be unparcelled would throw and close the screen.
+        val old = runCatching { intent.getBundleExtra(TaskerPlugin.EXTRA_BUNDLE)?.also { it.getString(TaskerPlugin.KEY_TEXT) } }.getOrNull()
         val p = Wiring.prefs(this)
         setContent {
             CalendarTheme(Looks.look(p)) {
@@ -72,6 +89,7 @@ class TaskerEditActivity : ComponentActivity() {
                     var task by remember { mutableStateOf(old?.getBoolean(TaskerPlugin.KEY_TASK) == true) }
                     Column(Modifier.systemBarsPadding().padding(24.dp)) {
                         Text(stringResource(R.string.tasker_title), style = MaterialTheme.typography.headlineSmall)
+                        if (caller != null) Text(caller, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                         Text(stringResource(R.string.tasker_info), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
                         OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().padding(top = 16.dp), label = { Text(stringResource(R.string.tasker_text)) }, placeholder = { Text(stringResource(R.string.quick_hint)) })
                         Row(Modifier.padding(top = 8.dp)) {

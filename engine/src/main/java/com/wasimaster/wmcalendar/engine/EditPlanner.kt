@@ -4,10 +4,15 @@ import com.wasimaster.wmsuite.calendar.Freq
 import com.wasimaster.wmsuite.calendar.RecurrenceExpander
 import com.wasimaster.wmsuite.calendar.RecurrenceRule
 import com.wasimaster.wmsuite.calendar.Until
+import com.wasimaster.wmsuite.calendar.WeekdayNum
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 import java.util.UUID
 
 /** One change to the store. A plan is a list of these, applied together. */
@@ -60,6 +65,8 @@ object EditPlanner {
                     recurrenceId = master.start.withLocal(occurrence),
                     rules = emptyList(), rdates = emptyList(), exdates = emptyList(),
                     sequence = (existing?.sequence ?: master.sequence) + 1,
+                    // A new one is no object at the source yet; one changed before stays its own object there.
+                    extra = CollectionKeys.unbound(edited.extra) + (existing?.extra?.filterKeys(CollectionKeys::isSourceBound) ?: emptyMap()),
                 )
                 EditPlan(listOf(if (existing != null) ItemOp.Update(o) else ItemOp.Insert(o)), EditPreview(EditScope.THIS, 1, 0, 0, edited.attendees.size))
             }
@@ -70,17 +77,18 @@ object EditPlanner {
 
     private fun planAll(master: Item, overrides: List<Item>, occurrence: LocalDateTime, edited: Item): EditPlan {
         // How far the opened occurrence moved; the whole series moves the same way.
-        val delta = Duration.between(occurrence, edited.start.local)
+        val move = Move(master, occurrence, edited.start.local)
         val length = Duration.between(edited.start.local, edited.end.local)
-        val newStart = master.start.withLocal(master.start.local.plus(delta)).let { kindOf(edited.start, it) }
         val ruleChanged = edited.rules != master.rules
+        val rules = if (ruleChanged) edited.rules else master.rules.map { move.rule(it) }
+        val newStart = master.start.withLocal(move.wall(master.start.local)).let { kindOf(edited.start, it) }
         val updated = edited.copy(
             id = master.id, uid = master.uid, masterId = null, recurrenceId = null,
-            rules = if (ruleChanged) edited.rules else master.rules.map { moved(it, master.start.local, delta) },
+            rules = rules,
             start = newStart,
             end = newStart.plus(length),
-            rdates = master.rdates.map { shifted(master, it, delta, newStart) },
-            exdates = master.exdates.map { shifted(master, it, delta, newStart) },
+            rdates = master.rdates.map { shifted(master, it, move, newStart) },
+            exdates = master.exdates.map { shifted(master, it, move, newStart) },
             sequence = master.sequence + 1,
         )
         val ops = ArrayList<ItemOp>()
@@ -93,7 +101,7 @@ object EditPlanner {
                 ops += ItemOp.Delete(o.id)
                 lost++
             } else {
-                ops += ItemOp.Update(follow(master, o, delta).copy(recurrenceId = shifted(master, o.recurrenceId!!, delta, newStart)))
+                ops += ItemOp.Update(follow(master, o, move).copy(recurrenceId = shifted(master, o.recurrenceId!!, move, newStart)))
                 kept++
             }
         }
@@ -103,10 +111,10 @@ object EditPlanner {
     private fun planFollowing(master: Item, overrides: List<Item>, occurrence: LocalDateTime, edited: Item): EditPlan {
         val remaining = Expansion.countFrom(master, occurrence)
         val head = master.copy(rules = master.rules.map { cut(it, master, occurrence) }, sequence = master.sequence + 1)
-        val delta = Duration.between(occurrence, edited.start.local)
+        val move = Move(master, occurrence, edited.start.local)
         val tailRules = if (edited.rules == master.rules) {
             // COUNT counts the rule's own occurrences, EXDATEs among them and RDATEs not: what it has left.
-            master.rules.map { r -> moved(r.count?.let { c -> r.copy(count = (c - ruleBefore(r, master, occurrence)).coerceAtLeast(1)) } ?: r, master.start.local, delta) }
+            master.rules.map { r -> move.rule(r.count?.let { c -> r.copy(count = (c - ruleBefore(r, master, occurrence)).coerceAtLeast(1)) } ?: r) }
         } else {
             // A new rule that kept the old COUNT (only its days changed) still means the series' total.
             edited.rules.mapIndexed { i, r ->
@@ -117,10 +125,11 @@ object EditPlanner {
         val tail = edited.copy(
             id = 0, uid = newUid(), masterId = null, recurrenceId = null,
             rules = tailRules,
-            rdates = master.rdates.filter { Expansion.wallInSeries(master, it) >= occurrence }.map { shifted(master, it, delta, edited.start) },
-            exdates = master.exdates.filter { Expansion.wallInSeries(master, it) >= occurrence }.map { shifted(master, it, delta, edited.start) },
+            rdates = master.rdates.filter { Expansion.wallInSeries(master, it) >= occurrence }.map { shifted(master, it, move, edited.start) },
+            exdates = master.exdates.filter { Expansion.wallInSeries(master, it) >= occurrence }.map { shifted(master, it, move, edited.start) },
             sequence = 0,
-            extra = edited.extra + ("RELATED-TO" to master.uid),
+            // A new series: the source ids of the one it was split off would make a push overwrite that one.
+            extra = CollectionKeys.unbound(edited.extra) + ("RELATED-TO" to master.uid),
         )
         val ops = ArrayList<ItemOp>()
         ops += ItemOp.Update(head.copy(rdates = master.rdates.filter { Expansion.wallInSeries(master, it) < occurrence }, exdates = master.exdates.filter { Expansion.wallInSeries(master, it) < occurrence }))
@@ -132,7 +141,8 @@ object EditPlanner {
             val rid = Expansion.wallInSeries(master, o.recurrenceId!!)
             if (rid < occurrence) continue
             if (sameRule) {
-                ops += ItemOp.Reparent(follow(master, o, delta).copy(uid = tail.uid, recurrenceId = tail.start.withLocal(rid.plus(delta))), masterRef = 1)
+                // Under the new series it is a new object at the source too.
+                ops += ItemOp.Reparent(follow(master, o, move).let { it.copy(uid = tail.uid, recurrenceId = tail.start.withLocal(move.wall(rid)), extra = CollectionKeys.unbound(it.extra)) }, masterRef = 1)
                 kept++
             } else {
                 ops += ItemOp.Delete(o.id)
@@ -178,12 +188,14 @@ object EditPlanner {
     }
 
     /**
-     * A changed occurrence as the series moves by [delta]: one changed only in its details
-     * follows the new time, one the person moved on its own keeps where they put it.
+     * A changed occurrence as the series makes [move]: one changed only in its details
+     * follows its occurrence to the new time, one the person moved on its own keeps where they put it.
      */
-    private fun follow(master: Item, o: Item, delta: Duration): Item {
+    private fun follow(master: Item, o: Item, move: Move): Item {
         val rid = Expansion.wallInSeries(master, o.recurrenceId!!)
-        return if (o.start.local == rid) o.copy(start = o.start.plus(delta), end = o.end.plus(delta)) else o
+        if (o.start.local != rid) return o
+        val by = Duration.between(rid, move.wall(rid))
+        return o.copy(start = o.start.plus(by), end = o.end.plus(by))
     }
 
     /** How many of [rule]'s own occurrences come before [occurrence]: what its COUNT counts. */
@@ -206,40 +218,147 @@ object EditPlanner {
     }
 
     /**
-     * [rule] for a series moved by [delta]: the weekdays and days of the month it names go along
-     * when the move takes its occurrences (at the time of day of [start]) to other days, as does
-     * its UNTIL, so a weekly Monday meeting dragged to Tuesday is on Tuesdays, not on Mondays
-     * with one Tuesday first.
+     * A series moved by dragging its occurrence at [from] to [to]: how its rules and wall times go.
+     *
+     * Every wall time moves by the same length of time, and the weekdays and days of the month a
+     * rule names go along when that takes its occurrences to other days, as does its UNTIL, so a
+     * weekly Monday meeting dragged to Tuesday is on Tuesdays, not on Mondays with one Tuesday
+     * first. A day a rule names by its place in the month ("the 2nd Tuesday", "the last Friday")
+     * goes instead to the place the dragged one took, in every month: the 2nd Tuesday dragged to
+     * the 3rd Thursday is the 3rd Thursday of each month after, not the day nine days on.
      */
-    private fun moved(rule: RecurrenceRule, start: LocalDateTime, delta: Duration): RecurrenceRule {
-        if (delta.isZero) return rule
-        val days = ChronoUnit.DAYS.between(start.toLocalDate(), start.plus(delta).toLocalDate())
-        val until = when (val u = rule.until) {
-            is Until.AtInstant -> Until.AtInstant(u.instant.plus(delta))
-            is Until.Floating -> Until.Floating(u.dateTime.plus(delta))
-            is Until.OnDate -> Until.OnDate(u.date.plusDays(days))
-            null -> null
+    private class Move(private val master: Item, from: LocalDateTime, to: LocalDateTime) {
+        val delta: Duration = Duration.between(from, to)
+
+        /**
+         * The move seen at the series' own time of day, where its rules' occurrences are: the
+         * dragged one may be an RDATE at another time, which crosses midnight where they do not.
+         */
+        private val was = from.toLocalDate().atTime(master.start.local.toLocalTime())
+        private val now = was.plus(delta)
+
+        /** Days the occurrences moved by, date to date, and what is left of the move within the day. */
+        private val days = ChronoUnit.DAYS.between(was.toLocalDate(), now.toLocalDate())
+        private val clock = delta.minusDays(days)
+        private val months = ChronoUnit.MONTHS.between(YearMonth.from(was), YearMonth.from(now))
+        private val years = (now.year - was.year).toLong()
+
+        /** The rules with a day named by its place, as they were and as they are moved. */
+        private val placed = ArrayList<Pair<RecurrenceRule, RecurrenceRule>>()
+
+        /** [rule] for the moved series. */
+        fun rule(rule: RecurrenceRule): RecurrenceRule {
+            if (delta.isZero) return rule
+            val until = when (val u = rule.until) {
+                is Until.AtInstant -> Until.AtInstant(u.instant.plus(delta))
+                is Until.Floating -> Until.Floating(u.dateTime.plus(delta))
+                is Until.OnDate -> Until.OnDate(u.date.plusDays(days))
+                null -> null
+            }
+            // A daily rule's weekdays are a filter ("weekdays only"), and a BYSETPOS picks by place: both stay.
+            if (days == 0L || rule.freq < Freq.WEEKLY || rule.bySetPos.isNotEmpty()) return rule.copy(until = until)
+            val monthDays = rule.byMonthDay.map { if (it > 0) it + days.toInt() else it }
+            val inMonth = inMonth(rule)
+            val ranked = ranks(rule) && rule.byDay.any { it.ordinal != 0 }
+            var out = rule.copy(
+                until = until,
+                byDay = rule.byDay.map { WeekdayNum(if (ranked && it.ordinal != 0) place(it, inMonth) else it.ordinal, it.day.plus(days)) },
+                // A day that would leave the month (the 31st plus one) cannot be written; those stay.
+                byMonthDay = if (rule.byMonthDay.all { it > 0 } && monthDays.all { it in 1..31 }) monthDays else rule.byMonthDay,
+                // Thanksgiving dragged into December is in December from then on.
+                byMonth = if (ranked && inMonth && rule.freq == Freq.YEARLY && months != 0L) rule.byMonth.map { Math.floorMod(it - 1 + months.toInt(), 12) + 1 } else rule.byMonth,
+                // Every other week: the weeks move with the days, or a pair of days splits across two weeks.
+                wkst = if (rule.freq == Freq.WEEKLY && rule.interval > 1) rule.weekStart.plus(days) else rule.wkst,
+            )
+            if (!ranked) return out
+            placed += rule to out
+            // Its occurrences no longer all move by the same time: its UNTIL goes where its last one goes.
+            val last = rule.until?.let { RecurrenceExpander.expand(rule, master.start.local, Expansion.seriesZone(master)).take(100_000).lastOrNull() }
+            if (last != null) {
+                val t = moved(last, listOf(rule to out)) ?: last.plus(delta)
+                val zone = Expansion.seriesZone(master) ?: ZoneOffset.UTC
+                out = out.copy(
+                    until = when (rule.until) {
+                        is Until.AtInstant -> Until.AtInstant(ZonedDateTime.of(t, zone).toInstant())
+                        is Until.Floating -> Until.Floating(t)
+                        is Until.OnDate -> Until.OnDate(t.toLocalDate())
+                        null -> null
+                    },
+                )
+                placed[placed.size - 1] = rule to out
+            }
+            return out
         }
-        // A daily rule's weekdays are a filter ("weekdays only"), and a BYSETPOS picks by place: both stay.
-        if (days == 0L || rule.freq < Freq.WEEKLY || rule.bySetPos.isNotEmpty()) return rule.copy(until = until)
-        val monthDays = rule.byMonthDay.map { if (it > 0) it + days.toInt() else it }
-        return rule.copy(
-            until = until,
-            byDay = rule.byDay.map { it.copy(day = it.day.plus(days)) },
-            // A day that would leave the month (the 31st plus one) cannot be written; those stay.
-            byMonthDay = if (rule.byMonthDay.all { it > 0 } && monthDays.all { it in 1..31 }) monthDays else rule.byMonthDay,
-            // Every other week: the weeks move with the days, or a pair of days splits across two weeks.
-            wkst = if (rule.freq == Freq.WEEKLY && rule.interval > 1) rule.weekStart.plus(days) else rule.wkst,
-        )
+
+        /** Where the series' wall time [t] goes. Call [rule] on every rule first. */
+        fun wall(t: LocalDateTime): LocalDateTime = moved(t, placed) ?: t.plus(delta)
+
+        /** [t] moved as an occurrence of one of [rules] on a day named by its place, if it is one. */
+        private fun moved(t: LocalDateTime, rules: List<Pair<RecurrenceRule, RecurrenceRule>>): LocalDateTime? {
+            val date = t.toLocalDate()
+            for ((old, new) in rules) {
+                val inMonth = inMonth(old)
+                for ((j, w) in old.byDay.withIndex()) {
+                    if (w.ordinal == 0 || w.day != date.dayOfWeek || placeOf(date, w.ordinal < 0, inMonth) != w.ordinal) continue
+                    val day = nth(new.byDay[j], date, inMonth) ?: continue
+                    return day.atTime(t.toLocalTime()).plus(clock)
+                }
+            }
+            return null
+        }
+
+        /** [w]'s new place: the dragged one's, and the others' moved by as many. */
+        private fun place(w: WeekdayNum, inMonth: Boolean): Int {
+            val back = w.ordinal < 0
+            val before = placeOf(was.toLocalDate(), back, inMonth)
+            val after = placeOf(now.toLocalDate(), back, inMonth)
+            if (w.day == was.dayOfWeek && w.ordinal == before) {
+                // A 5th is in some months only: dragged there it is the last, as a 5th from the end is the 1st.
+                return if (inMonth && kotlin.math.abs(after) == 5) placeOf(now.toLocalDate(), !back, true) else after
+            }
+            val max = if (inMonth) 5 else 53
+            val n = w.ordinal + (after - before)
+            return if (back) n.coerceIn(-max, -1) else n.coerceIn(1, max)
+        }
+
+        /** The day [w] names in the month (or year) [date]'s one moves to, if there is one. */
+        private fun nth(w: WeekdayNum, date: LocalDate, inMonth: Boolean): LocalDate? {
+            if (inMonth) {
+                val month = YearMonth.from(date).plusMonths(months)
+                return month.atDay(1).with(TemporalAdjusters.dayOfWeekInMonth(w.ordinal, w.day)).takeIf { YearMonth.from(it) == month }
+            }
+            val year = date.year + years
+            val d = if (w.ordinal > 0) {
+                LocalDate.of(year.toInt(), 1, 1).with(TemporalAdjusters.nextOrSame(w.day)).plusWeeks(w.ordinal - 1L)
+            } else {
+                LocalDate.of(year.toInt(), 12, 31).with(TemporalAdjusters.previousOrSame(w.day)).minusWeeks(-w.ordinal - 1L)
+            }
+            return d.takeIf { it.year.toLong() == year }
+        }
+
+        companion object {
+            /** Whether a place in [rule]'s BYDAY counts in the month (else in the year), as RFC 5545 reads it. */
+            fun inMonth(rule: RecurrenceRule) = rule.freq == Freq.MONTHLY || rule.byMonth.isNotEmpty()
+
+            /** Whether [rule]'s BYDAY places mean anything: a weekly rule's do not, nor a yearly one's with BYWEEKNO. */
+            fun ranks(rule: RecurrenceRule) = rule.freq == Freq.MONTHLY || (rule.freq == Freq.YEARLY && (rule.byMonth.isNotEmpty() || rule.byWeekNo.isEmpty()))
+
+            /** [date]'s place among its weekday in its month (or year): 2 for the 2nd, -1 for the last when counted from the end. */
+            fun placeOf(date: LocalDate, back: Boolean, inMonth: Boolean): Int {
+                val at = if (inMonth) date.dayOfMonth else date.dayOfYear
+                val length = if (inMonth) date.lengthOfMonth() else date.lengthOfYear()
+                return if (back) -((length - at) / 7 + 1) else (at - 1) / 7 + 1
+            }
+        }
     }
 
     /**
-     * An EXDATE, RDATE or RECURRENCE-ID of [master] moved by [delta] in the series' own wall time,
-     * written like [start]. One kept in UTC and moved there would miss its occurrence by an hour
-     * whenever the move crosses a clock change.
+     * An EXDATE, RDATE or RECURRENCE-ID of [master] taken along by [move] in the series' own wall
+     * time, written like [start]. One kept in UTC and moved there would miss its occurrence by an
+     * hour whenever the move crosses a clock change.
      */
-    private fun shifted(master: Item, spec: TimeSpec, delta: Duration, start: TimeSpec): TimeSpec =
-        start.withLocal(Expansion.wallInSeries(master, spec).plus(delta))
+    private fun shifted(master: Item, spec: TimeSpec, move: Move, start: TimeSpec): TimeSpec =
+        start.withLocal(move.wall(Expansion.wallInSeries(master, spec)))
 
     /** [spec]'s wall time in the kind of [like]: a series keeps its zone when one occurrence is opened. */
     private fun kindOf(like: TimeSpec, spec: TimeSpec): TimeSpec = when (like) {

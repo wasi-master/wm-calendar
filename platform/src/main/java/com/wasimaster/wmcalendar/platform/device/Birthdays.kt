@@ -28,13 +28,16 @@ object Birthdays {
 
     data class Labels(val calendar: String, val birthday: (String) -> String, val anniversary: (String) -> String, val born: (Int) -> String, val account: String)
 
-    /** A contact date as written in contacts: "1990-05-17", "--05-17", "19900517", "05/17/1990". */
+    /** A contact date as written in contacts: "1990-05-17", "--05-17", "--0517" (vCard), "19900517", "05/17/1990". */
     fun parse(s: String): Pair<MonthDay, Int?>? {
         val t = s.trim()
         Regex("""^(\d{4})-(\d{1,2})-(\d{1,2})""").find(t)?.let { m -> return md(m.groupValues[2], m.groupValues[3])?.let { it to m.groupValues[1].toInt().takeIf { y -> y > 1800 } } }
         Regex("""^--(\d{1,2})-?(\d{1,2})""").find(t)?.let { m -> return md(m.groupValues[1], m.groupValues[2])?.let { it to null } }
         Regex("""^(\d{4})(\d{2})(\d{2})$""").find(t)?.let { m -> return md(m.groupValues[2], m.groupValues[3])?.let { it to m.groupValues[1].toInt().takeIf { y -> y > 1800 } } }
-        Regex("""^(\d{1,2})/(\d{1,2})/(\d{4})$""").find(t)?.let { m -> return md(m.groupValues[1], m.groupValues[2])?.let { it to m.groupValues[3].toInt() } }
+        // Month first, as US contacts write it; day first when that cannot be a date ("17/05/1990").
+        Regex("""^(\d{1,2})/(\d{1,2})/(\d{4})$""").find(t)?.let { m ->
+            return (md(m.groupValues[1], m.groupValues[2]) ?: md(m.groupValues[2], m.groupValues[1]))?.let { it to m.groupValues[3].toInt().takeIf { y -> y > 1800 } }
+        }
         return null
     }
 
@@ -54,7 +57,7 @@ object Birthdays {
                     accountId = account, source = SourceKind.CONTACTS, name = labels.calendar, color = 0xFFE67C73.toInt(), readOnly = true,
                     alertOwner = AlertOwner.WM, defaultAllDayAlarms = listOf(-540),
                 ),
-                actor = "setup",
+                actor = CalendarStore.SETUP,
             )
             store.collections.value.first { it.id == id }
         }
@@ -62,10 +65,11 @@ object Birthdays {
         val cols = arrayOf(
             ContactsContract.Data.LOOKUP_KEY, ContactsContract.Data.DISPLAY_NAME, ContactsContract.CommonDataKinds.Event.START_DATE, ContactsContract.CommonDataKinds.Event.TYPE,
         )
-        context.contentResolver.query(
+        // A null cursor is a contacts provider that could not be asked, not contacts with no birthdays to clear here.
+        (context.contentResolver.query(
             ContactsContract.Data.CONTENT_URI, cols, "${ContactsContract.Data.MIMETYPE} = ?",
             arrayOf(ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE), null,
-        )?.use { c ->
+        ) ?: return@withContext).use { c ->
             while (c.moveToNext()) {
                 val type = c.getInt(3)
                 if (type != ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY && type != ContactsContract.CommonDataKinds.Event.TYPE_ANNIVERSARY) continue

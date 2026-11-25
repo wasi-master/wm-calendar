@@ -77,7 +77,7 @@ class AccountStore(private val sql: Sql, private val store: CalendarStore, priva
             )
         }
         return try {
-            val cid = store.saveCollection(calendar(accountId), actor = "setup")
+            val cid = store.saveCollection(calendar(accountId), actor = CalendarStore.SETUP)
             sql.exec("UPDATE account SET state = 'OK' WHERE id = ?", accountId)
             store.reloadAccounts()
             accountId to cid
@@ -96,7 +96,7 @@ class AccountStore(private val sql: Sql, private val store: CalendarStore, priva
             )
         }
         try {
-            for (c in calendars(accountId)) store.saveCollection(c, actor = "setup")
+            for (c in calendars(accountId)) store.saveCollection(c, actor = CalendarStore.SETUP)
             sql.exec("UPDATE account SET state = 'OK' WHERE id = ?", accountId)
             store.reloadAccounts()
         } catch (t: Throwable) {
@@ -118,7 +118,7 @@ class AccountStore(private val sql: Sql, private val store: CalendarStore, priva
 
     /** Removes an account, its calendars and their events, and its log. */
     suspend fun remove(accountId: Long) {
-        for (c in store.collections.value.filter { it.accountId == accountId }) store.deleteCollection(c.id, actor = "setup")
+        for (c in store.collections.value.filter { it.accountId == accountId }) store.deleteCollection(c.id, actor = CalendarStore.SETUP)
         sql.transaction {
             sql.exec("DELETE FROM sync_log WHERE account_id = ?", accountId)
             sql.exec("DELETE FROM account WHERE id = ?", accountId)

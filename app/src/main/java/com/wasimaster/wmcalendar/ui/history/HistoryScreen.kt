@@ -41,25 +41,36 @@ fun HistoryScreen(uid: String, onBack: () -> Unit) {
     WmScreen(title = stringResource(R.string.history), onBack = onBack, route = "history") {
         if (entries.isEmpty()) Text(stringResource(R.string.history_empty), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         SettingsGroup {
-            for (e in entries) item(key = "${e.group}-${e.op}-${e.at}") {
-                val what = when (e.op) {
-                    "insert" -> R.string.history_insert
-                    "delete" -> R.string.history_delete
-                    else -> R.string.history_update
-                }
-                Column {
-                    WmRow(
-                        title = stringResource(what) + (if (e.undone) " (" + stringResource(R.string.history_undone) + ")" else ""),
-                        subtitle = e.at.atZone(ZoneId.systemDefault()).format(fmt) + " · " + stringResource(R.string.history_by, e.actor) + "\n" + diff(context, e.before, e.after),
-                    )
-                    val before = e.before
-                    if (e.op == "update" && before != null && before.masterId == null) {
-                        TextButton(onClick = {
-                            scope.launch {
-                                val current = host.store.item(before.id) ?: return@launch
-                                host.offerUndo(host.store.edit(current.id, current.start.local, before.copy(sequence = current.sequence), EditScope.ALL))
-                            }
-                        }, modifier = Modifier.padding(start = 56.dp)) { Text(stringResource(R.string.restore_this)) }
+            // A change to a whole series writes its exceptions too, under one uid, group and time:
+            // a key from those alone repeats, and a list with a key twice throws.
+            val seen = HashMap<String, Int>()
+            for (e in entries) {
+                val base = "${e.group}-${e.op}-${e.at.toEpochMilli()}-${(e.after ?: e.before)?.id}"
+                val n = (seen[base] ?: 0) + 1
+                seen[base] = n
+                item(key = if (n == 1) base else "$base#$n") {
+                    val what = when (e.op) {
+                        "insert" -> R.string.history_insert
+                        "delete" -> R.string.history_delete
+                        else -> R.string.history_update
+                    }
+                    Column {
+                        WmRow(
+                            title = stringResource(what) + (if (e.undone) " (" + stringResource(R.string.history_undone) + ")" else ""),
+                            subtitle = e.at.atZone(ZoneId.systemDefault()).format(fmt) + " · " + stringResource(R.string.history_by, e.actor) + "\n" + diff(context, e.before, e.after),
+                        )
+                        val before = e.before
+                        if (e.op == "update" && before != null && before.masterId == null) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    val current = host.store.item(before.id) ?: return@launch
+                                    // A calendar now read-only, or a version the store refuses, is said rather than crashing.
+                                    runCatching { host.store.edit(current.id, current.start.local, before.copy(sequence = current.sequence), EditScope.ALL) }
+                                        .onSuccess { host.offerUndo(it) }
+                                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else host.say(it.message ?: it.javaClass.simpleName) }
+                                }
+                            }, modifier = Modifier.padding(start = 56.dp)) { Text(stringResource(R.string.restore_this)) }
+                        }
                     }
                 }
             }

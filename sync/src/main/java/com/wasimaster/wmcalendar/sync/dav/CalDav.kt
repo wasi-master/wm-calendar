@@ -102,18 +102,20 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
 
     suspend fun sync(account: Account): Outcome {
         val colls = store.collections.value.filter { it.accountId == account.id && it.source == SourceKind.CALDAV }
+        // Where this sync began: what is changed here after it, while the pull runs, is left for the next push rather than written over.
+        val mark = store.lastJournalId()
         val (pushed, conflicts) = push(account, colls.map { it.id }.toSet())
         var a = 0; var u = 0; var r = 0
         for (c in colls) {
             if (!c.syncEnabled) continue
             val url = c.remoteId ?: continue
-            val res = pull(account.id, c.id, url)
+            val res = pull(account.id, c.id, url, mark)
             a += res.added; u += res.updated; r += res.removed
         }
         return Outcome(pushed, a, u, r, conflicts)
     }
 
-    private suspend fun pull(accountId: Long, collectionId: Long, url: String): com.wasimaster.wmcalendar.engine.ics.ImportResult {
+    private suspend fun pull(accountId: Long, collectionId: Long, url: String, mark: Long): com.wasimaster.wmcalendar.engine.ics.ImportResult {
         val tokKey = "tok:$collectionId"
         val extra = store.accountStore.extra(accountId)
         val known = store.itemsWithExtra(collectionId, HREF)
@@ -121,15 +123,25 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
         var deleted: List<String>
         var newToken: String? = null
         val token = extra[tokKey]
-        val viaToken = token?.let {
-            runCatching {
-                dav.report(url, 1, """<?xml version="1.0" encoding="utf-8"?><d:sync-collection xmlns:d="DAV:"><d:sync-token>${Dav.escape(it)}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>""")
-            }.getOrNull()
+        fun since(t: String) = runCatching {
+            dav.report(url, 1, """<?xml version="1.0" encoding="utf-8"?><d:sync-collection xmlns:d="DAV:"><d:sync-token>${Dav.escape(t)}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>""")
+        }.getOrNull()
+        // A server may send only part of the changes, marking the collection 507 (RFC 6578 3.6): asked again from the token it gave until all came.
+        var viaToken = token?.let(::since)
+        val states = LinkedHashMap<String, Boolean>()
+        var rounds = 0
+        while (viaToken != null) {
+            for (r in viaToken.responses) if (!r.href.endsWith("/") && r.href != url) {
+                if (r.status in 200..299) states[r.href] = true else if (r.status == 404) states[r.href] = false
+            }
+            newToken = viaToken.syncToken
+            val more = viaToken.responses.any { it.status == 507 && (it.href.endsWith("/") || it.href == url) }
+            if (!more || newToken == null || newToken == token || ++rounds > 100) break
+            viaToken = since(newToken) ?: break
         }
         if (viaToken != null) {
-            changed = viaToken.responses.filter { it.status in 200..299 && !it.href.endsWith("/") }.map { it.href }
-            deleted = viaToken.responses.filter { it.status == 404 }.map { it.href }
-            newToken = viaToken.syncToken
+            changed = states.filterValues { it }.keys.toList()
+            deleted = states.filterValues { !it }.keys.toList()
         } else {
             // No token, or the server forgot it: compare every ETag.
             val list = dav.propfind(url, 1, "<d:getetag/><d:resourcetype/><d:sync-token/>")
@@ -146,6 +158,9 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
             val body = """<?xml version="1.0" encoding="utf-8"?><c:calendar-multiget xmlns:d="DAV:" xmlns:c="$CALDAV"><d:prop><d:getetag/><c:calendar-data/></d:prop>""" +
                 chunk.joinToString("") { "<d:href>${Dav.escape(URI(it).rawPath)}</d:href>" } + "</c:calendar-multiget>"
             for (resp in dav.report(url, 1, body).responses) {
+                // Deleted between the listing and this read: the token stays, so the next listing names it as deleted.
+                // Moved on, the token would never mention it again and it would stay here for ever.
+                if (resp.status == 404) { newToken = null; continue }
                 val data = resp.text(CALDAV + "calendar-data") ?: continue
                 val etag = resp.text(DAV + "getetag")
                 for (s in IcsCodec.decode(data, zone).series) {
@@ -153,7 +168,7 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
                 }
             }
         }
-        val result = store.applyRemote(collectionId, upserts, deleted.toSet(), HREF, "Server changes", actor = "sync")
+        val result = store.applyRemote(collectionId, upserts, deleted.toSet(), HREF, "Server changes", actor = "sync", localSince = mark)
         newToken?.let { store.accountStore.setExtra(accountId, mapOf(tokKey to it)) }
         return result
     }
@@ -168,38 +183,73 @@ class CalDavSync(private val store: CalendarStore, private val dav: Dav, private
         var pushed = 0
         var conflicts = 0
         val done = HashSet<Long>()
-        for (row in all.filter { it.actor != "sync" }) {
-            val current = store.itemNow(row.itemId)
-            val before = row.before
-            val masterId = current?.masterId ?: current?.id ?: before?.masterId
-            // Gone from this account's calendar (deleted or moved): its resource goes.
-            if (before != null && before.masterId == null && before.collectionId in collections && (current == null || current.collectionId != before.collectionId)) {
-                before.extra[HREF]?.let { href -> if (dav.delete(href, before.extra[ETAG])) pushed++ }
-                if (current != null) store.annotate(current.id, mapOf(HREF to null, ETAG to null))
-            }
-            if (masterId == null || !done.add(masterId)) continue
-            val master = store.itemNow(masterId) ?: continue
-            if (master.collectionId !in collections) continue
-            val coll = colls[master.collectionId] ?: continue
-            if (coll.readOnly) continue
-            val (m, overrides) = store.series(masterId) ?: continue
-            val ics = IcsCodec.encode(listOf(IcsSeries(m, overrides)))
-            val href = m.extra[HREF] ?: (coll.remoteId!! + safe(m.uid) + ".ics")
-            when (val res = dav.put(href, ics, m.extra[ETAG], create = m.extra[HREF] == null)) {
-                is Dav.PutResult.Ok -> {
-                    store.annotate(masterId, mapOf(HREF to href, ETAG to res.etag))
-                    pushed++
+        // How far the push got: a failure part way keeps what went up, so it is not sent again over a change made there since.
+        var mark = since
+        var at = since
+        try {
+            for (row in all.filter { it.actor != "sync" }) {
+                mark = at
+                at = row.id
+                val current = store.itemNow(row.itemId)
+                val before = row.before
+                val masterId = current?.masterId ?: current?.id ?: before?.masterId
+                // Gone from this account's calendar (deleted or moved): its resource goes.
+                if (before != null && before.masterId == null && before.collectionId in collections && (current == null || current.collectionId != before.collectionId)) {
+                    before.extra[HREF]?.let { href ->
+                        var gone = dav.delete(href, before.extra[ETAG])
+                        // Moved to another calendar here while changed on the server: the move wins, as an edit's PUT does, or it would be in both.
+                        if (!gone && current != null) gone = dav.delete(href, runCatching { dav.get(href).second }.getOrNull())
+                        if (gone) pushed++
+                    }
+                    if (current != null) store.annotate(current.id, mapOf(HREF to null, ETAG to null))
                 }
-                Dav.PutResult.Conflict -> {
-                    // Changed on both sides: the edit made here wins; the server's copy stays in history as overwritten.
-                    conflicts++
-                    val (_, etag) = runCatching { dav.get(href) }.getOrDefault("" to null)
-                    (dav.put(href, ics, etag, create = false) as? Dav.PutResult.Ok)?.let { store.annotate(masterId, mapOf(HREF to href, ETAG to it.etag)); pushed++ }
+                if (masterId == null || !done.add(masterId)) continue
+                val master = store.itemNow(masterId) ?: continue
+                if (master.collectionId !in collections) continue
+                val coll = colls[master.collectionId] ?: continue
+                if (coll.readOnly) continue
+                val (m, overrides) = store.series(masterId) ?: continue
+                val ics = IcsCodec.encode(listOf(IcsSeries(m, overrides)))
+                val href = m.extra[HREF] ?: (coll.remoteId!! + safe(m.uid) + ".ics")
+                when (val res = dav.put(href, ics, m.extra[ETAG], create = m.extra[HREF] == null)) {
+                    is Dav.PutResult.Ok -> {
+                        store.annotate(masterId, mapOf(HREF to href, ETAG to res.etag))
+                        pushed++
+                    }
+                    Dav.PutResult.Conflict -> {
+                        // Changed on both sides: the edit made here wins; the server's copy stays in history as overwritten.
+                        conflicts++
+                        val got = runCatching { dav.get(href) }
+                        val gone = (got.exceptionOrNull() as? SyncProblem)?.kind == SyncProblem.Kind.NOT_FOUND
+                        // Gone because it moved to another calendar of the account: the edit follows it there, and the copy here
+                        // keeps its old address so the next read moves it too. Written again where it was, it would be in both.
+                        val moved = if (gone) movedTo(m.uid, collections - coll.id, colls) else null
+                        if (moved != null) {
+                            if (dav.put(moved.first, ics, moved.second, create = false) is Dav.PutResult.Ok) pushed++
+                        } else {
+                            (dav.put(href, ics, got.getOrNull()?.second, create = false) as? Dav.PutResult.Ok)?.let { store.annotate(masterId, mapOf(HREF to href, ETAG to it.etag)); pushed++ }
+                        }
+                    }
                 }
             }
+        } catch (e: Exception) {
+            if (mark > since) store.accountStore.setExtra(account.id, mapOf(wmKey to mark.toString()))
+            throw e
         }
         store.accountStore.setExtra(account.id, mapOf(wmKey to all.last().id.toString()))
         return pushed to conflicts
+    }
+
+    /** Where the event [uid] is in another of [others] on the server, with its ETag; null when nowhere or the server cannot say. */
+    private fun movedTo(uid: String, others: Set<Long>, colls: Map<Long, com.wasimaster.wmcalendar.engine.Collection>): Pair<String, String?>? {
+        val query = """<?xml version="1.0" encoding="utf-8"?><c:calendar-query xmlns:d="DAV:" xmlns:c="$CALDAV"><d:prop><d:getetag/></d:prop>""" +
+            """<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:prop-filter name="UID"><c:text-match collation="i;octet">${Dav.escape(uid)}</c:text-match></c:prop-filter></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>"""
+        for (id in others) {
+            val url = colls[id]?.remoteId ?: continue
+            val found = runCatching { dav.report(url, 1, query) }.getOrNull()?.responses?.firstOrNull { it.status in 200..299 && !it.href.endsWith("/") } ?: continue
+            return found.href to found.text(DAV + "getetag")
+        }
+        return null
     }
 
     private fun safe(uid: String) = uid.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)

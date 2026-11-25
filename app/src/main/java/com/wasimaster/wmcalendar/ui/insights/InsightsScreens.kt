@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,12 +95,13 @@ fun InsightsScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit = {}) {
     val host = LocalHost.current
     val p = host.prefs
     val context = LocalContext.current
-    var period by remember { mutableStateOf(Period.WEEK) }
-    var back by remember { mutableIntStateOf(0) }
+    // Saved, so turning the phone keeps the stretch being looked at.
+    var period by rememberSaveable { mutableStateOf(Period.WEEK) }
+    var back by rememberSaveable { mutableIntStateOf(0) }
     val range = rangeOf(period, back, host.today, Looks.firstDay(p))
     val calendars by host.store.collections.collectAsState()
     val changes = host.store.changes.collectAsState().value
-    val reports by produceState<Pair<Insights.Report, Insights.Report>?>(null, range, changes) {
+    val reports by produceState<Pair<Insights.Report, Insights.Report>?>(null, range, changes, host.zone) {
         value = withContext(Dispatchers.IO) {
             val prev = Insights.previous(range)
             Insights.report(host.store.queryInstances(range, host.zone), range) to Insights.report(host.store.queryInstances(prev, host.zone), prev)
@@ -257,8 +259,10 @@ fun ZonesScreen(onBack: () -> Unit, onNew: (LocalDateTime) -> Unit) {
     val context = LocalContext.current
     val home = host.zone
     val zones = listOf(home) + p[S.zonesList].lines().map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { runCatching { ZoneId.of(it) }.getOrNull() }.filter { it != home }
-    var day by remember { mutableStateOf(host.today) }
-    var hour by remember { mutableIntStateOf(host.now.hour) }
+        // One row a zone: the list's keys are zone ids, and a line written twice (" Asia/Dhaka") would repeat one and throw.
+        .distinct()
+    var day by rememberSaveable { mutableStateOf(host.today) }
+    var hour by rememberSaveable { mutableIntStateOf(host.now.hour) }
     var picking by remember { mutableStateOf(false) }
     val use24 = Looks.use24h(context, p)
     val work = p[S.workStart] / 60 until (p[S.workEnd] + 59) / 60

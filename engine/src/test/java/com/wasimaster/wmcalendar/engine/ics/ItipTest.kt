@@ -98,7 +98,7 @@ class ItipTest {
         assertTrue("METHOD:REPLY" in text)
         assertEquals(1, Regex("ATTENDEE").findAll(text).count())
         assertTrue(Regex("ATTENDEE;CN=Me;PARTSTAT=ACCEPTED:mailto:me@example.org").containsMatchIn(text))
-        assertTrue("ORGANIZER:mailto:ana@example.com" in text)
+        assertTrue(text, "ORGANIZER;CN=Ana:mailto:ana@example.com" in text)
         // And it reads back as a reply from the person.
         val back = Itip.outcome(Itip.read(text)!!, null) as ItipOutcome.Reply
         assertEquals("me@example.org", back.email)

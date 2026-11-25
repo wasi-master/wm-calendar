@@ -161,16 +161,23 @@ class CalendarStore(
     }
 
     override fun digests(range: DayRange, zone: ZoneId): Flow<List<DayDigest>> =
-        instances(range, zone).map { list -> digestsOf(range, list) }
+        instances(range, zone).map { list -> digestsOf(range, list, zone) }
 
-    fun digestsOf(range: DayRange, list: List<Instance>): List<DayDigest> {
+    /**
+     * Counts, busy minutes and colours per day of [range], for [list] seen from [zone]. Busy time
+     * is measured in instants: when clocks go back an hour, wall times would lose it (01:30 to
+     * 01:15 is 45 minutes, not none), and when they go forward they would count one that never was.
+     */
+    fun digestsOf(range: DayRange, list: List<Instance>, zone: ZoneId): List<DayDigest> {
         val byDay = HashMap<LocalDate, MutableList<Instance>>()
         for (i in list) for (d in i.days) if (d in range) byDay.getOrPut(d) { ArrayList() } += i
         return range.map { d ->
             val day = byDay[d].orEmpty()
+            val dayStart = d.atStartOfDay(zone).toInstant()
+            val dayEnd = d.plusDays(1).atStartOfDay(zone).toInstant()
             val busy = day.filter { !it.allDay && it.busy }.sumOf { i ->
-                val s = maxOf(i.startLocal, d.atStartOfDay())
-                val e = minOf(i.endLocal, d.plusDays(1).atStartOfDay())
+                val s = maxOf(i.start, dayStart)
+                val e = minOf(i.end, dayEnd)
                 Duration.between(s, e).toMinutes().coerceAtLeast(0)
             }.toInt()
             DayDigest(d, day.size, busy, day.map { it.color }.distinct().take(3))
@@ -215,7 +222,9 @@ class CalendarStore(
      * The words of [query] to look up. Other characters part words, as they do in the index
      * ("O'Neil" is "O" and "Neil"); vowel signs are part of a word, as in Bengali.
      */
-    private fun searchWords(query: String): List<String> = query.split(Regex("[^\\p{L}\\p{M}\\p{N}@._-]+")).filter { it.isNotEmpty() }
+    private fun searchWords(query: String): List<String> =
+        // A "word" of only joiners ("Lunch - Bob") is no word to the index; asked for, it would match nothing.
+        query.split(Regex("[^\\p{L}\\p{M}\\p{N}@._-]+")).filter { w -> w.any { it.isLetterOrDigit() } }
 
     /**
      * [query] with the days it names read out ("dentist last year"): every occurrence in those
@@ -243,9 +252,9 @@ class CalendarStore(
     /** One change as the journal holds it, for stepping back through them: its group, when, and what it said. */
     data class Moment(val group: Long, val at: Instant, val label: String, val actor: String)
 
-    /** The latest [limit] changes to events, newest first. */
+    /** The latest [limit] changes to events, newest first. Setting up or removing an account is not one. */
     fun moments(limit: Int = 400): List<Moment> = sql.query(
-        "SELECT grp, MIN(ts), MAX(label), MAX(actor) FROM journal WHERE entity = 'item' GROUP BY grp ORDER BY grp DESC LIMIT ?", limit,
+        "SELECT grp, MIN(ts), MAX(label), MAX(actor) FROM journal WHERE entity = 'item' AND actor != '$SETUP' GROUP BY grp ORDER BY grp DESC LIMIT ?", limit,
     ) { Moment(it.long(0), Instant.ofEpochMilli(it.long(1)), it.string(2) ?: "", it.string(3) ?: "") }
 
     /**
@@ -283,7 +292,7 @@ class CalendarStore(
 
     /** Changes to events after [since], oldest first, for "while you were away". */
     fun changesSince(since: Instant, limit: Int = 2000): List<com.wasimaster.wmcalendar.engine.Changes.Row> = sql.query(
-        "SELECT actor, ts, op, before, after FROM journal WHERE entity = 'item' AND ts > ? AND undone_by IS NULL ORDER BY id LIMIT ?", since.toEpochMilli(), limit,
+        "SELECT actor, ts, op, before, after FROM journal WHERE entity = 'item' AND ts > ? AND undone_by IS NULL AND actor != '$SETUP' ORDER BY id LIMIT ?", since.toEpochMilli(), limit,
     ) {
         com.wasimaster.wmcalendar.engine.Changes.Row(
             it.string(0) ?: "", Instant.ofEpochMilli(it.long(1)), it.string(2) ?: "",
@@ -530,16 +539,21 @@ class CalendarStore(
         }
     }
 
-    private fun seriesNow(masterId: Long): Pair<Item, List<Item>> =
-        (loadItem(masterId) ?: throw NoSuchElementException("No event $masterId")) to overridesOf(masterId)
+    /** A series and its changed occurrences; null when [masterId] is gone (deleted by a sync while a sheet was open). */
+    private fun seriesNow(masterId: Long): Pair<Item, List<Item>>? = seriesNowOf(masterId)
+
+    /** What a change to an event that is no longer there does: nothing, and its undo nothing either. */
+    private fun nothing(label: String) = UndoToken(0L, label)
+
+    private fun nothingPreview(scope: EditScope) = EditPreview(scope, affected = 0, overridesLost = 0, overridesKept = 0, notified = 0)
 
     override suspend fun previewEdit(masterId: Long, occurrence: LocalDateTime, edited: Item, scope: EditScope): EditPreview = withContext(io) {
-        val (m, o) = seriesNow(masterId)
+        val (m, o) = seriesNow(masterId) ?: return@withContext nothingPreview(scope)
         EditPlanner.planEdit(m, o, occurrence, edited, scope).preview
     }
 
     override suspend fun edit(masterId: Long, occurrence: LocalDateTime, edited: Item, scope: EditScope, actor: String): UndoToken = withContext(io) {
-        val (m, o) = seriesNow(masterId)
+        val (m, o) = seriesNow(masterId) ?: return@withContext nothing("Change “${edited.title.ifBlank { "event" }}”")
         if (!m.isRecurring) {
             mutate(actor, "Change “${edited.title.ifBlank { "event" }}”") { update(edited.copy(id = m.id, uid = m.uid, sequence = m.sequence + 1)) }.second
         } else {
@@ -557,7 +571,8 @@ class CalendarStore(
         if (occurrences.isEmpty() || by.isZero) return@withContext null
         mutate(actor, label) {
             for ((masterId, occurrence) in occurrences.distinct()) {
-                val (m, o) = seriesNow(masterId)
+                // All or nothing: a run moved in part would leave the rest overlapping.
+                val (m, o) = seriesNow(masterId) ?: throw NoSuchElementException("No event $masterId")
                 if (!m.isRecurring) {
                     update(m.copy(start = m.start.plus(by), end = m.end.plus(by), sequence = m.sequence + 1))
                     continue
@@ -571,18 +586,18 @@ class CalendarStore(
     }
 
     override suspend fun previewDelete(masterId: Long, occurrence: LocalDateTime, scope: EditScope): EditPreview = withContext(io) {
-        val (m, o) = seriesNow(masterId)
+        val (m, o) = seriesNow(masterId) ?: return@withContext nothingPreview(scope)
         EditPlanner.planDelete(m, o, occurrence, scope).preview
     }
 
     override suspend fun delete(masterId: Long, occurrence: LocalDateTime, scope: EditScope, actor: String): UndoToken = withContext(io) {
-        val (m, o) = seriesNow(masterId)
+        val (m, o) = seriesNow(masterId) ?: return@withContext nothing("Delete “event”")
         val plan = EditPlanner.planDelete(m, o, occurrence, scope)
         mutate(actor, "Delete “${m.title.ifBlank { "event" }}”") { apply(this, plan.ops) }.second
     }
 
     override suspend fun duplicate(masterId: Long, collectionId: Long?, actor: String): Pair<Long, UndoToken> = withContext(io) {
-        val (m, o) = seriesNow(masterId)
+        val (m, o) = seriesNow(masterId) ?: return@withContext 0L to nothing("Duplicate “event”")
         mutate(actor, "Duplicate “${m.title.ifBlank { "event" }}”") {
             val uid = EditPlanner.newUid()
             val target = collectionId ?: m.collectionId
@@ -593,7 +608,7 @@ class CalendarStore(
     }
 
     override suspend fun move(masterId: Long, collectionId: Long, actor: String): UndoToken = withContext(io) {
-        val (m, o) = seriesNow(masterId)
+        val (m, o) = seriesNow(masterId) ?: return@withContext nothing("Move “event”")
         mutate(actor, "Move “${m.title.ifBlank { "event" }}”") {
             // Where it lived on a server or in the phone stays behind; the journal keeps it for the source to delete.
             if (collectionId == m.collectionId) return@mutate
@@ -606,8 +621,9 @@ class CalendarStore(
     private fun unbound(extra: Map<String, String>) = extra.filterKeys { k -> SOURCE_BOUND.none { k.startsWith(it) } }
 
     override suspend fun undo(token: UndoToken): UndoToken? = withContext(io) {
+        // Setting up or removing an account is not undone here: its calendars would come back without it.
         val rows = sql.query(
-            "SELECT entity, entity_id, op, before, after FROM journal WHERE grp = ? AND undone_by IS NULL ORDER BY id DESC", token.group,
+            "SELECT entity, entity_id, op, before, after FROM journal WHERE grp = ? AND undone_by IS NULL AND actor != '$SETUP' ORDER BY id DESC", token.group,
         ) { listOf(it.string(0), it.long(1).toString(), it.string(2), it.string(3), it.string(4)) }
         if (rows.isEmpty()) return@withContext null
         val label = token.label.removePrefix("Undo: ").let { if (token.label.startsWith("Undo: ")) it else "Undo: $it" }
@@ -633,11 +649,11 @@ class CalendarStore(
     }
 
     override suspend fun lastUndoable(): UndoToken? = withContext(io) {
-        sql.one("SELECT grp, label FROM journal WHERE undone_by IS NULL AND actor != 'sync' ORDER BY id DESC LIMIT 1") { UndoToken(it.long(0), it.string(1) ?: "") }
+        sql.one("SELECT grp, label FROM journal WHERE undone_by IS NULL AND actor NOT IN ('sync', '$SETUP') ORDER BY id DESC LIMIT 1") { UndoToken(it.long(0), it.string(1) ?: "") }
     }
 
     override suspend fun history(uid: String): List<HistoryEntry> = withContext(io) {
-        sql.query("SELECT ts, actor, op, before, after, grp, undone_by FROM journal WHERE uid = ? ORDER BY id DESC", uid) {
+        sql.query("SELECT ts, actor, op, before, after, grp, undone_by FROM journal WHERE uid = ? AND actor != '$SETUP' ORDER BY id DESC", uid) {
             HistoryEntry(
                 at = Instant.ofEpochMilli(it.long(0)), actor = it.string(1) ?: "", op = it.string(2) ?: "",
                 before = it.string(3)?.let(ItemCodec::decode), after = it.string(4)?.let(ItemCodec::decode),
@@ -667,13 +683,19 @@ class CalendarStore(
      * Sets [values] in an item's [Item.extra] without a journal entry or a change of its
      * own: a source noting the id the other side gave it.
      */
-    fun annotate(itemId: Long, values: Map<String, String?>) = synchronized(lock) {
-        val item = loadItem(itemId) ?: return@synchronized
-        val extra = item.extra.toMutableMap()
-        for ((k, v) in values) if (v == null) extra.remove(k) else extra[k] = v
-        val next = item.copy(extra = extra)
-        sql.exec("UPDATE item SET json = ?, dirty = 0 WHERE id = ?", ItemCodec.encode(next), itemId)
-        cache[itemId] = next
+    fun annotate(itemId: Long, values: Map<String, String?>) {
+        // The database first, then the cache, as in [mutate]: holding the cache while waiting
+        // for a change under way to commit, which itself waits for the cache, never ends.
+        sql.transaction {
+            synchronized(lock) {
+                val item = loadItem(itemId) ?: return@transaction
+                val extra = item.extra.toMutableMap()
+                for ((k, v) in values) if (v == null) extra.remove(k) else extra[k] = v
+                val next = item.copy(extra = extra)
+                sql.exec("UPDATE item SET json = ?, dirty = 0 WHERE id = ?", ItemCodec.encode(next), itemId)
+                cache[itemId] = next
+            }
+        }
     }
 
     /** One change from the journal, for a source pushing local edits out. */
@@ -725,7 +747,7 @@ class CalendarStore(
      * days off as [isOff] says now. One journal step; nothing written when nothing changes.
      */
     suspend fun applyWorkdays(masterId: Long, isOff: (LocalDate) -> Boolean, until: LocalDateTime, actor: String = "you"): UndoToken? = withContext(io) {
-        val (m, o) = seriesNow(masterId)
+        val (m, o) = seriesNow(masterId) ?: return@withContext null
         val (next, overrides) = com.wasimaster.wmcalendar.engine.Workdays.apply(m, o, isOff, until)
         val moved = o.filter { it.extra[com.wasimaster.wmcalendar.engine.SkipRule.MOVED] != null }
         val fresh = overrides.filter { it.id == 0L }
@@ -757,7 +779,7 @@ class CalendarStore(
     /** The series with [uid] and the calendar it is in, for matching an invitation file to it. */
     fun seriesByUid(uid: String): Pair<Long, IcsSeries>? {
         val (id, coll) = findSeries(uid) ?: return null
-        val (m, o) = seriesNow(id)
+        val (m, o) = seriesNow(id) ?: return null
         return coll to IcsSeries(m, o)
     }
 
@@ -770,7 +792,11 @@ class CalendarStore(
     private fun normal(i: Item) = i.copy(id = 0, collectionId = 0, masterId = null, created = null, modified = null)
 
     private fun sameSeries(masterId: Long, incoming: IcsSeries): Boolean {
-        val (m, o) = seriesNow(masterId)
+        val (m, o) = seriesNow(masterId) ?: return false
+        return sameSeries(m, o, incoming)
+    }
+
+    private fun sameSeries(m: Item, o: List<Item>, incoming: IcsSeries): Boolean {
         if (normal(m) != normal(incoming.master)) return false
         val mine = o.associateBy { it.recurrenceId!!.local }
         return mine.size == incoming.overrides.size && incoming.overrides.all { x -> mine[x.recurrenceId!!.local]?.let { normal(it) == normal(x) } == true }
@@ -792,7 +818,22 @@ class CalendarStore(
 
     /** What importing [series] into [collectionId] would do, without doing it. */
     suspend fun previewImport(collectionId: Long, series: List<IcsSeries>, mode: ImportMode): ImportResult = withContext(io) {
-        val fates = series.map { fate(collectionId, it, mode).first }
+        // A file that names one UID twice: [import] writes the first, then meets it as the existing copy.
+        val written = HashMap<String, IcsSeries>()
+        val fates = series.map { s ->
+            val before = written[s.uid]
+            val fate = when {
+                mode == ImportMode.KEEP_BOTH -> Fate.ADD
+                before == null -> fate(collectionId, s, mode).first
+                sameSeries(before.master, before.overrides, s) || mode == ImportMode.SKIP_EXISTING -> Fate.SAME
+                else -> Fate.UPDATE
+            }
+            if (fate == Fate.ADD || fate == Fate.UPDATE) {
+                // As [writeSeries] stores it: the master without a recurrence id, overrides only for a series.
+                written[s.uid] = IcsSeries(s.master.copy(masterId = null, recurrenceId = null), if (s.master.isRecurring) s.overrides.map { it.copy(uid = s.uid) } else emptyList())
+            }
+            fate
+        }
         ImportResult(
             added = fates.count { it == Fate.ADD }, updated = fates.count { it == Fate.UPDATE },
             same = fates.count { it == Fate.SAME }, elsewhere = fates.count { it == Fate.ELSEWHERE },
@@ -837,15 +878,25 @@ class CalendarStore(
     }
 
     /**
+     * The UIDs changed here, by anyone but [actor], after journal row [since]: edits made while
+     * a pull was on its way, which the copy it brings must not overwrite. The next push sends them.
+     */
+    private fun changedHereSince(since: Long?, actor: String): Set<String> = if (since == null) emptySet() else
+        sql.query("SELECT DISTINCT uid FROM journal WHERE id > ? AND entity = 'item' AND actor != ? AND uid IS NOT NULL", since, actor) { it.string(0)!! }.toSet()
+
+    /**
      * Makes [collectionId] hold exactly [series], changing only what differs: the way a
      * subscription is refreshed. Not offered as an undo, since the next refresh would redo it.
+     * With [localSince] (the [lastJournalId] when the pull began), a series changed here since
+     * is left as it is, counted as same, rather than written over or removed.
      */
-    suspend fun replaceContents(collectionId: Long, series: List<IcsSeries>, label: String, actor: String = "sync"): ImportResult = withContext(io) {
+    suspend fun replaceContents(collectionId: Long, series: List<IcsSeries>, label: String, actor: String = "sync", localSince: Long? = null): ImportResult = withContext(io) {
         var r = ImportResult()
         mutate(actor, label) {
+            val kept = changedHereSince(localSince, actor)
             val incoming = series.associateBy { it.uid }
             val mine = sql.query("SELECT id, uid FROM item WHERE collection_id = ? AND master_id IS NULL AND deleted = 0", collectionId) { it.long(0) to (it.string(1) ?: "") }
-            for ((id, uid) in mine) if (uid !in incoming) {
+            for ((id, uid) in mine) if (uid !in incoming && uid !in kept) {
                 overridesOf(id).forEach { delete(it.id) }
                 delete(id)
                 r = r.copy(removed = r.removed + 1)
@@ -855,6 +906,7 @@ class CalendarStore(
             for (s in incoming.values) {
                 val existing = byUid[s.uid]
                 when {
+                    s.uid in kept -> r = r.copy(same = r.same + 1)
                     existing == null -> {
                         // The same UID in another calendar is another copy; this one stays apart.
                         writeSeries(this, collectionId, s, s.uid, null); r = r.copy(added = r.added + 1)
@@ -871,14 +923,17 @@ class CalendarStore(
 
     /**
      * A server's changes to [collectionId]: [upserts] added or rewritten (matched by UID),
-     * and the series whose [hrefKey] in [Item.extra] is in [deleted] removed.
+     * and the series whose [hrefKey] in [Item.extra] is in [deleted] removed. [localSince] as
+     * for [replaceContents]: what was changed here during the pull stays, for the next push.
      */
-    suspend fun applyRemote(collectionId: Long, upserts: List<IcsSeries>, deleted: Set<String>, hrefKey: String, label: String, actor: String = "sync"): ImportResult = withContext(io) {
+    suspend fun applyRemote(collectionId: Long, upserts: List<IcsSeries>, deleted: Set<String>, hrefKey: String, label: String, actor: String = "sync", localSince: Long? = null): ImportResult = withContext(io) {
         if (upserts.isEmpty() && deleted.isEmpty()) return@withContext ImportResult()
         var r = ImportResult()
         mutate(actor, label) {
+            val kept = changedHereSince(localSince, actor)
             val mine = sql.query("SELECT id, uid FROM item WHERE collection_id = ? AND master_id IS NULL AND deleted = 0", collectionId) { it.long(0) to (it.string(1) ?: "") }
-            for ((id, _) in mine) {
+            for ((id, uid) in mine) {
+                if (uid in kept) continue
                 val href = loadItem(id)?.extra?.get(hrefKey) ?: continue
                 if (href in deleted) {
                     overridesOf(id).forEach { delete(it.id) }
@@ -890,6 +945,7 @@ class CalendarStore(
             for (s in upserts.associateBy { it.uid }.values) {
                 val existing = byUid[s.uid]?.takeIf { loadItem(it) != null }
                 when {
+                    s.uid in kept -> r = r.copy(same = r.same + 1)
                     existing == null -> { writeSeries(this, collectionId, s, s.uid, null); r = r.copy(added = r.added + 1) }
                     sameSeries(existing, s) -> r = r.copy(same = r.same + 1)
                     else -> { writeSeries(this, collectionId, s, s.uid, existing); r = r.copy(updated = r.updated + 1) }
@@ -923,7 +979,7 @@ class CalendarStore(
     fun ensureStarterCalendar(accountName: String, calendarName: String, color: Int): Long? {
         if (sql.long("SELECT COUNT(*) FROM collection") != 0L) return null
         val account = localAccount(accountName)
-        return mutate("setup", "Add calendar") {
+        return mutate(SETUP, "Add calendar") {
             saveCollection(Collection(accountId = account, source = SourceKind.LOCAL, name = calendarName, color = color))
         }.first
     }
@@ -934,5 +990,8 @@ class CalendarStore(
 
         /** Extra keys naming where an item lives at its source; a copy or a move must not carry them. */
         val SOURCE_BOUND = listOf("dav:", "device:", "google:", "graph:", "tp:")
+
+        /** The actor of first-run setup and of adding or removing an account: journalled for sources, never undone or shown as history. */
+        const val SETUP = "setup"
     }
 }

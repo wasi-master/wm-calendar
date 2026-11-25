@@ -206,16 +206,19 @@ internal fun MiniMonth(
                 }
             }
         }
-        // One node per day for TalkBack; taps land on the canvas.
-        Column(Modifier.fillMaxSize()) {
-            weeks.forEach { ws ->
-                Row(Modifier.weight(1f).fillMaxWidth()) {
-                    for (c in 0 until 7) {
-                        val d = ws.plusDays(c.toLong())
-                        Box(Modifier.weight(1f).fillMaxSize().clearAndSetSemantics {
-                            contentDescription = describe(d, byDay[d].orEmpty())
-                            onClick { onTap(d); true }
-                        })
+        // One node per day for TalkBack; taps land on the canvas. Left to right, as the canvas draws the days:
+        // in a right-to-left language each node would otherwise sit over the mirrored day.
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+            Column(Modifier.fillMaxSize()) {
+                weeks.forEach { ws ->
+                    Row(Modifier.weight(1f).fillMaxWidth()) {
+                        for (c in 0 until 7) {
+                            val d = ws.plusDays(c.toLong())
+                            Box(Modifier.weight(1f).fillMaxSize().clearAndSetSemantics {
+                                contentDescription = describe(d, byDay[d].orEmpty())
+                                onClick { onTap(d); true }
+                            })
+                        }
                     }
                 }
             }
@@ -230,7 +233,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.DayList(day: LocalDat
     val context = LocalContext.current
     val use24 = Looks.use24h(context, host.prefs)
     val past = LocalPast.current
-    val list by remember(day, host.zone, past) { instancesOf(host, DayRange(day, day), past) }.collectAsState(initial = null)
+    // From the last loads at first, so a tap on another day shows its events at once instead of a blank between.
+    val list by remember(day, host.zone, past) { instancesOf(host, DayRange(day, day), past) }.collectAsState(initial = remember(day, host.zone, past) { peekInstances(host, DayRange(day, day), past) })
     Text(
         longDate(day).replaceFirstChar { it.titlecase() },
         Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),

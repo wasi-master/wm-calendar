@@ -87,7 +87,8 @@ object S : SettingsRegistry() {
         h < 12 -> "$h AM"
         else -> "${h - 12} PM"
     }
-    private fun minuteLabel(m: Int) = hourLabel(m / 60).let { if (m % 60 == 0) it else "${m / 60 % 12}:${"%02d".format(m % 60)} ${if (m < 720) "AM" else "PM"}" }
+    // Half past midnight and half past noon read 12:30, not 0:30.
+    internal fun minuteLabel(m: Int) = hourLabel(m / 60).let { if (m % 60 == 0) it else "${(m / 60 % 12).let { h -> if (h == 0) 12 else h }}:${"%02d".format(m % 60)} ${if (m < 720) "AM" else "PM"}" }
 
     // ---- General ----
     val firstDay = choice("first_day", "locale", listOf("locale" to R.string.c_locale, "MONDAY" to R.string.c_mon, "SUNDAY" to R.string.c_sun, "SATURDAY" to R.string.c_sat), Page.GENERAL, R.string.g_week, R.string.s_first_day)

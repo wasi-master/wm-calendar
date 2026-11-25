@@ -62,7 +62,10 @@ object ReminderPlanner {
         to: Instant,
     ): List<DueAlarm> {
         val out = LinkedHashMap<String, DueAlarm>()
-        for (i in instances) {
+        // An alarm at a fixed moment is one moment for the whole series, not one per occurrence:
+        // it rings once, for the first occurrence, instead of once for every one in the window.
+        val fixed = HashSet<String>()
+        for (i in instances.sortedBy { it.start }) {
             if (!owned(i.collectionId) || i.status == Status.CANCELLED || i.selfPartstat == Partstat.DECLINED) continue
             val item = items(i.itemId) ?: continue
             val uid = uidOf(i.masterId) ?: item.uid
@@ -70,6 +73,7 @@ object ReminderPlanner {
                 val fire = a.fireAt(i.start, i.end)
                 if (fire < from || fire >= to) continue
                 val key = key(uid, i.key.occurrence, a)
+                if (a.at != null && key !in out && !fixed.add("$uid|${a.at.toEpochMilli()}")) continue
                 out.getOrPut(key) {
                     DueAlarm(
                         key, i.itemId, i.masterId, i.key.occurrence, i.title, i.location, i.start, i.end, i.allDay, fire,

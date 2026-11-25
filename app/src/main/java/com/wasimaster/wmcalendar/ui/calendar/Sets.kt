@@ -22,8 +22,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -43,11 +45,12 @@ data class CalendarSet(val name: String, val ids: Set<Long>)
 object CalendarSets {
     fun read(text: String): List<CalendarSet> = text.split(';').mapNotNull { part ->
         val name = part.substringBefore('=').trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-        CalendarSet(name.replace("%3B", ";").replace("%3D", "="), part.substringAfter('=', "").split('|').mapNotNull { it.toLongOrNull() }.toSet())
+        // "%" is escaped too and undone last, so a name that itself holds "%3B" comes back as typed.
+        CalendarSet(name.replace("%3B", ";").replace("%3D", "=").replace("%25", "%"), part.substringAfter('=', "").split('|').mapNotNull { it.toLongOrNull() }.toSet())
     }
 
     fun write(sets: List<CalendarSet>): String = sets.joinToString(";") { s ->
-        s.name.replace(";", "%3B").replace("=", "%3D") + "=" + s.ids.joinToString("|")
+        s.name.replace("%", "%25").replace(";", "%3B").replace("=", "%3D") + "=" + s.ids.joinToString("|")
     }
 }
 
@@ -112,7 +115,15 @@ fun CalendarSetsRow() {
  * moving together, one view further out. Watches without taking the gesture, so a grid's own
  * pinch (hour height, up and down) still works.
  */
-fun Modifier.pinchBetweenViews(enabled: Boolean, onIn: () -> Unit, onOut: () -> Unit): Modifier = if (!enabled) this else pointerInput(Unit) {
+fun Modifier.pinchBetweenViews(enabled: Boolean, onIn: () -> Unit, onOut: () -> Unit): Modifier = if (!enabled) this else composed {
+    // The gesture loop lives across recompositions; read the callers' latest lambdas, or a second
+    // pinch would still step from the view the first one started in.
+    val stepIn by rememberUpdatedState(onIn)
+    val stepOut by rememberUpdatedState(onOut)
+    pointerInput(Unit) { pinchLoop({ stepIn() }, { stepOut() }) }
+}
+
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.pinchLoop(onIn: () -> Unit, onOut: () -> Unit) {
     awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false)
         var start: Offset? = null

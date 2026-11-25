@@ -42,7 +42,8 @@ object Workdays {
         val rule = SkipRule.decode(master.extra[SkipRule.KEY])
         val previouslySkipped = master.extra[SkipRule.SKIPPED]?.split(',')?.filter { it.isNotBlank() }?.mapNotNull { runCatching { LocalDateTime.parse(it) }.getOrNull() }?.toSet().orEmpty()
         // Undo: the rule's EXDATEs come out, its moved occurrences go.
-        var clean = master.copy(exdates = master.exdates.filter { it.local !in previouslySkipped }, extra = master.extra - SkipRule.SKIPPED)
+        // In the series' own clock: a server may have written the EXDATEs back in UTC.
+        var clean = master.copy(exdates = master.exdates.filter { Expansion.wallInSeries(master, it) !in previouslySkipped }, extra = master.extra - SkipRule.SKIPPED)
         val kept = overrides.filter { it.extra[SkipRule.MOVED] == null }
         if (rule == null || !master.isRecurring) return clean to kept
         val byHand = kept.mapNotNull { o -> o.recurrenceId?.let { Expansion.wallInSeries(master, it) } }.toSet()
@@ -67,7 +68,7 @@ object Workdays {
                     moved += master.copy(
                         id = 0, masterId = master.id, recurrenceId = master.start.withLocal(t), start = start, end = start.plus(duration),
                         rules = emptyList(), rdates = emptyList(), exdates = emptyList(),
-                        extra = master.extra - SkipRule.KEY - SkipRule.SKIPPED + (SkipRule.MOVED to "1"),
+                        extra = CollectionKeys.unbound(master.extra) - SkipRule.KEY - SkipRule.SKIPPED + (SkipRule.MOVED to "1"),
                     )
                 }
             }

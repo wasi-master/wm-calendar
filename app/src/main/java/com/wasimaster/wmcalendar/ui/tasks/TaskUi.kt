@@ -85,7 +85,8 @@ fun taskWhen(task: Item, today: LocalDate): String? {
     val context = LocalContext.current
     val host = LocalHost.current
     val w = Tasks.whenOf(task) ?: return null
-    val day = w.date
+    // On the person's clock: a task due 09:00 in New York is tomorrow evening in Dhaka, not today.
+    val day = Tasks.dayOf(task, host.zone) ?: return null
     val dayText = when (day) {
         today -> stringResource(R.string.today)
         today.plusDays(1) -> stringResource(R.string.tomorrow)
@@ -93,7 +94,7 @@ fun taskWhen(task: Item, today: LocalDate): String? {
         else -> day.format(DateTimeFormatter.ofPattern(if (day.year == today.year) "EEE d MMM" else "d MMM yyyy", Locale.getDefault()))
     }
     if (w.isAllDay) return dayText
-    val time = w.local.toLocalTime().format(DateTimeFormatter.ofPattern(if (Looks.use24h(context, host.prefs)) "HH:mm" else "h:mm a", Locale.getDefault()))
+    val time = w.localIn(host.zone).toLocalTime().format(DateTimeFormatter.ofPattern(if (Looks.use24h(context, host.prefs)) "HH:mm" else "h:mm a", Locale.getDefault()))
     return "$dayText $time"
 }
 
@@ -136,7 +137,8 @@ fun TaskRow(
     task: Item, color: Color, today: LocalDate, subtasks: Int, subtasksDone: Int,
     onToggle: () -> Unit, onOpen: () -> Unit, onLongPress: () -> Unit, indent: Boolean = false, selected: Boolean = false,
 ) {
-    val overdue = !task.isDone && Tasks.whenOf(task)?.date?.isBefore(today) == true
+    // The day in the app's zone, as [today] is: the task's own zone can put it a day either side.
+    val overdue = !task.isDone && Tasks.dayOf(task, LocalHost.current.zone)?.isBefore(today) == true
     Row(
         Modifier.fillMaxWidth()
             .let { if (selected) it.padding(horizontal = 4.dp).clip(MaterialTheme.shapes.medium) else it }

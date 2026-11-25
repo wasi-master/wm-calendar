@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,9 @@ fun AiScreen(onBack: () -> Unit) {
         p[S.aiSource] = source; p[S.aiService] = service.id; p[S.aiUrl] = url.trim(); p[S.aiModel] = model.trim()
         Secrets.put(context, AiSetup.KEY, key.trim().ifEmpty { null })
     }
+    // The system back gesture pops this page without the top bar's back, and rotation rebuilds it:
+    // either way what was typed is kept, read back from the settings when the page is made again.
+    DisposableEffect(Unit) { onDispose { save() } }
 
     WmScreen(title = stringResource(R.string.s_ai), onBack = { save(); onBack() }, route = "ai", icon = { Icon(Icons.Outlined.Psychology, null) }) {
         Column(Modifier.padding(16.dp)) {

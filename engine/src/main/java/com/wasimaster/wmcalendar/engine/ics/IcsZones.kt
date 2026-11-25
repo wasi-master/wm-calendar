@@ -62,9 +62,10 @@ object IcsZones {
         val name = tzid.trim().removeSurrounding("\"")
         direct(name)?.let { return it }
         windows[name]?.let { return ZoneId.of(it) }
-        // "/mozilla.org/20050126_1/Europe/Berlin", "/softwarestudio.org/Olson_20011030_5/America/New_York"
+        // "/mozilla.org/20050126_1/Europe/Berlin", "/softwarestudio.org/Olson_20011030_5/America/New_York",
+        // "/mozilla.org/20050126_1/America/Argentina/Buenos_Aires"
         val parts = name.split('/')
-        for (k in 2 downTo 1) if (parts.size >= k) direct(parts.takeLast(k).joinToString("/"))?.let { return it }
+        for (k in 3 downTo 1) if (parts.size >= k) direct(parts.takeLast(k).joinToString("/"))?.let { return it }
         // "(UTC+01:00) Amsterdam, Berlin" and other display names.
         Regex("""(?:GMT|UTC)\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?""").find(name)?.let { m ->
             val off = (m.groupValues[2].toInt() * 3600 + (m.groupValues[3].toIntOrNull() ?: 0) * 60) * if (m.groupValues[1] == "-") -1 else 1
@@ -78,7 +79,11 @@ object IcsZones {
         return vtimezones[name]?.let(::fromDefinition)
     }
 
-    private fun direct(name: String): ZoneId? = runCatching { ZoneId.of(name) }.getOrNull()?.takeIf { '/' in name || name == "UTC" || name == "GMT" || it is ZoneOffset }
+    private fun direct(name: String): ZoneId? = (runCatching { ZoneId.of(name) }.getOrNull() ?: byLowerCase[name.lowercase()]?.let(ZoneId::of))
+        ?.takeIf { '/' in name || name.equals("UTC", true) || name.equals("GMT", true) || it is ZoneOffset }
+
+    /** IANA names in any case: some clients write "america/new_york". */
+    private val byLowerCase by lazy { ZoneId.getAvailableZoneIds().associateBy { it.lowercase() } }
 
     /** A zone from a VTIMEZONE's newest observances: an IANA zone with the same offsets if one exists, else a fixed offset. */
     private fun fromDefinition(tz: Comp): ZoneId? {
@@ -87,15 +92,26 @@ object IcsZones {
         // The month an observance begins in: its rule's BYMONTH, else its DTSTART's.
         fun month(c: Comp) = c.value("RRULE")?.let { Regex("""BYMONTH=(\d+)""").find(it.uppercase())?.groupValues?.get(1)?.toIntOrNull() }
             ?: c.value("DTSTART")?.trim()?.takeIf { it.length >= 6 }?.substring(4, 6)?.toIntOrNull()
-        val stdC = tz.children.filter { it.name == "STANDARD" }.maxByOrNull { it.value("DTSTART") ?: "" }
-        val dstC = tz.children.filter { it.name == "DAYLIGHT" }.maxByOrNull { it.value("DTSTART") ?: "" }
+        // An observance whose rule ran out (UNTIL in the past), or a one-off with a later one after it,
+        // no longer applies: a zone that dropped summer time still lists its last summer.
+        val today = LocalDate.now(ZoneOffset.UTC).format(DateTimeFormatter.BASIC_ISO_DATE)
+        val latest = tz.children.mapNotNull { it.value("DTSTART")?.trim() }.maxOrNull() ?: ""
+        fun over(c: Comp): Boolean {
+            val rule = c.value("RRULE")?.uppercase() ?: return (c.value("DTSTART")?.trim() ?: "") < latest
+            val until = Regex("""UNTIL=(\d{8})""").find(rule)?.groupValues?.get(1) ?: return false
+            return until < today
+        }
+        val stds = tz.children.filter { it.name == "STANDARD" }
+        val stdC = (stds.filterNot(::over).ifEmpty { stds }).maxByOrNull { it.value("DTSTART") ?: "" }
+        val dstC = tz.children.filter { it.name == "DAYLIGHT" && !over(it) }.maxByOrNull { it.value("DTSTART") ?: "" }
         val std = stdC?.let(::offset)
         val dst = dstC?.let(::offset)
         std ?: dst ?: return null
         val now = java.time.Instant.now()
         val ids = ZoneId.getAvailableZoneIds().sorted()
-        fun sameOffsets(rules: java.time.zone.ZoneRules) =
-            rules.getStandardOffset(now) == (std ?: dst) && (dst == null || rules.nextTransition(now)?.let { t -> t.offsetAfter == dst || t.offsetBefore == dst } == true)
+        // A definition with no summer time matches only a zone with none ahead: Arizona's is not Boise's.
+        fun sameOffsets(rules: java.time.zone.ZoneRules) = rules.getStandardOffset(now) == (std ?: dst) &&
+            if (dst == null) rules.nextTransition(now) == null else rules.nextTransition(now)?.let { t -> t.offsetAfter == dst || t.offsetBefore == dst } == true
 
         // Summer time in the same months too: Chile's and Nova Scotia's have the same offsets, half a year apart.
         fun sameMonths(rules: java.time.zone.ZoneRules): Boolean {

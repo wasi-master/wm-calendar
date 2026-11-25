@@ -41,13 +41,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) take(intent)
+        if (savedInstanceState == null) takeSafely(intent)
         setContent { AppRoot() }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        take(intent)
+        takeSafely(intent)
+    }
+
+    /**
+     * Any app can start this activity with any extras: one it cannot unparcel, or of the wrong
+     * type, throws on first read, and would close the app the person was in the middle of.
+     */
+    private fun takeSafely(intent: Intent?) {
+        runCatching { take(intent) }
     }
 
     /** Quick add with [text] typed in, trimmed to what fits one event. */
@@ -95,7 +103,7 @@ class MainActivity : ComponentActivity() {
                         }
                         segs.firstOrNull() == "events" -> segs.getOrNull(1)?.toLongOrNull()?.let { openProviderEvent(it, edit = false) }
                     }
-                } else Wiring.pendingImport.value = data
+                } else if (!Incoming.ownPrivate(this, data)) Wiring.pendingImport.value = data
                 return
             }
             Intent.ACTION_SEND -> {
@@ -103,7 +111,8 @@ class MainActivity : ComponentActivity() {
                     Wiring.pendingRoute.value = quickRoute(intent.getStringExtra(Intent.EXTRA_TEXT)); return
                 }
                 @Suppress("DEPRECATION")
-                val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM) ?: return
+                val uri = intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? android.net.Uri ?: return
+                if (Incoming.ownPrivate(this, uri)) return
                 // A picture goes to quick add, which has WM Keyboard read it; a file, to the import.
                 if (intent.type?.startsWith("image/") == true) {
                     Wiring.pendingPicture.value = uri
@@ -119,5 +128,26 @@ class MainActivity : ComponentActivity() {
         val occ = intent?.getStringExtra(Reminders.EXTRA_OPEN_OCC)?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
         Wiring.pendingOpen.value = id to occ
         intent?.removeExtra(Reminders.EXTRA_OPEN_ITEM)
+    }
+}
+
+/** Checks on what other apps hand to [MainActivity]. */
+internal object Incoming {
+    /**
+     * Whether [uri] points into this app's own files or providers. Another app cannot read
+     * those, but it can hand the address over: the import or the picture reader would then
+     * read the app's own data (its database, its settings) on the sender's behalf.
+     */
+    fun ownPrivate(context: android.content.Context, uri: android.net.Uri): Boolean = when (uri.scheme?.lowercase()) {
+        "file" -> {
+            val path = uri.path?.let { runCatching { java.io.File(it).canonicalPath }.getOrNull() }
+            path == null || listOf(context.dataDir, context.createDeviceProtectedStorageContext().dataDir).any { d ->
+                val root = runCatching { d.canonicalPath }.getOrDefault(d.path)
+                path == root || path.startsWith(root + java.io.File.separator)
+            }
+        }
+        // "0@authority" names the same provider for user 0.
+        "content" -> uri.authority?.substringAfterLast('@')?.let { context.packageManager.resolveContentProvider(it, 0)?.packageName == context.packageName } ?: true
+        else -> false
     }
 }

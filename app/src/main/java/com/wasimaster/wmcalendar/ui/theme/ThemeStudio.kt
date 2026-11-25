@@ -79,7 +79,12 @@ fun ThemeStudio(onBack: () -> Unit) {
 
     fun withUndo(label: String, change: () -> Unit) {
         val before = p.snapshot(themeSettings)
-        change()
+        // A change that fails (a file that is not a theme) is put back and said, not offered as done.
+        runCatching(change).onFailure {
+            p.restore(before)
+            host.say(it.message ?: it.javaClass.simpleName)
+            return
+        }
         scope.launch {
             host.snackbar.currentSnackbarData?.dismiss()
             if (host.snackbar.showSnackbar(label, context.getString(R.string.undo), withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) p.restore(before)
@@ -95,9 +100,7 @@ fun ThemeStudio(onBack: () -> Unit) {
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         val text = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }.getOrNull() ?: return@rememberLauncherForActivityResult
-        withUndo(context.getString(R.string.studio_loaded)) {
-            runCatching { p.importJson(text, "wmcalendar-theme", Looks.THEME_KEYS) }.onFailure { host.say(it.message ?: "") }
-        }
+        withUndo(context.getString(R.string.studio_loaded)) { p.importJson(text, "wmcalendar-theme", Looks.THEME_KEYS) }
     }
 
     WmScreen(title = stringResource(R.string.studio_title), onBack = onBack, route = "theme", icon = { Icon(Icons.Outlined.Palette, null) }) {

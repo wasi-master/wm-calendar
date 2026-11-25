@@ -12,11 +12,16 @@ object Expansion {
     /** The zone a series repeats in: its start's, or none for floating and whole-day series. */
     fun seriesZone(item: Item): ZoneId? = (item.start as? TimeSpec.Zoned)?.zone
 
-    /** [spec] as a wall time in the series' own clock, which is what RRULEs, EXDATEs and RECURRENCE-IDs compare in. */
+    /**
+     * [spec] as a wall time in the series' own clock, which is what RRULEs, EXDATEs and
+     * RECURRENCE-IDs compare in. A whole-day series' occurrences are days, so a time written
+     * for one (as some servers do) names its day.
+     */
     fun wallInSeries(master: Item, spec: TimeSpec): LocalDateTime {
         val zone = seriesZone(master)
         return when {
             spec is TimeSpec.AllDay && !master.isAllDay -> spec.date.atTime(master.start.local.toLocalTime())
+            spec !is TimeSpec.AllDay && master.isAllDay -> spec.date.atStartOfDay()
             spec is TimeSpec.Zoned && zone != null && spec.zone != zone -> ZonedDateTime.of(spec.local, spec.zone).withZoneSameInstant(zone).toLocalDateTime()
             else -> spec.local
         }

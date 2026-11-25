@@ -106,7 +106,25 @@ class OAuthClient(
         return t.access
     }
 
+    init {
+        synchronized(live) { live += this }
+    }
+
+    /** Forgets [access] if it is the token kept here, so the next call fetches another. */
+    @Synchronized
+    private fun forget(access: String) {
+        cached?.let { (r, t) -> if (t.access == access) cached = r to t.copy(expiresAtMs = 0) }
+    }
+
     companion object {
+        /** The clients in use, so a token a service refused can be forgotten by the one that issued it. */
+        private val live: MutableSet<OAuthClient> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+
+        /** [access] was refused (401) before it was due to run out: taken back, or the clock here is off. */
+        fun refused(access: String) {
+            synchronized(live) { live.toList() }.forEach { it.forget(access) }
+        }
+
         val GOOGLE = OAuthService(
             "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
             listOf("https://www.googleapis.com/auth/calendar", "https://www.googleapis.com/auth/tasks", "openid", "email"),
@@ -132,8 +150,16 @@ class RestJson(private val http: DavHttp, private val token: () -> String) {
     data class Reply(val code: Int, val body: JsonObject?, val etag: String?)
 
     fun call(method: String, url: String, body: JsonObject? = null, headers: Map<String, String> = emptyMap()): Reply {
-        val h = headers + ("Authorization" to "Bearer ${token()}") + ("Accept" to "application/json")
-        val r = http.request(method, url, h, body?.toString()?.toByteArray(), if (body != null) "application/json; charset=utf-8" else null)
+        fun send(bearer: String) = http.request(method, url, headers + ("Authorization" to "Bearer $bearer") + ("Accept" to "application/json"),
+            body?.toString()?.toByteArray(), if (body != null) "application/json; charset=utf-8" else null)
+        val bearer = token()
+        var r = send(bearer)
+        // A token taken back before it ran out: once more with a fresh one, if one comes.
+        if (r.code == 401) {
+            OAuthClient.refused(bearer)
+            val next = token()
+            if (next != bearer) r = send(next)
+        }
         val parsed = r.body?.takeIf { it.isNotEmpty() }?.let { runCatching { json.parseToJsonElement(String(it)).jsonObject }.getOrNull() }
         when (r.code) {
             401 -> throw SyncProblem("Sign in again: the account's access ran out or was taken back", SyncProblem.Kind.AUTH)

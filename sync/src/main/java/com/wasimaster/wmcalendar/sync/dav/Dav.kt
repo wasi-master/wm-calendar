@@ -90,7 +90,7 @@ class Dav(private val http: DavHttp) {
             isExpandEntityReferences = false
         }
         val doc = try {
-            f.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+            f.newDocumentBuilder().parse(ByteArrayInputStream(unfoldCalendarData(bytes)))
         } catch (e: org.xml.sax.SAXException) {
             throw SyncProblem("The server's answer could not be read", SyncProblem.Kind.SERVER)
         } catch (e: java.io.IOException) {
@@ -166,5 +166,30 @@ class Dav(private val http: DavHttp) {
         private fun Char.isHex() = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
 
         fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+        private val CALENDAR_DATA = Regex("""<([A-Za-z0-9_.-]+:)?calendar-data(\s[^>]*)?(?<!/)>""")
+
+        /**
+         * The calendar text in each calendar-data element unfolded in its bytes, before the XML
+         * is read: a server that folds a line inside a multibyte character (as RFC 5545 allows)
+         * would otherwise make the XML unreadable, or the character two U+FFFD.
+         */
+        internal fun unfoldCalendarData(bytes: ByteArray): ByteArray {
+            // ISO-8859-1 maps every byte to one char, so indexes into the text are indexes into the bytes.
+            val text = String(bytes, Charsets.ISO_8859_1)
+            val out = java.io.ByteArrayOutputStream(bytes.size)
+            var at = 0
+            for (m in CALENDAR_DATA.findAll(text)) {
+                if (m.range.first < at) continue
+                val start = m.range.last + 1
+                val end = text.indexOf("</" + m.groupValues[1] + "calendar-data", start).takeIf { it >= 0 } ?: break
+                out.write(bytes, at, start - at)
+                out.write(com.wasimaster.wmcalendar.engine.ics.ContentLines.unfoldBytes(bytes.copyOfRange(start, end)))
+                at = end
+            }
+            if (at == 0) return bytes
+            out.write(bytes, at, bytes.size - at)
+            return out.toByteArray()
+        }
     }
 }

@@ -151,12 +151,12 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
     var useAi by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    var listening by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var listening by remember { mutableStateOf<Voice.Session?>(null) }
     val use24 = Looks.use24h(context, p)
     val now = host.now
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    DisposableEffect(Unit) { onDispose { listening?.invoke() } }
+    DisposableEffect(Unit) { onDispose { listening?.cancel?.invoke() } }
 
     val lang = p[S.quickLanguage].takeIf { it != "auto" } ?: Locale.getDefault().language.takeIf { it in PACKS } ?: "en"
     val opts = Options(dayFirst = Locale.getDefault().country != "US", firstDay = Looks.firstDay(p))
@@ -213,7 +213,7 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
 
     val needsMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) host.say(context.getString(R.string.quick_mic_refused)) }
     fun listen() {
-        if (listening != null) { listening?.invoke(); listening = null; return }
+        if (listening != null) { listening?.stop?.invoke(); listening = null; return }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { needsMic.launch(Manifest.permission.RECORD_AUDIO); return }
         val before = field.text.trimEnd()
         listening = Voice.listen(context, Locale.getDefault().toLanguageTag(),

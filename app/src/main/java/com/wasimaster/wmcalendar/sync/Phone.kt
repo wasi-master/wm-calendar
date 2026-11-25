@@ -139,7 +139,8 @@ object Phone {
         for (c in store.collections.value.filter { it.source == SourceKind.ICS_URL }) {
             val key = c.remoteId?.let { CollectionKeys.ics(IcsSubscriptions.normalise(it)) } ?: continue
             val holidays = IcsSubscriptions.isHolidayCalendar(c.remoteId ?: "", c.name)
-            if (key != c.key || holidays != c.isHolidays) store.saveCollection(c.copy(key = key, isHolidays = holidays), actor = "setup")
+            // Uncaught in this scope, a failed write would end the process at every start.
+            if (key != c.key || holidays != c.isHolidays) runCatching { store.saveCollection(c.copy(key = key, isHolidays = holidays), actor = "setup") }
         }
     }
 }

@@ -24,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,7 +81,6 @@ fun OnlineScreen(online: Online, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val p = host.prefs
-    val result by SignIn.result.collectAsState()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf<String?>(null) }
@@ -96,37 +94,41 @@ fun OnlineScreen(online: Online, onBack: () -> Unit) {
     val google = online == Online.GOOGLE
     val title = stringResource(if (google) R.string.google_title else R.string.ms_title)
 
-    LaunchedEffect(result) {
-        when (val r = result) {
-            is SignIn.Result.Ok -> {
-                SignIn.consume()
-                if (r.online != online) return@LaunchedEffect
-                val rt = r.tokens.refresh
-                if (rt == null) { busy = false; error = context.getString(R.string.online_no_refresh); return@LaunchedEffect }
-                val rest = RestJson(OkPlainHttp()) { r.tokens.access }
-                val res = withContext(Dispatchers.IO) {
-                    runCatching {
-                        if (google) {
-                            val api = GoogleApi(rest)
-                            val who = rest.get("https://openidconnect.googleapis.com/v1/userinfo").body?.get("email")?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-                            who to (api.calendars().map { Found(it.id, it.name, it.color, it.writable, false, it.primary, it.zone) } +
-                                runCatching { api.taskLists() }.getOrDefault(emptyList()).map { Found(it.id, it.name, null, true, true, false, null) })
-                        } else {
-                            val me = rest.get("https://graph.microsoft.com/v1.0/me").body
-                            val who = (me?.get("mail") as? JsonPrimitive)?.contentOrNull ?: (me?.get("userPrincipalName") as? JsonPrimitive)?.contentOrNull.orEmpty()
-                            who to GraphApi(rest).calendars().map { Found(it.id, it.name, it.color, it.writable, false, it.primary, null) }
+    // Collected rather than keyed on: consume() empties the result, and an effect keyed on it
+    // would be cancelled by that very change while it fetched the account's calendars.
+    LaunchedEffect(Unit) {
+        SignIn.result.collect { r ->
+            when (r) {
+                is SignIn.Result.Ok -> {
+                    SignIn.consume()
+                    if (r.online != online) return@collect
+                    val rt = r.tokens.refresh
+                    if (rt == null) { busy = false; error = context.getString(R.string.online_no_refresh); return@collect }
+                    val rest = RestJson(OkPlainHttp()) { r.tokens.access }
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (google) {
+                                val api = GoogleApi(rest)
+                                val who = rest.get("https://openidconnect.googleapis.com/v1/userinfo").body?.get("email")?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                                who to (api.calendars().map { Found(it.id, it.name, it.color, it.writable, false, it.primary, it.zone) } +
+                                    runCatching { api.taskLists() }.getOrDefault(emptyList()).map { Found(it.id, it.name, null, true, true, false, null) })
+                            } else {
+                                val me = rest.get("https://graph.microsoft.com/v1.0/me").body
+                                val who = (me?.get("mail") as? JsonPrimitive)?.contentOrNull ?: (me?.get("userPrincipalName") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                                who to GraphApi(rest).calendars().map { Found(it.id, it.name, it.color, it.writable, false, it.primary, null) }
+                            }
                         }
                     }
+                    busy = false
+                    res.onSuccess { (who, list) ->
+                        refresh = rt; email = who; found = list
+                        picked = list.filter { it.primary || it.tasks }.map { it.id }.toSet().ifEmpty { list.map { it.id }.toSet() }
+                    }.onFailure { error = it.message ?: it.javaClass.simpleName }
                 }
-                busy = false
-                res.onSuccess { (who, list) ->
-                    refresh = rt; email = who; found = list
-                    picked = list.filter { it.primary || it.tasks }.map { it.id }.toSet().ifEmpty { list.map { it.id }.toSet() }
-                }.onFailure { error = it.message ?: it.javaClass.simpleName }
+                is SignIn.Result.Failed -> { SignIn.consume(); busy = false; error = r.message }
+                SignIn.Result.Cancelled -> { SignIn.consume(); busy = false }
+                null -> {}
             }
-            is SignIn.Result.Failed -> { SignIn.consume(); busy = false; error = r.message }
-            SignIn.Result.Cancelled -> { SignIn.consume(); busy = false }
-            null -> {}
         }
     }
 
@@ -153,6 +155,8 @@ fun OnlineScreen(online: Online, onBack: () -> Unit) {
                     TextButton(onClick = { advanced = !advanced }) { Text(stringResource(if (advanced) R.string.online_builtin else R.string.online_use_own)) }
                     if (busy) CircularProgressIndicator(Modifier.size(28.dp))
                     else Button(enabled = SignIn.available(context, online) || ownId.isNotBlank(), onClick = {
+                        // A second tap before the spinner shows would start a second sign-in over the first.
+                        if (busy) return@Button
                         // The id typed here is the one used; cleared, the built-in one is.
                         p[if (google) S.googleOwnClientId else S.msOwnClientId] = if (advanced) ownId.trim() else ""
                         Secrets.put(context, online.secretName, if (advanced && google) ownSecret.trim().ifEmpty { null } else null)
@@ -195,6 +199,8 @@ fun OnlineScreen(online: Online, onBack: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
             if (busy) CircularProgressIndicator(Modifier.size(28.dp))
             else Button(enabled = picked.isNotEmpty(), onClick = {
+                // A second tap before the spinner shows would add the account twice.
+                if (busy) return@Button
                 busy = true
                 scope.launch {
                     val chosen = list.filter { it.id in picked }

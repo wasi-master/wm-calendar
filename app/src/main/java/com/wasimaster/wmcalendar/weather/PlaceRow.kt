@@ -51,7 +51,8 @@ fun PlaceRow(setting: com.wasimaster.wmcalendar.prefs.Setting<String> = S.weathe
     fun search() = scope.launch {
         error = null
         runCatching { Weather.search(q) }.onSuccess { results = it; if (it.isEmpty()) error = host.context.getString(R.string.weather_place_nothing) }
-            .onFailure { error = it.message }
+            // Some failures (a timeout among them) carry no message, and a null error shows nothing at all.
+            .onFailure { results = emptyList(); error = it.message ?: it.javaClass.simpleName }
     }
     AlertDialog(
         onDismissRequest = { open = false },

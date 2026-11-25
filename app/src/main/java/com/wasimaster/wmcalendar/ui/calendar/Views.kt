@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -175,9 +176,12 @@ fun MonthView(
     val scope = rememberCoroutineScope()
     fun monthAt(page: Int) = base.plusMonths((page - MONTH_CENTER).toLong())
     LaunchedEffect(pager) {
+        // A tick for each page turned, not for the page the view opens on.
+        var first = true
         snapshotFlow { pager.currentPage }.collect {
             onMonth(monthAt(it))
-            haptics.page()
+            if (!first) haptics.page()
+            first = false
         }
     }
     // Today, from anywhere: back to this month.
@@ -254,6 +258,8 @@ fun MonthView(
                 fixedSixWeeks = p[S.sixWeeks],
                 sharedMeasurer = measurer,
                 chipsOpenDay = opensDay,
+                // "+N" opens the day, where every event folded into it can be reached, whichever way a tap on a day is set.
+                onMoreTap = { d -> haptics.click(); onSelect(d); onOpenDay(d) },
                 isCurrent = { index == pager.currentPage },
                 mayAnimateArrival = { arrived[0] },
             )
@@ -302,6 +308,16 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
     LaunchedEffect(window, host.zone, past) { instancesOf(host, window, past).collect { list = it } }
     var pending by remember { mutableStateOf<PendingChange?>(null) }
     val marks = rememberMarks(window)
+    // The day and the events a tapped "+N" stands for.
+    var more by remember { mutableStateOf<Pair<LocalDate, List<Instance>>?>(null) }
+    // The second zone from settings, beside the hours; none when it is the zone the calendar is shown in.
+    val zoneId = p[S.secondZone]
+    val secondZone = remember(zoneId, host.zone) {
+        zoneId.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { java.time.ZoneId.of(it) }.getOrNull() }
+            ?.takeIf { it.normalized() != host.zone.normalized() }
+            ?.let { z -> com.wasimaster.wmcalendar.ui.grids.SecondZone(z.id.substringAfterLast('/').replace('_', ' '), z, host.zone) }
+    }
 
     var rippleOffer by remember { mutableStateOf<Pair<List<Instance>, Duration>?>(null) }
     fun apply(change: PendingChange, scope_: EditScope) {
@@ -406,8 +422,11 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
         dragLocked = p[S.dragLock] || past != null,
         defaultLength = p[S.defaultLength],
         tapEmptyCreates = p[S.tapEmpty] == "new_event",
+        secondZone = secondZone,
+        onMoreTap = { d, hidden -> more = d to hidden },
         modifier = Modifier.fillMaxSize(),
     )
+    more?.let { (d, hidden) -> MoreDialog(d, hidden, style, onOpen = onOpen, onDismiss = { more = null }) }
     pending?.let { change ->
         ScopeDialog(
             masterId = change.instance.masterId,
@@ -421,6 +440,24 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
             onCancel = { pending = null; rippleOffer = null },
         )
     }
+}
+
+/** The events a "+N" stands for, as the schedule draws them: a tap on one opens it. */
+@Composable
+private fun MoreDialog(day: LocalDate, list: List<Instance>, style: GridStyle, onOpen: (Instance) -> Unit, onDismiss: () -> Unit) {
+    val host = LocalHost.current
+    val use24 = Looks.use24h(LocalContext.current, host.prefs)
+    val sorted = remember(list) { list.distinctBy { it.key }.sortedWith(compareBy({ !it.allDay }, { it.startLocal }, { it.title })) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(longDate(day).replaceFirstChar { it.titlecase() }) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(sorted, key = { it.key.toString() }) { i -> AgendaRow(i, day, use24, host.prefs[S.agendaLocation], style, onOpen = { onDismiss(); onOpen(it) }) }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
 }
 
 /** A wall time seen in [viewZone] as the same instant in the clock [spec] is kept in. */
@@ -474,9 +511,15 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
         if (range.first > anchor.minusDays(14)) range = DayRange(anchor.minusDays(14), maxOf(range.last, anchor.plusDays(120)))
     }
     LaunchedEffect(listState, rows) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { idx -> rows.getOrNull(idx)?.let { onVisibleMonth(it.month) } }
+    }
+    // Further ahead only when a scroll nears the end. Asked again on every load, a schedule with few events (fewer
+    // rows than the margin) would grow its range and load again without end, ever further into the future.
+    val rowsNow by androidx.compose.runtime.rememberUpdatedState(rows)
+    LaunchedEffect(listState) {
         snapshotFlow { listState.firstVisibleItemIndex }.collect { idx ->
-            rows.getOrNull(idx)?.let { onVisibleMonth(it.month) }
-            if (idx > rows.size - 15 && rows.isNotEmpty()) range = DayRange(range.first, range.last.plusDays(90))
+            val rs = rowsNow
+            if (idx > rs.size - 15 && rs.isNotEmpty()) range = DayRange(range.first, range.last.plusDays(90))
         }
     }
     if (list != null && days.isEmpty()) {
@@ -635,15 +678,19 @@ internal fun AgendaRow(
             .clickable(press, androidx.compose.foundation.LocalIndication.current) { onOpen(i) }
             .semantics(mergeDescendants = true) { contentDescription = if (time != null) "$title, $time" else title }
             .drawBehind {
+                // Mirrored in a right-to-left layout, as the row around it is: the stripe and the words start at the right.
+                val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
                 var x = (if (stripe) 8.dp else 12.dp).toPx()
                 if (stripe) {
-                    drawRoundRect(paint.stripe, androidx.compose.ui.geometry.Offset(x, padV), androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height - padV * 2), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
+                    val sw = 4.dp.toPx()
+                    drawRoundRect(paint.stripe, androidx.compose.ui.geometry.Offset(if (rtl) size.width - x - sw else x, padV), androidx.compose.ui.geometry.Size(sw, size.height - padV * 2), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
                     x += 14.dp.toPx()
                 }
-                val right = size.width - 12.dp.toPx()
+                val left = if (rtl) 12.dp.toPx() else x
+                val right = if (rtl) size.width - x else size.width - 12.dp.toPx()
                 with(fast) {
-                    draw(title, x, padV, right, titlePx, paint.text, 500, strike = paint.strike, ellipsize = true)
-                    if (time != null) draw(time, x, padV + titleH + gap, right, timePx, paint.text.copy(alpha = paint.text.alpha * 0.82f), 400, ellipsize = true)
+                    draw(title, left, padV, right, titlePx, paint.text, 500, strike = paint.strike, ellipsize = true, alignEnd = rtl)
+                    if (time != null) draw(time, left, padV + titleH + gap, right, timePx, paint.text.copy(alpha = paint.text.alpha * 0.82f), 400, ellipsize = true, alignEnd = rtl)
                 }
             },
     )

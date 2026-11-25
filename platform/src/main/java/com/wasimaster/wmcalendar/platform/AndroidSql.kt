@@ -2,6 +2,9 @@ package com.wasimaster.wmcalendar.platform
 
 import android.content.Context
 import android.database.Cursor
+import android.database.CursorWindow
+import android.database.sqlite.SQLiteException
+import android.os.Build
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.database.sqlite.SQLiteStatement
@@ -43,7 +46,16 @@ class AndroidSql(private val db: SQLiteDatabase) : Sql {
         st.executeInsert()
     }
 
-    override fun <T> query(sql: String, vararg args: Any?, map: (Row) -> T): List<T> {
+    override fun <T> query(sql: String, vararg args: Any?, map: (Row) -> T): List<T> = try {
+        query(sql, args, big = false, map)
+    } catch (e: SQLiteException) {
+        // A row past the 2 MB cursor window (an event file's inline attachment, kept as it came)
+        // cannot be read at all, and would fail every view that touches it. A wider window reads it.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw e
+        query(sql, args, big = true, map)
+    }
+
+    private fun <T> query(sql: String, args: Array<out Any?>, big: Boolean, map: (Row) -> T): List<T> {
         // rawQuery binds strings only, which breaks LIMIT ? and nulls; a factory binds each
         // argument with its own type before the cursor runs.
         val factory = SQLiteDatabase.CursorFactory { _, driver, editTable, query ->
@@ -59,7 +71,9 @@ class AndroidSql(private val db: SQLiteDatabase) : Sql {
                     else -> query.bindString(at, a.toString())
                 }
             }
-            android.database.sqlite.SQLiteCursor(driver, editTable, query)
+            android.database.sqlite.SQLiteCursor(driver, editTable, query).also {
+                if (big && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.window = CursorWindow(null, BIG_WINDOW)
+            }
         }
         return db.rawQueryWithFactory(factory, sql, null, "").use { c ->
             val row = CursorRow(c)
@@ -78,6 +92,11 @@ class AndroidSql(private val db: SQLiteDatabase) : Sql {
         } finally {
             db.endTransaction()
         }
+    }
+
+    private companion object {
+        /** Wide enough for any row the store writes; used only for the query that needed it. */
+        const val BIG_WINDOW = 64L * 1024 * 1024
     }
 
     private class CursorRow(val c: Cursor) : Row {

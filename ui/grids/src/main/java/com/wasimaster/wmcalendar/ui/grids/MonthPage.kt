@@ -121,6 +121,8 @@ fun MonthPage(
     isCurrent: () -> Boolean = { true },
     /** Whether events arriving now should settle in: not while the view itself is still arriving, when the morph carries them. */
     mayAnimateArrival: () -> Boolean = { true },
+    /** A tap on a day's "+N": the events folded into it are only reached from the day. Without it, the tap is a tap on the day. */
+    onMoreTap: ((LocalDate) -> Unit)? = null,
 ) {
     val weeks = remember(month, style.firstDay, fixedSixWeeks) { monthWeeks(month, style.firstDay, fixedSixWeeks) }
     val bars = remember(instances, weeks) { weeks.map { WeekSpanLayout.layout(instances, it) } }
@@ -143,6 +145,8 @@ fun MonthPage(
     val doubleDay by rememberUpdatedState(onDayDoubleTap)
     val longDay by rememberUpdatedState(onDayLongPress)
     val secondary by rememberUpdatedState(onSecondary)
+    val moreTap by rememberUpdatedState(onMoreTap)
+    val monthNow by rememberUpdatedState(month)
     var hovering by remember { mutableStateOf(false) }
     // Where the canvas is, for the morph: a reference, not state, so placing it recomposes nothing.
     val placedAt = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
@@ -221,19 +225,33 @@ fun MonthPage(
                     }
                 }
                 .pointerInput(Unit) {
-                fun hit(o: Offset): Pair<LocalDate, Instance?>? {
+                /** The day under [o], the event drawn there, and whether it is the day's "+N". */
+                fun hit(o: Offset): Triple<LocalDate, Instance?, Boolean>? {
                     val (ws, bs, st) = latest
                     val g = MonthGeometry(size.width.toFloat(), size.height.toFloat(), ws.size, if (st.weekNumbers != WeekNumbers.NONE) 26.dp.toPx() else 0f, this, st)
                     val row = g.row(o.y) ?: return null
                     val col = g.col(o.x) ?: return null
                     val date = ws[row].plusDays(col.toLong())
+                    // A day of another month left blank is not there to tap.
+                    if (!st.showOtherMonthDays && YearMonth.from(date) != monthNow) return null
                     val lane = g.lane(row, o.y)
                     // Only a bar that is drawn: a tap on "+N" opens the day, not an event folded into it.
-                    val bar = if (lane != null && lane < g.lanes) shownBars(bs[row], g.lanes).firstOrNull { it.lane == lane && col in it.firstCol..it.lastCol } else null
-                    return date to bar?.instance
+                    val shown = shownBars(bs[row], g.lanes)
+                    val bar = if (lane != null && lane < g.lanes) shown.firstOrNull { it.lane == lane && col in it.firstCol..it.lastCol } else null
+                    val more = bar == null && lane == g.lanes - 1 && foldsInto(bs[row], g.lanes, col)
+                    return Triple(date, bar?.instance, more)
                 }
                 detectTapGestures(
-                    onTap = { o -> hit(o)?.let { (d, i) -> if (i != null && !chipsToDay) tapInstance(i) else tapDay(d) } },
+                    onTap = { o ->
+                        hit(o)?.let { (d, i, more) ->
+                            val m = moreTap
+                            when {
+                                more && m != null -> m(d)
+                                i != null && !chipsToDay -> tapInstance(i)
+                                else -> tapDay(d)
+                            }
+                        }
+                    },
                     onDoubleTap = { o -> hit(o)?.let { doubleDay(it.first) } },
                     onLongPress = { o -> hit(o)?.let { longDay(it.first) } },
                 )
@@ -288,11 +306,18 @@ internal fun shownBars(bars: List<SpanBar>, lanes: Int): List<SpanBar> {
     return bars.filter { b -> (b.firstCol..b.lastCol).none { b.lane >= limit[it] } }
 }
 
+/** Whether day [col] of a week row ends in "+N" in [lanes] lanes: some bar over it is folded away. */
+internal fun foldsInto(bars: List<SpanBar>, lanes: Int, col: Int): Boolean {
+    val shown = shownBars(bars, lanes)
+    return bars.any { b -> col in b.firstCol..b.lastCol && shown.none { it === b } }
+}
+
 /** Where everything on a month page sits, shared by drawing and tapping. */
 internal class MonthGeometry(val width: Float, val height: Float, val rows: Int, val gutter: Float, density: androidx.compose.ui.unit.Density, style: GridStyle) {
     val cellW = (width - gutter) / 7f
     val rowH = height / rows
-    val numberH = with(density) { 25.dp.toPx() }
+    // The day number's line and a little room: more in large text, so the number never runs into the chips.
+    val numberH = with(density) { maxOf(25.dp.toPx(), 16.sp.toPx() + 9.dp.toPx()) }
     // As tight as Google Calendar's chips: the text and a hair above and below.
     val laneH = with(density) { (style.chipTextSp * 1.22f * style.chipLines).sp.toPx() + 3.dp.toPx() }
     val laneGap = with(density) { 1.dp.toPx() }
@@ -369,7 +394,7 @@ private fun DrawScope.drawWeek(
         // Today is a pill round its number, as Google Calendar marks it.
         if (isToday || d == selected) {
             val pw = minOf(g.cellW - g.tileGap * 2 - 4.dp.toPx(), 30.dp.toPx())
-            val ph = 19.dp.toPx()
+            val ph = maxOf(19.dp.toPx(), 16.sp.toPx() + 3.dp.toPx())
             drawRoundRect(if (isToday) cal.today else primary.copy(alpha = 0.16f), Offset(cx - pw / 2f, cy - ph / 2f), Size(pw, ph), CornerRadius(ph / 2f))
             if (isToday && pulse > 0f && pulse < 1f) {
                 // Two rings, one after the other, widening and fading: here is today.
@@ -406,6 +431,28 @@ private fun DrawScope.drawWeek(
     }
     // While a page's events arrive they fade in and rise the last few dp into place: colours and offset only, no layer.
     if (chipsIn <= 0f) return
+    // With other months' days left blank, their events are too: the chips are cut to this month's days in the row.
+    val shownCols = (0 until 7).filter { style.showOtherMonthDays || YearMonth.from(weekStart.plusDays(it.toLong())) == month }
+    if (shownCols.isEmpty()) return
+    clipRect(g.gutter + shownCols.first() * g.cellW, top, g.gutter + (shownCols.last() + 1) * g.cellW, top + g.rowH) {
+        drawChips(g, r, bars, today, style, measurer, chipText, surface, onSurface, chipsIn, fast)
+    }
+}
+
+@Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod")
+private fun DrawScope.drawChips(
+    g: MonthGeometry,
+    r: Int,
+    bars: List<SpanBar>,
+    today: LocalDate,
+    style: GridStyle,
+    measurer: TextMeasurer,
+    chipText: TextStyle,
+    surface: Color,
+    onSurface: Color,
+    chipsIn: Float,
+    fast: FastText,
+) {
     val fadeIn = androidx.compose.animation.core.FastOutSlowInEasing.transform(chipsIn)
     val rise = (1f - fadeIn) * 6.dp.toPx()
     // Event bars, lane by lane; a day whose events do not all fit ends in "+N".

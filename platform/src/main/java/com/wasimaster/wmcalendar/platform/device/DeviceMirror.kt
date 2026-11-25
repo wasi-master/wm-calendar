@@ -151,6 +151,8 @@ class DeviceMirror(private val context: Context, private val store: CalendarStor
         val last = rows.groupBy { it.itemId }.mapValues { it.value }
         // Series before their changed occurrences, so an occurrence has its series' provider id.
         val order = last.keys.sortedBy { id -> store.itemNow(id)?.masterId?.let { 1 } ?: 0 }
+        // The first journal row of each item the provider refused, to be tried again next run.
+        var failedFrom: Long? = null
         for (itemId in order) {
             val history = last[itemId]!!
             val first = history.first()
@@ -159,29 +161,57 @@ class DeviceMirror(private val context: Context, private val store: CalendarStor
             val oldCal = deviceCal(before?.collectionId)
             val oldId = before?.extra?.get(DeviceCalendars.EXTRA_ID)?.toLongOrNull()
             val newCal = current?.let { deviceCal(it.collectionId) }
-            runCatching {
+            // Still named by the provider row it left. Not so when a run that failed part way wrote its new one.
+            val stale = oldId != null && current?.extra?.get(DeviceCalendars.EXTRA_ID) == oldId.toString()
+            val ok = runCatching {
                 // Left a phone calendar (deleted, or moved to another calendar): gone from the provider.
                 if (oldCal != null && oldId != null && (current == null || newCal != oldCal)) {
                     DeviceCalendars.delete(cr, oldId)
-                    if (current != null) store.annotate(current.id, mapOf(DeviceCalendars.EXTRA_ID to null))
+                    if (current != null && stale) store.annotate(current.id, mapOf(DeviceCalendars.EXTRA_ID to null))
                     n++
                 }
                 if (current != null && newCal != null) {
-                    val item = if (oldCal != null && newCal != oldCal) current.copy(extra = current.extra - DeviceCalendars.EXTRA_ID) else current
+                    val item = if (oldCal != null && newCal != oldCal && stale) current.copy(extra = current.extra - DeviceCalendars.EXTRA_ID) else current
                     val master = item.masterId?.let { mid -> store.itemNow(mid)?.let { m -> m.extra[DeviceCalendars.EXTRA_ID]?.toLongOrNull()?.let { it to m } } }
-                    if (item.masterId != null && master == null) return@runCatching
+                    // Its series is not in the provider (its own write failed): this waits for it.
+                    if (item.masterId != null && master == null) error("Series ${item.masterId} not written yet")
                     val id = DeviceCalendars.write(cr, item, newCal, zone, master)
                     if (item.extra[DeviceCalendars.EXTRA_ID] != id.toString()) store.annotate(item.id, mapOf(DeviceCalendars.EXTRA_ID to id.toString()))
                     n++
                 }
-            }
+            }.isSuccess
+            if (!ok) failedFrom = minOf(failedFrom ?: Long.MAX_VALUE, first.id)
         }
-        store.setMeta(WATERMARK, all.last().id.toString())
+        store.setMeta(WATERMARK, nextWatermark(store, since, all.last().id, failedFrom).toString())
         return n
     }
 
     companion object {
         private const val WATERMARK = "device_push_wm"
+        private const val RETRY = "device_push_retry"
+
+        /** Runs that try again a change the provider refused before it is let go, so one bad event cannot hold back the rest for ever. */
+        private const val MAX_TRIES = 3
+
+        /**
+         * Where the next push starts: past [end] when everything was written, else just before
+         * [failedFrom], the first journal row of a change the provider refused, so it is tried
+         * again. The same refusal [MAX_TRIES] runs in a row is let go.
+         */
+        internal fun nextWatermark(store: CalendarStore, since: Long, end: Long, failedFrom: Long?): Long {
+            if (failedFrom == null) {
+                store.setMeta(RETRY, null)
+                return end
+            }
+            val (at, tries) = store.meta(RETRY)?.split(':')?.let { it.getOrNull(0)?.toLongOrNull() to (it.getOrNull(1)?.toIntOrNull() ?: 0) } ?: (null to 0)
+            val n = if (at == failedFrom) tries + 1 else 1
+            if (n >= MAX_TRIES) {
+                store.setMeta(RETRY, null)
+                return end
+            }
+            store.setMeta(RETRY, "$failedFrom:$n")
+            return maxOf(since, failedFrom - 1)
+        }
 
         /** Whether another app rings the provider's reminders (Google Calendar, Samsung Calendar…). */
         fun otherReminderApps(context: Context): List<String> {

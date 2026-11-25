@@ -11,13 +11,19 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import androidx.glance.GlanceComposable
 import androidx.glance.action.Action
+import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
 import androidx.glance.text.FontWeight
 import androidx.glance.text.TextStyle
@@ -29,6 +35,9 @@ import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.reminders.Reminders
 import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.ui.kit.Accent
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.update
 import java.time.LocalDate
 import java.time.ZoneId
 import androidx.glance.color.ColorProvider as DayNight
@@ -47,6 +56,27 @@ class WidgetColors(
     val alert: ColorProvider,
     val textSize: Float,
 )
+
+/** Counts [WidgetKit.updateAll]s, so a widget whose composition is still running reloads on one. */
+private val widgetChanges = MutableStateFlow(0L)
+
+/**
+ * [content] drawn from what [load] reads, read again at every [WidgetKit.updateAll]. Glance keeps
+ * a widget's composition running for up to 45 s after it starts, and an update in that time only
+ * recomposes it: data read once in provideGlance would stay as it was (a ticked task still there,
+ * a new event missing) until the next quarter-hour tick.
+ */
+suspend fun <T> GlanceAppWidget.provideLive(load: suspend () -> T, content: @Composable @GlanceComposable (T) -> Unit): Nothing {
+    val seen = widgetChanges.value
+    val first = load()
+    provideContent {
+        val data by produceState(first) {
+            // A failed read keeps what is shown rather than ending the widget's session.
+            widgetChanges.filter { it != seen }.collect { runCatching { load() }.onSuccess { value = it } }
+        }
+        content(data)
+    }
+}
 
 object WidgetKit {
     fun colors(context: Context): WidgetColors {
@@ -90,7 +120,7 @@ object WidgetKit {
         val store = Wiring.store(context)
         val zone = ZoneId.systemDefault()
         val now = java.time.Instant.now()
-        return store.queryInstances(DayRange(from, from.plusDays(days.toLong() - 1)), zone).filter { it.end > now || it.allDay && it.endDay >= from }
+        return store.queryInstances(DayRange(from, from.plusDays(days.coerceAtLeast(1).toLong() - 1)), zone).filter { it.end > now || it.allDay && it.endDay >= from }
     }
 
     private fun activity(context: Context) = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -114,6 +144,8 @@ object WidgetKit {
 
     /** Redraws every widget. */
     suspend fun updateAll(context: Context) {
+        // Before the updates, so a session they start counts this change as seen.
+        widgetChanges.update { it + 1 }
         runCatching { AgendaWidget().updateAll(context) }
         runCatching { TodayWidget().updateAll(context) }
         runCatching { NextWidget().updateAll(context) }

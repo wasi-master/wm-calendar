@@ -82,6 +82,10 @@ fun remainingText(r: Remaining, allDay: Boolean, unit: String): Pair<String, Str
     } else "${r.days}" to pluralStringResource(R.plurals.cd_days, r.days.toInt(), r.days.toInt())
 }
 
+/** At most four characters of a countdown's icon, never ending in half of an emoji's surrogate pair; blank is none. */
+internal fun iconText(typed: String): String? =
+    typed.take(4).let { if (it.isNotEmpty() && it.last().isHighSurrogate()) it.dropLast(1) else it }.ifBlank { null }
+
 /** Countdowns to dates: trips, deadlines, birthdays that come round every year. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,6 +149,8 @@ fun CountdownDialog(start: Countdown, onDismiss: () -> Unit) {
     var c by remember { mutableStateOf(start) }
     var pickDate by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
+    // Save and Delete act once: a second tap before the dialog closes would add the countdown twice.
+    var done by remember { mutableStateOf(false) }
     val use24 = Looks.use24h(context, host.prefs)
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -152,7 +158,7 @@ fun CountdownDialog(start: Countdown, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(c.icon.orEmpty(), { c = c.copy(icon = it.take(4).ifBlank { null }) }, Modifier.width(72.dp), singleLine = true, label = { Text(stringResource(R.string.habit_icon)) })
+                    OutlinedTextField(c.icon.orEmpty(), { c = c.copy(icon = iconText(it)) }, Modifier.width(72.dp), singleLine = true, label = { Text(stringResource(R.string.habit_icon)) })
                     OutlinedTextField(c.title, { c = c.copy(title = it) }, Modifier.weight(1f).padding(start = 8.dp), singleLine = true, label = { Text(stringResource(R.string.countdown_name)) })
                 }
                 Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -174,6 +180,8 @@ fun CountdownDialog(start: Countdown, onDismiss: () -> Unit) {
                 Text(stringResource(R.string.color), Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge)
                 ColorPicker(c.color, { c = c.copy(color = it) })
                 if (start.id != 0L) TextButton(onClick = {
+                    if (done) return@TextButton
+                    done = true
                     val undo = host.store.countdowns.delete(start.id)
                     com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context)
                     host.sayUndo(context.getString(R.string.countdown_deleted, start.title), undo)
@@ -182,7 +190,9 @@ fun CountdownDialog(start: Countdown, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(enabled = c.title.isNotBlank(), onClick = {
+            TextButton(enabled = c.title.isNotBlank() && !done, onClick = {
+                if (done) return@TextButton
+                done = true
                 host.store.countdowns.save(c.copy(title = c.title.trim()))
                 com.wasimaster.wmcalendar.widgets.WidgetClock.refresh(context)
                 onDismiss()

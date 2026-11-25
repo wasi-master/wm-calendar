@@ -67,10 +67,10 @@ android {
             "no", "pa", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "sw", "ta", "te", "th", "tr", "uk",
             "ur", "vi", "zh-rCN", "zu",
         )
-        // OkHttp's Android artifact ships its public-suffix list as an asset; only
-        // PublicSuffixDatabase reads it, and R8 removes that class because nothing here asks
-        // for a top private domain or keeps cookies.
-        ignoreAssetsPatterns += "!PublicSuffixDatabase.list"
+        // OkHttp's Android artifact ships its public-suffix list as an asset, and it stays:
+        // CalDAV's redirect check (OkDavHttp.sameSite) asks for a top private domain, which
+        // throws without the list, and the password would then never follow iCloud's redirect
+        // to its pNN-caldav.icloud.com host.
     }
     // The dependency block is an encrypted list of libraries only Google Play can read;
     // F-Droid rejects it, and it costs a few KB in every APK.

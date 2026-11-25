@@ -91,11 +91,14 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
         val c = calendars.firstOrNull { it.id == exportingId } ?: return@rememberLauncherForActivityResult
         exportingId = null
         uri ?: return@rememberLauncherForActivityResult
-        scope.launch {
+        // The app's scope: leaving this screen mid-write would otherwise leave half a file.
+        host.scope.launch {
             val r = runCatching {
                 val series = host.store.exportSeries(listOf(c.id))
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(IcsCodec.encode(series, c.title, c.shownColor).toByteArray()) }
+                    // Encoded off the main thread: a big calendar takes a while.
+                    val bytes = IcsCodec.encode(series, c.title, c.shownColor).toByteArray()
+                    (context.contentResolver.openOutputStream(uri) ?: throw java.io.IOException(uri.toString())).use { it.write(bytes) }
                 }
                 series.size
             }
@@ -103,20 +106,24 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
         }
     }
     val p = host.prefs
+    // Off the main thread and caught: the provider queries are slow, and a permission taken back
+    // or a phone calendar app that fails throws, which would end the app from here.
+    fun runPhone() = host.scope.launch(Dispatchers.IO) { runCatching { Phone.run(context) } }
+    fun applyOwner(wm: Boolean) = host.scope.launch(Dispatchers.IO) { runCatching { Phone.applyAlertOwner(context, wm) } }
     var permTick by remember { mutableStateOf(0) }
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permTick++
-        scope.launch { Phone.run(context) }
+        runPhone()
     }
     val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) p[S.birthdays] = true
-        scope.launch { Phone.run(context) }
+        runPhone()
     }
     var connecting by remember { mutableStateOf<com.wasimaster.wmcalendar.platform.device.TaskApp?>(null) }
     fun setTaskApp(app: com.wasimaster.wmcalendar.platform.device.TaskApp, on: Boolean) {
         val now = p[S.taskApps].split(",").filter { it.isNotBlank() }.toSet()
         p[S.taskApps] = (if (on) now + app.authority else now - app.authority).joinToString(",")
-        scope.launch { Phone.run(context) }
+        runPhone()
     }
     val askTasks = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         val app = connecting ?: return@rememberLauncherForActivityResult
@@ -188,7 +195,7 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
                     if (on && !Birthdays.canRead(context)) askContacts.launch(android.Manifest.permission.READ_CONTACTS)
                     else {
                         p[S.birthdays] = on
-                        scope.launch { Phone.run(context) }
+                        runPhone()
                     }
                 }
             }
@@ -210,13 +217,13 @@ fun CalendarsScreen(onBack: () -> Unit, open: (String) -> Unit) {
                     WmRow(
                         title = stringResource(R.string.owner_wm),
                         subtitle = if (others.isEmpty()) stringResource(R.string.owner_wm_sum_alone) else stringResource(R.string.owner_wm_sum, others.joinToString(", ")),
-                        onClick = { p[S.deviceAlerts] = "wm"; scope.launch { Phone.applyAlertOwner(context, wm = true) } },
+                        onClick = { p[S.deviceAlerts] = "wm"; applyOwner(wm = true) },
                     )
                 }
                 if (others.isNotEmpty()) item {
                     WmRow(
                         title = stringResource(R.string.owner_system, others.joinToString(", ")), subtitle = stringResource(R.string.owner_system_sum),
-                        onClick = { p[S.deviceAlerts] = "system"; scope.launch { Phone.applyAlertOwner(context, wm = false) } },
+                        onClick = { p[S.deviceAlerts] = "system"; applyOwner(wm = false) },
                     )
                 }
             }
@@ -336,6 +343,8 @@ private fun CalendarDialog(c: Collection, canDelete: Boolean, onDone: (Collectio
     var color by remember { mutableStateOf(c.shownColor) }
     var remind by remember { mutableStateOf(c.alertOwner == AlertOwner.WM) }
     var confirm by remember { mutableStateOf(false) }
+    // A second tap on Save before the dialog closes would add a new calendar twice.
+    var done by remember { mutableStateOf(false) }
     val sub = c.source in setOf(SourceKind.ICS_URL, SourceKind.CALDAV, SourceKind.GOOGLE, SourceKind.GOOGLE_TASKS, SourceKind.MSGRAPH)
     AlertDialog(
         onDismissRequest = { onDone(null) },
@@ -358,7 +367,9 @@ private fun CalendarDialog(c: Collection, canDelete: Boolean, onDone: (Collectio
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = {
+            TextButton(enabled = name.isNotBlank() && !done, onClick = {
+                if (done) return@TextButton
+                done = true
                 val owner = if (remind) AlertOwner.WM else AlertOwner.NONE
                 onDone(
                     if (c.id == 0L) c.copy(name = name.trim(), color = color)
@@ -371,7 +382,7 @@ private fun CalendarDialog(c: Collection, canDelete: Boolean, onDone: (Collectio
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         text = { Text(stringResource(if (sub) R.string.unsubscribe_confirm else R.string.delete_calendar_confirm, c.title)) },
-        confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text(stringResource(if (sub) R.string.unsubscribe else R.string.delete), color = MaterialTheme.colorScheme.error) } },
+        confirmButton = { TextButton(onClick = { if (!done) { done = true; confirm = false; onDelete() } }) { Text(stringResource(if (sub) R.string.unsubscribe else R.string.delete), color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.cancel)) } },
     )
 }

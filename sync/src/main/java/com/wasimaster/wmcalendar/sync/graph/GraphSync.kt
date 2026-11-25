@@ -155,7 +155,8 @@ class GraphApi(private val rest: RestJson) {
             // The token goes to Graph and nowhere else, and a link that comes round again would page for ever.
             if (url != null && (!url.startsWith("$base/") || !seen.add(url))) throw SyncProblem("Microsoft sent a page link that cannot be followed", SyncProblem.Kind.SERVER)
         }
-        return out
+        // One sent on two pages is kept once (the later copy): twice, a changed occurrence was stored twice and the two copies drifted apart.
+        return out.associateBy { it.str("id") ?: it.toString() }.values.toList()
     }
 
     fun calendars(): List<GraphCalendar> = pages("$base/me/calendars?\$top=100").mapNotNull {
@@ -166,6 +167,9 @@ class GraphApi(private val rest: RestJson) {
 
     fun instances(eventId: String, from: LocalDate, to: LocalDate): List<JsonObject> =
         pages("$base/me/events/${enc(eventId)}/instances?startDateTime=${from}T00:00:00Z&endDateTime=${to}T00:00:00Z&\$top=500")
+
+    /** The events with [uid] as their iCalUId, in any calendar: where one moved to on Outlook. */
+    fun byUid(uid: String): List<JsonObject> = pages("$base/me/events?\$filter=" + enc("iCalUId eq '" + uid.replace("'", "''") + "'"))
 
     fun insert(calendarId: String, body: JsonObject) = rest.call("POST", "$base/me/calendars/${enc(calendarId)}/events", body)
     fun patch(id: String, body: JsonObject) = rest.call("PATCH", "$base/me/events/${enc(id)}", body)
@@ -256,13 +260,15 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
 
     suspend fun sync(account: Account): Outcome {
         val colls = store.collections.value.filter { it.accountId == account.id && it.source == SourceKind.MSGRAPH }
+        // Where this sync began: what is changed here after it, while the pull runs, is left for the next push rather than written over.
+        val mark = store.lastJournalId()
         val pushed = push(account, colls)
         var a = 0; var u = 0; var r = 0
-        for (c in colls.filter { it.syncEnabled }) pull(account.id, c).let { a += it.added; u += it.updated; r += it.removed }
+        for (c in colls.filter { it.syncEnabled }) pull(account.id, c, mark).let { a += it.added; u += it.updated; r += it.removed }
         return Outcome(pushed, a, u, r)
     }
 
-    private suspend fun pull(accountId: Long, c: Collection): ImportResult {
+    private suspend fun pull(accountId: Long, c: Collection, mark: Long): ImportResult {
         val list = api.events(c.remoteId ?: return ImportResult())
         val fp = MessageDigest.getInstance("SHA-256").digest(list.joinToString("|") { it.str("id") + ":" + it.str("changeKey") }.toByteArray()).joinToString("") { "%02x".format(it) }
         val key = "fp:${c.id}"
@@ -273,18 +279,49 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
             val m = item(e, c.id) ?: return@mapNotNull null
             if (e.str("type") != "seriesMaster") return@mapNotNull IcsSeries(m)
             // Changed and cancelled occurrences, which the series' own row does not carry.
-            val inst = runCatching { api.instances(e.str("id")!!, window.first, window.last.plusDays(1)) }.getOrDefault(emptyList())
+            // A failure here fails the sync: read as no instances, the series would lose its changed and deleted days.
+            val inst = try {
+                api.instances(e.str("id")!!, window.first, window.last.plusDays(1))
+            } catch (x: SyncProblem) {
+                if (x.kind != SyncProblem.Kind.NOT_FOUND) throw x
+                return@mapNotNull IcsSeries(m)
+            }
             val overrides = inst.filter { it.str("type") == "exception" }.mapNotNull { item(it, c.id)?.copy(uid = m.uid) }
             val seen = inst.mapNotNull { it.str("originalStart")?.let { s -> runCatching { LocalDateTime.parse(s.take(19)) }.getOrNull() } }.toSet()
             val expected = Expansion.occurrences(m.copy(id = 1), emptyList(), window, ZoneOffset.UTC, c).map { it.start.atZone(ZoneOffset.UTC).toLocalDateTime() }
-            val missing = if (inst.isEmpty()) emptyList() else expected.filter { it !in seen }.map { t ->
+            // None listed at all is every day deleted, now that a failure is no longer read as none.
+            val missing = expected.filter { it !in seen }.map { t ->
                 if (m.isAllDay) TimeSpec.AllDay(t.toLocalDate()) else m.start.withLocal(t.atZone(ZoneOffset.UTC).withZoneSameInstant((m.start as? TimeSpec.Zoned)?.zone ?: zone).toLocalDateTime())
             }
             IcsSeries(m.copy(exdates = m.exdates + missing), overrides)
         }
-        val r = store.replaceContents(c.id, series, "Outlook calendar “${c.title}”", actor = "sync")
+        val r = store.replaceContents(c.id, series, "Outlook calendar “${c.title}”", actor = "sync", localSince = mark)
         store.accountStore.setExtra(accountId, mapOf(key to fp))
         return r
+    }
+
+    /** The id of series [seriesId]'s instance that starts (or started, before it was moved) at [at]. */
+    private fun instanceAt(seriesId: String, at: TimeSpec): String? {
+        val utc = at.instant(zone).atZone(ZoneOffset.UTC).toLocalDateTime()
+        // A series deleted on Outlook meanwhile has no instances to write to; the next read takes it away here too.
+        val list = try {
+            api.instances(seriesId, utc.toLocalDate().minusDays(1), utc.toLocalDate().plusDays(2))
+        } catch (e: SyncProblem) {
+            if (e.kind == SyncProblem.Kind.NOT_FOUND) return null else throw e
+        }
+        return list.firstOrNull { it.str("originalStart")?.let { s -> runCatching { LocalDateTime.parse(s.take(19)) }.getOrNull() } == utc }?.str("id")
+    }
+
+    /** Deletes series [seriesId]'s instances on the days [exdates] take out; returns how many went. */
+    private fun skip(seriesId: String, exdates: List<TimeSpec>): Int {
+        val utc = exdates.map { it.instant(zone).atZone(ZoneOffset.UTC).toLocalDateTime() }.toSet()
+        val list = try {
+            api.instances(seriesId, utc.min().toLocalDate().minusDays(1), utc.max().toLocalDate().plusDays(2))
+        } catch (e: SyncProblem) {
+            if (e.kind == SyncProblem.Kind.NOT_FOUND) return 0 else throw e
+        }
+        return list.filter { it.str("originalStart")?.let { s -> runCatching { LocalDateTime.parse(s.take(19)) }.getOrNull() } in utc }
+            .count { api.delete(it.str("id") ?: return@count false) }
     }
 
     private suspend fun push(account: Account, colls: List<Collection>): Int {
@@ -295,34 +332,62 @@ class GraphSync(private val store: CalendarStore, private val api: GraphApi, pri
         val byId = colls.associateBy { it.id }
         var n = 0
         val done = HashSet<Long>()
-        for (j in rows.filter { it.actor != "sync" }) {
-            val before = j.before
-            val now = store.itemNow(j.itemId)
-            if (before != null && before.collectionId in byId && (now == null || now.collectionId != before.collectionId)) {
-                before.extra[ID]?.let { if (api.delete(it)) n++ }
-            }
-            now ?: continue
-            val c = byId[now.collectionId] ?: continue
-            if (c.readOnly || !done.add(now.id)) continue
-            val id = now.extra[ID]
-            // An answer to someone else's invitation goes through its own call; the event itself is theirs to change.
-            val mine = setOf(com.wasimaster.wmcalendar.engine.Invites.norm(account.user))
-            val answer = com.wasimaster.wmcalendar.engine.Invites.self(now, mine)?.partstat
-            if (id != null && com.wasimaster.wmcalendar.engine.Invites.isInvite(now, mine)) {
-                if (before != null && answer != com.wasimaster.wmcalendar.engine.Invites.self(before, mine)?.partstat) {
-                    val verb = when (answer) { Partstat.ACCEPTED -> "accept"; Partstat.DECLINED -> "decline"; Partstat.TENTATIVE -> "tentativelyAccept"; else -> null }
-                    if (verb != null && api.respond(id, verb).code in 200..299) n++
+        // How far the push got: a failure part way keeps what went up, so it is not sent again over a change made there since.
+        var mark = since
+        var at = since
+        try {
+            for (j in rows.filter { it.actor != "sync" }) {
+                mark = at
+                at = j.id
+                val before = j.before
+                val now = store.itemNow(j.itemId)
+                if (before != null && before.collectionId in byId && (now == null || now.collectionId != before.collectionId)) {
+                    // An occurrence changed here first holds its series' id, copied with its fields: deleting by it would delete the series.
+                    val seriesId = before.masterId?.let { store.itemNow(it) }?.extra?.get(ID)
+                    before.extra[ID]?.takeIf { before.masterId == null || it != seriesId }?.let { if (api.delete(it)) n++ }
                 }
-                continue
+                now ?: continue
+                val c = byId[now.collectionId] ?: continue
+                if (c.readOnly || !done.add(now.id)) continue
+                val seriesId = now.masterId?.let { store.itemNow(it)?.extra?.get(ID) }
+                var id = now.extra[ID]?.takeIf { now.masterId == null || it != seriesId }
+                // An answer to someone else's invitation goes through its own call; the event itself is theirs to change.
+                val mine = setOf(com.wasimaster.wmcalendar.engine.Invites.norm(account.user))
+                val answer = com.wasimaster.wmcalendar.engine.Invites.self(now, mine)?.partstat
+                if (id != null && com.wasimaster.wmcalendar.engine.Invites.isInvite(now, mine)) {
+                    if (before != null && answer != com.wasimaster.wmcalendar.engine.Invites.self(before, mine)?.partstat) {
+                        val verb = when (answer) { Partstat.ACCEPTED -> "accept"; Partstat.DECLINED -> "decline"; Partstat.TENTATIVE -> "tentativelyAccept"; else -> null }
+                        if (verb != null && api.respond(id, verb).code in 200..299) n++
+                    }
+                    continue
+                }
+                val body = json(now, withRecurrence = now.masterId == null) ?: continue
+                if (now.masterId != null && id == null) {
+                    // An occurrence changed here: written to that instance of the series.
+                    val rid = now.recurrenceId ?: continue
+                    id = instanceAt(seriesId ?: continue, rid) ?: continue
+                }
+                // The UID as transactionId: a create sent again after its answer was lost makes no second event.
+                val r = if (id == null) api.insert(c.remoteId!!, JsonObject(body + ("transactionId" to JsonPrimitive(now.uid))))
+                else api.patch(id, body).let { r404 ->
+                    if (r404.code != 404 || now.masterId != null) return@let r404
+                    // Gone from where it was: moved to another calendar on Outlook (with a new id there), the change follows it; deleted, it is written again.
+                    val moved = api.byUid(now.uid).firstOrNull()?.str("id")
+                    if (moved != null) api.patch(moved, body) else api.insert(c.remoteId!!, JsonObject(body + ("transactionId" to JsonPrimitive(now.uid))))
+                }
+                if (r.code in 200..299) {
+                    val gid = r.body?.str("id") ?: id
+                    store.annotate(now.id, mapOf(ID to gid, CHANGE to r.body?.str("changeKey"), "graph:fp" to null))
+                    byId[now.collectionId]?.let { store.accountStore.setExtra(account.id, mapOf("fp:${it.id}" to null)) }
+                    n++
+                    // Days taken out of the series here: their instances go, checked against Outlook, so a push cut short is finished by the next.
+                    if (now.masterId == null && gid != null && now.exdates.isNotEmpty()) n += skip(gid, now.exdates)
+
+                }
             }
-            val body = json(now, withRecurrence = now.masterId == null) ?: continue
-            if (id == null && now.masterId != null) continue
-            val r = if (id == null) api.insert(c.remoteId!!, body) else api.patch(id, body).let { if (it.code == 404) api.insert(c.remoteId!!, body) else it }
-            if (r.code in 200..299) {
-                store.annotate(now.id, mapOf(ID to (r.body?.str("id") ?: id), CHANGE to r.body?.str("changeKey"), "graph:fp" to null))
-                byId[now.collectionId]?.let { store.accountStore.setExtra(account.id, mapOf("fp:${it.id}" to null)) }
-                n++
-            }
+        } catch (e: Exception) {
+            if (mark > since) store.accountStore.setExtra(account.id, mapOf(key to mark.toString()))
+            throw e
         }
         store.accountStore.setExtra(account.id, mapOf(key to rows.last().id.toString()))
         return n

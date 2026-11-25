@@ -17,7 +17,6 @@ import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
-import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -73,11 +72,11 @@ open class AgendaWidget(private val days: Int? = null) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val p = Wiring.prefs(context)
-        val today = LocalDate.now()
-        val list = withContext(Dispatchers.IO) { WidgetKit.upcoming(context, today, days ?: p[S.widgetDays]) }
-        val colors = WidgetKit.colors(context)
-        provideContent { Agenda(context, today, list, colors, todayOnly = days == 1) }
+        provideLive({
+            val today = LocalDate.now()
+            val list = withContext(Dispatchers.IO) { WidgetKit.upcoming(context, today, days ?: Wiring.prefs(context)[S.widgetDays]) }
+            Triple(today, list, WidgetKit.colors(context))
+        }) { (today, list, colors) -> Agenda(context, today, list, colors, todayOnly = days == 1) }
     }
 
     @Composable
@@ -101,13 +100,16 @@ open class AgendaWidget(private val days: Int? = null) : GlanceAppWidget() {
                 return@Column
             }
             // As Google Calendar's schedule widget: one row per day, the day on the left and its
-            // events beside it as chips in their own colours.
-            val days = list.groupBy { maxOf(it.startDay, today) }.toList()
+            // events beside it as chips in their own colours. A Glance column keeps only its first
+            // ten children, so a busier day goes on over more rows, the day written on the first.
+            val rows = list.groupBy { maxOf(it.startDay, today) }.flatMap { (d, events) -> events.chunked(MAX_CHILDREN).mapIndexed { k, part -> Triple(d, part, k == 0) } }
             LazyColumn(GlanceModifier.fillMaxSize()) {
-                items(days.size) { n ->
-                    val (d, events) = days[n]
-                    Row(GlanceModifier.fillMaxWidth().padding(top = if (n == 0) 0.dp else 8.dp)) {
-                        if (!todayOnly) DayColumn(context, d, today, colors)
+                items(rows.size) { n ->
+                    val (d, events, first) = rows[n]
+                    Row(GlanceModifier.fillMaxWidth().padding(top = if (n == 0) 0.dp else if (first) 8.dp else 4.dp)) {
+                        if (!todayOnly) {
+                            if (first) DayColumn(context, d, today, colors) else Spacer(GlanceModifier.width(44.dp))
+                        }
                         Column(GlanceModifier.defaultWeight()) {
                             events.forEachIndexed { k, i -> EventChip(context, i, colors, GlanceModifier.fillMaxWidth().padding(top = if (k == 0) 0.dp else 4.dp)) }
                         }
@@ -117,6 +119,9 @@ open class AgendaWidget(private val days: Int? = null) : GlanceAppWidget() {
         }
     }
 }
+
+/** The most children a Glance Row, Column or Box draws; it drops the rest. */
+private const val MAX_CHILDREN = 10
 
 /** A day's weekday and date beside its events; today in the today colour. */
 @Composable
@@ -160,12 +165,19 @@ class TodayWidgetReceiver : GlanceAppWidgetReceiver() {
 class NextWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
+    private class Data(val today: LocalDate, val now: Instant, val next: Instance?, val colors: WidgetColors)
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val today = LocalDate.now()
-        val now = Instant.now()
-        val next = withContext(Dispatchers.IO) { WidgetKit.upcoming(context, today, 14).firstOrNull { !it.allDay && it.end > now } }
-        val colors = WidgetKit.colors(context)
-        provideContent {
+        provideLive({
+            val today = LocalDate.now()
+            val now = Instant.now()
+            val next = withContext(Dispatchers.IO) { WidgetKit.upcoming(context, today, 14).firstOrNull { !it.allDay && it.end > now } }
+            Data(today, now, next, WidgetKit.colors(context))
+        }) { data ->
+            val today = data.today
+            val now = data.now
+            val next = data.next
+            val colors = data.colors
             val ts = colors.textSize
             Column(
                 GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp).padding(12.dp)
@@ -207,18 +219,25 @@ class MonthWidget : GlanceAppWidget() {
         setOf(DpSize(180.dp, 180.dp), DpSize(250.dp, 250.dp), DpSize(250.dp, 380.dp), DpSize(320.dp, 320.dp), DpSize(320.dp, 460.dp)),
     )
 
+    private class Data(val today: LocalDate, val first: java.time.DayOfWeek, val weeks: List<LocalDate>, val bars: List<List<SpanBar>>, val colors: WidgetColors)
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val p = Wiring.prefs(context)
-        val today = LocalDate.now()
-        val month = YearMonth.from(today)
-        val first = Looks.firstDay(p)
-        val weeks = monthWeeks(month, first, false)
-        val bars = withContext(Dispatchers.IO) {
-            val list = Wiring.store(context).queryInstances(com.wasimaster.wmcalendar.engine.DayRange(weeks.first(), weeks.last().plusDays(6)), ZoneId.systemDefault())
-            weeks.map { WeekSpanLayout.layout(list, it) }
-        }
-        val colors = WidgetKit.colors(context)
-        provideContent {
+        provideLive({
+            val today = LocalDate.now()
+            val first = Looks.firstDay(Wiring.prefs(context))
+            val weeks = monthWeeks(YearMonth.from(today), first, false)
+            val bars = withContext(Dispatchers.IO) {
+                val list = Wiring.store(context).queryInstances(com.wasimaster.wmcalendar.engine.DayRange(weeks.first(), weeks.last().plusDays(6)), ZoneId.systemDefault())
+                weeks.map { WeekSpanLayout.layout(list, it) }
+            }
+            Data(today, first, weeks, bars, WidgetKit.colors(context))
+        }) { data ->
+            val today = data.today
+            val month = YearMonth.from(today)
+            val first = data.first
+            val weeks = data.weeks
+            val bars = data.bars
+            val colors = data.colors
             val size = LocalSize.current
             val cell = (size.width - 16.dp) / 7
             // Header, weekday letters and padding take about 62 dp; the weeks share the rest.
