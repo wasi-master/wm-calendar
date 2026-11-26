@@ -70,6 +70,7 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Schedule
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewAgenda
 import com.wasimaster.wmsuite.time.*
 import kotlin.time.Duration
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -94,7 +95,7 @@ fun TasksScreen(onBack: () -> Unit, open: (String) -> Unit) {
     val color = { t: Item -> Color(t.color ?: colls.firstOrNull { it.id == t.collectionId }?.shownColor ?: 0xFF2E7D5B.toInt()) }
 
     val keepDone = p[S.doneKeep]
-    val now = Instant.now()
+    val now = Clock.System.now()
     val tasks = all.filter { listFilter == null || it.collectionId == listFilter }.filter { t ->
         !t.isDone || when (keepDone) {
             "0" -> false
@@ -273,7 +274,7 @@ private fun Board(tasks: List<Item>, color: (Item) -> Color, today: kotlinx.date
                                     taskWhen(t, today)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }
                                 if (i < 2) IconButton(onClick = {
-                                    val next = if (i == 0) t.copy(status = Status.IN_PROCESS, percent = maxOf(t.percent, 10)) else Tasks.complete(t, Instant.now())
+                                    val next = if (i == 0) t.copy(status = Status.IN_PROCESS, percent = maxOf(t.percent, 10)) else Tasks.complete(t, Clock.System.now())
                                     host.change { host.store.put(next, context.getString(if (i == 0) R.string.task_started else R.string.task_completed, t.title)) }
                                 }) { Icon(Icons.Outlined.ChevronRight, stringResource(if (i == 0) R.string.board_doing else R.string.board_done)) }
                             }

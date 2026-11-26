@@ -398,9 +398,25 @@ class IcsCodecFuzzTest {
             assertTrue(id, obs.isNotEmpty())
             for (o in obs) assertTrue(id, IcsZones.parseOffset(o.value("TZOFFSETTO")!!) != null)
             // The zone's own yearly rules, from java.time, to hold the definition against.
-            val yearly = java.time.ZoneId.of(id).rules.transitionRules
-            if (yearly.isEmpty()) continue
             fun seconds(v: String?) = v?.let { IcsZones.parseOffset(it) }?.offsetAt(Instant.EPOCH)?.totalSeconds
+            val rules = java.time.ZoneId.of(id).rules
+            val yearly = rules.transitionRules
+            if (yearly.isEmpty()) continue
+            // A zone whose changes through the years tested are listed one by one (Gaza, Hebron)
+            // is held to that list: every change must be one of its observance's dates.
+            val listed = rules.transitions.filter { it.dateTimeBefore.year in 2026..2034 }
+            if (listed.isNotEmpty() && rules.transitions.last().dateTimeBefore.year >= 2034) {
+                for (tr in listed) {
+                    val wall = tr.dateTimeBefore.toKotlinLocalDateTime()
+                    val text = IcsTime.formatLocal(wall)
+                    val found = obs.any { o ->
+                        seconds(o.value("TZOFFSETFROM")) == tr.offsetBefore.totalSeconds && seconds(o.value("TZOFFSETTO")) == tr.offsetAfter.totalSeconds &&
+                            (o.value("DTSTART") == text || o.props.any { it.name == "RDATE" && it.value == text })
+                    }
+                    if (!found) bad += "$id: no observance lists the change at $wall"
+                }
+                continue
+            }
             for (r in yearly) {
                 // The observance of this rule: the one between the same two offsets.
                 val o = obs.firstOrNull { seconds(it.value("TZOFFSETFROM")) == r.offsetBefore.totalSeconds && seconds(it.value("TZOFFSETTO")) == r.offsetAfter.totalSeconds }
@@ -408,7 +424,10 @@ class IcsCodecFuzzTest {
                     bad += "$id: no observance from ${r.offsetBefore} to ${r.offsetAfter}"
                     continue
                 }
-                val rrule = o.value("RRULE")!!
+                val rrule = o.value("RRULE") ?: run {
+                    bad += "$id: the observance from ${r.offsetBefore} to ${r.offsetAfter} has no RRULE"
+                    null
+                } ?: continue
                 val startTime = java.time.LocalTime.parse(o.value("DTSTART")!!.substringAfter('T'), java.time.format.DateTimeFormatter.ofPattern("HHmmss")).toKotlinLocalTime()
                 for (year in 2026..2036) {
                     val want = r.createTransition(year).dateTimeBefore.toKotlinLocalDateTime()

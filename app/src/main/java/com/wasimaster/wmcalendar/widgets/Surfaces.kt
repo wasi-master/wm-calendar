@@ -35,6 +35,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toJavaDayOfWeek
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /** Keeps widgets current: at every change, every quarter hour, at midnight and when the clock moves. */
@@ -156,7 +157,7 @@ class NextEventTile : TileService() {
     }
 
     private fun draw(tile: Tile) {
-        val now = Instant.now()
+        val now = Clock.System.now()
         val next = runCatching { WidgetKit.upcoming(applicationContext, LocalDate.now(), 7).firstOrNull { !it.allDay && it.end > now } }.getOrNull()
         tile.state = if (next != null) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = next?.title?.ifBlank { getString(R.string.no_title) } ?: getString(R.string.tile_next)

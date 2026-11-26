@@ -233,6 +233,22 @@ object IcsZones {
         val year = LocalDateTime.ofEpochSecondUtc(now).year + 1
         val yearly = ZoneProbe.yearly(zone, year)
         if (yearly == null) {
+            // Changing clocks, but on no yearly rule (Gaza and Hebron move theirs around Ramadan):
+            // the changes themselves, from a year back to ten ahead, as dates. Only days the zone
+            // keeps listing by hand in the years to come get this; an old file read later keeps
+            // its own definition.
+            val listed = ZoneProbe.changes(zone, now - 366 * ZoneProbe.DAY, now + 10 * 366 * ZoneProbe.DAY)
+            if (listed.size >= 2) {
+                val standard = listed.minOf { it.after }
+                return listed.groupBy { it.before to it.after }.map { (offsets, list) ->
+                    val walls = list.map { IcsTime.formatLocal(it.wallBefore) }
+                    Observance(
+                        if (offsets.second > standard) "DAYLIGHT" else "STANDARD",
+                        listOf("DTSTART" to walls.first(), "TZOFFSETFROM" to formatOffset(offsets.first), "TZOFFSETTO" to formatOffset(offsets.second)) +
+                            walls.drop(1).map { "RDATE" to it },
+                    )
+                }
+            }
             // No yearly rule today (the zone stopped changing clocks): its offset since the last change.
             val last = ZoneProbe.previous(zone, now)
             val o = ZoneProbe.offset(zone, now)

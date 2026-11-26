@@ -58,6 +58,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 private fun openRoute(context: Context, route: String): Action = actionStartActivity(
@@ -87,7 +88,7 @@ class ToggleTaskAction : ActionCallback {
                 // moved on to its next date, was ticked by an earlier tap: a second must not take
                 // it back or skip a date.
                 if (t.isDone || parameters[SHOWN]?.let { it != shownFor(t) } == true) return@withContext
-                store.put(Tasks.complete(t, Instant.now()), context.getString(R.string.task_completed, t.title), actor = "widget")
+                store.put(Tasks.complete(t, Clock.System.now()), context.getString(R.string.task_completed, t.title), actor = "widget")
             }
         }
         WidgetKit.updateAll(context)

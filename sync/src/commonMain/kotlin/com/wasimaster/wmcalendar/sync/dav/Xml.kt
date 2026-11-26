@@ -65,6 +65,8 @@ internal class XmlException(message: String) : Exception(message)
  */
 internal object Xml {
     private const val XML_NS = "http://www.w3.org/XML/1998/namespace"
+    /** XMLDecl from the XML 1.0 grammar: '<?xml' VersionInfo EncodingDecl? SDDecl? S? '?>'. */
+    private val XML_DECL = Regex("""<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])1\.[01]\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])[A-Za-z][A-Za-z0-9._-]*\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\3)?[ \t\r\n]*\?>""")
     private const val XMLNS_NS = "http://www.w3.org/2000/xmlns/"
 
     /** The document element of [bytes]. */
@@ -117,6 +119,9 @@ internal object Xml {
             if (s.startsWith("<?xml") && s.length > 5 && (s[5] == ' ' || s[5] == '\t' || s[5] == '\n' || s[5] == '?')) {
                 val end = s.indexOf("?>")
                 if (end < 0) fail("Unclosed XML declaration")
+                // As the JVM's parser does: the declaration as XML's grammar writes it (version 1.0
+                // or 1.1, then an encoding name and a standalone, each optional, in that order).
+                if (!XML_DECL.matches(s.substring(0, end + 2))) fail("Malformed XML declaration")
                 p = end + 2
             }
             misc()

@@ -39,6 +39,7 @@ import kotlinx.datetime.toJavaLocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlin.time.Duration
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -145,7 +146,7 @@ object Plans {
                 actions += context.getString(R.string.dial_in) to PendingIntent.getActivity(context, code + 2, dial, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             }
         }
-        if (p[S.lateButton] && !a.allDay && a.end.isAfter(Instant.now())) {
+        if (p[S.lateButton] && !a.allDay && a.end.isAfter(Clock.System.now())) {
             val m = p[S.lateMinutes]
             val late = Intent(context, LateActivity::class.java)
                 .putExtra(LateActivity.EXTRA_MASTER, a.masterId).putExtra(LateActivity.EXTRA_OCCURRENCE, a.occurrence.toString())

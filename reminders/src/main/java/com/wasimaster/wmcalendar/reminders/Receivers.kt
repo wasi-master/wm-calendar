@@ -10,6 +10,7 @@ import com.wasimaster.wmsuite.time.*
 import kotlinx.datetime.TimeZone
 import kotlin.concurrent.thread
 import kotlin.time.Duration
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /** Rings a reminder, and answers its Snooze and Dismiss. */
@@ -56,12 +57,12 @@ class ReminderReceiver : BroadcastReceiver() {
                 // An alarm set before its reminder moved later (an occurrence dragged, a leave-by time
                 // re-planned) past the armed batch still goes off at the old time: it only re-plans.
                 val due = store.ledger.record(key)?.let { it.snoozeUntil ?: it.fireAt }
-                if (due != null && due.isAfter(Instant.now().plusSeconds(60))) {
+                if (due != null && due.isAfter(Clock.System.now().plusSeconds(60))) {
                     Reminders.rearm(context, "early")
                     return
                 }
                 if (store.ledger.claim(key)) {
-                    val now = Instant.now()
+                    val now = Clock.System.now()
                     val zone = TimeZone.currentSystemDefault()
                     val plan = store.ledger.plan(now.minus(Duration.ofDays(1)), now.plus(Duration.ofMinutes(5)), zone, Reminders.config().defaultLevel)
                     // A snooze rung again more than a day after its event's alarm is past the plan's window: the alarm carried its level.
@@ -80,7 +81,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     Reminders.snoozeLocked(context, key, intent.getStringExtra(Reminders.EXTRA_TITLE), System.currentTimeMillis() + minutes * 60_000, Reminders.level(intent.getStringExtra(Reminders.EXTRA_LEVEL)))
                     return
                 }
-                Reminders.store(context).ledger.snooze(key, Instant.now().plus(Duration.ofMinutes(minutes)), Reminders.level(intent.getStringExtra(Reminders.EXTRA_LEVEL)))
+                Reminders.store(context).ledger.snooze(key, Clock.System.now().plus(Duration.ofMinutes(minutes)), Reminders.level(intent.getStringExtra(Reminders.EXTRA_LEVEL)))
                 Reminders.rearm(context, "snoozed")
             }
             Reminders.ACTION_DISMISS -> {

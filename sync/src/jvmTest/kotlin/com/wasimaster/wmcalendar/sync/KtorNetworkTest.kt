@@ -1,6 +1,7 @@
 package com.wasimaster.wmcalendar.sync
 
 import com.wasimaster.wmcalendar.sync.dav.KtorDavHttp
+import com.wasimaster.wmcalendar.sync.dav.strictRegistrableDomain
 import com.wasimaster.wmcalendar.sync.oauth.KtorPlainHttp
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -187,7 +188,7 @@ class KtorNetworkTest {
     }
 
     @Test fun withoutTheSuffixListAPasswordCrossesHostsOnlyAtKnownProviders() {
-        val strict = com.wasimaster.wmcalendar.sync.dav::strictRegistrableDomain
+        val strict = ::strictRegistrableDomain
         assertEquals("icloud.com", strict("p12-caldav.icloud.com"))
         assertEquals("icloud.com", strict("caldav.icloud.com"))
         // An ordinary domain, or a host company the suffix table may not know: the exact host only.

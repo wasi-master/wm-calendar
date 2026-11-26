@@ -151,7 +151,7 @@ internal class WebUrl(
         private const val FRAGMENT_BAD = " \"#<>\\^`{|}"
         private const val USERINFO_BAD = " \"';<=>@[]^`{}|/\\?#"
 
-        /** [s] with each character OkHttp would encode as UTF-8 %XX; a "%" that starts no escape becomes %25. */
+        /** [s] with each character OkHttp would encode as UTF-8 %XX. A "%" stays as written, escape or not, as OkHttp leaves it in an address it reads. */
         private fun encode(s: String, bad: String, unicodeAllowed: Boolean = false): String {
             fun plain(c: Char) = if (c.code >= 0x80) unicodeAllowed && !c.isSurrogate() else c.code in 0x21..0x7E && c != '%' && c !in bad
             if (s.all { plain(it) }) return s
@@ -160,7 +160,7 @@ internal class WebUrl(
             while (i < s.length) {
                 val c = s[i]
                 when {
-                    c == '%' && i + 2 < s.length && hexValue(s[i + 1]) >= 0 && hexValue(s[i + 2]) >= 0 -> out.append(c)
+                    c == '%' -> out.append(c)
                     plain(c) -> out.append(c)
                     c.isHighSurrogate() && i + 1 < s.length && s[i + 1].isLowSurrogate() -> {
                         if (unicodeAllowed) out.append(c).append(s[i + 1]) else appendEscaped(out, s.substring(i, i + 2))
@@ -262,10 +262,15 @@ internal fun formDecode(s: String): String {
                 val bytes = ArrayList<Byte>()
                 while (i < s.length && s[i] == '%') {
                     if (i + 2 >= s.length) throw IllegalArgumentException("URLDecoder: Incomplete trailing escape (%) pattern")
-                    val h = hexValue(s[i + 1])
-                    val l = hexValue(s[i + 2])
-                    if (h < 0 || l < 0) throw IllegalArgumentException("URLDecoder: Illegal hex characters in escape (%) pattern")
-                    bytes += (h * 16 + l).toByte()
+                    // Integer.parseInt(xx, 16), as URLDecoder reads it: a sign may lead ("%+F", "%-0"), and a value below zero is refused.
+                    val pair = s.substring(i + 1, i + 3)
+                    val v = if (pair[0] == '-' || pair[0] == '+') hexValue(pair[1]).let { d -> if (d < 0) -1 else if (pair[0] == '-') -d else d } else {
+                        val h = hexValue(pair[0])
+                        val l = hexValue(pair[1])
+                        if (h < 0 || l < 0) -1 else h * 16 + l
+                    }
+                    if (v < 0) throw IllegalArgumentException("URLDecoder: Illegal hex characters in escape (%) pattern")
+                    bytes += v.toByte()
                     i += 3
                 }
                 out.append(bytes.toByteArray().decodeToString())

@@ -53,6 +53,7 @@ import com.wasimaster.wmsuite.time.now
 import com.wasimaster.wmsuite.time.ofMillis
 import com.wasimaster.wmsuite.time.toMillis
 import kotlin.time.Duration
+import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.toJavaInstant
 import java.time.ZoneId
@@ -123,7 +124,7 @@ fun SyncHealthScreen(onBack: () -> Unit, onSubscribe: () -> Unit) {
                 item {
                     WmRow(
                         title = stringResource(R.string.sync_next),
-                        subtitle = due?.let { if (it <= Instant.now()) stringResource(R.string.sync_due_now) else at(it) }.orEmpty() +
+                        subtitle = due?.let { if (it <= Clock.System.now()) stringResource(R.string.sync_due_now) else at(it) }.orEmpty() +
                             (extra[IcsSubscriptions.COUNT]?.toIntOrNull()?.let { " · " + context.resources.getQuantityString(R.plurals.import_events, it, it) } ?: ""),
                     )
                 }

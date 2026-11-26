@@ -28,6 +28,9 @@ class XmlDomTest {
             f.newDocumentBuilder().apply { setErrorHandler(null) }.parse(ByteArrayInputStream(bytes)).documentElement
         } catch (e: org.xml.sax.SAXException) {
             null
+        } catch (e: java.io.IOException) {
+            // An encoding the JVM does not have ("u"): refused, as the old reader refused it.
+            null
         }
     }
 

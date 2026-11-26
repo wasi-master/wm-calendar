@@ -35,7 +35,8 @@ internal object Uris {
             if (colon == 0 || !isAlpha(s[0])) return null
             for (i in 1 until colon) if (!isAlpha(s[i]) && !isDigit(s[i]) && s[i] != '+' && s[i] != '-' && s[i] != '.') return null
             p = colon + 1
-            if (p >= n) return null
+            // java.net.URI wants something between the scheme and a fragment: "mailto:#x" is refused.
+            if (p >= n || s[p] == '#') return null
             // "mailto:a@b.c" and the like: no host, no path.
             if (s[p] != '/') return if (s.indexOf('#', p).let { it < 0 || s.indexOf('#', it + 1) < 0 }) UriParts(null, -1, null, null) else null
         }

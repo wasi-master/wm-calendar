@@ -63,6 +63,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as JTextStyle
 import java.util.Locale
 import kotlin.time.Duration
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /** The language the widget is drawn in: the context's, which follows a per-app language too. */
@@ -183,7 +184,7 @@ class NextWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideLive({
             val today = LocalDate.now()
-            val now = Instant.now()
+            val now = Clock.System.now()
             val next = withContext(Dispatchers.IO) { WidgetKit.upcoming(context, today, 14).firstOrNull { !it.allDay && it.end > now } }
             // Redrawn again when what it says next changes: "Now" at the start, the next one at the end.
             WidgetClock.armNext(context, WidgetClock.boundary(next?.start, next?.end, now))

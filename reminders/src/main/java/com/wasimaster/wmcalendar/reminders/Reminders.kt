@@ -34,6 +34,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
+import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.toJavaInstant
 
@@ -125,7 +126,7 @@ object Reminders {
         ensureChannels(app)
         val store = store(app)
         val ledger = store.ledger
-        val now = Instant.now()
+        val now = Clock.System.now()
         val zone = TimeZone.currentSystemDefault()
         val cfg = config()
         val plan = ledger.plan(now.minus(Duration.ofMinutes(2)), now.plus(Duration.ofDays(ReminderPlanner.HORIZON_DAYS)), zone, cfg.defaultLevel)

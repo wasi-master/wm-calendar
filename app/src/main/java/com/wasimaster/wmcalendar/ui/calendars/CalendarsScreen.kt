@@ -71,6 +71,7 @@ import com.wasimaster.wmsuite.time.toDays
 import com.wasimaster.wmsuite.time.toHours
 import com.wasimaster.wmsuite.time.toMinutes
 import kotlin.time.Duration
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -361,7 +362,7 @@ private fun appLabel(context: android.content.Context, pkg: String): String =
 /** "5 min", "3 h", "2 days". */
 @Composable
 private fun ago(t: Instant): String {
-    val d = Duration.between(t, Instant.now())
+    val d = Duration.between(t, Clock.System.now())
     return when {
         d.toMinutes() < 1 -> stringResource(R.string.just_now)
         d.toMinutes() < 60 -> pluralStringResource(R.plurals.minutes_ago, d.toMinutes().toInt(), d.toMinutes().toInt())

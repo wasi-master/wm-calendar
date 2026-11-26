@@ -27,6 +27,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import java.security.MessageDigest
 import kotlin.time.Duration
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /** Task apps that share their lists through the OpenTasks provider contract. */
@@ -69,7 +70,7 @@ class TaskAppMirror(private val context: Context, private val store: CalendarSto
     /** Mirrors every connected app in [apps]; drops the lists of apps no longer connected. */
     suspend fun run(apps: Set<TaskApp>) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val started = Instant.now()
+            val started = Clock.System.now()
             // Lists of an app turned off (or uninstalled, or refused) leave with their account.
             for (acct in store.accounts.value.filter { it.kind == SourceKind.TASKS_PROVIDER }) {
                 val app = TaskApp.of(acct.baseUrl)
@@ -89,7 +90,7 @@ class TaskAppMirror(private val context: Context, private val store: CalendarSto
                     if (store.accountStore.extra(accountId)[key] == fp) continue
                     val r = store.replaceContents(coll.id, series, "${app.label} list “${coll.title}” changed", actor = "device")
                     store.accountStore.setExtra(accountId, mapOf(key to fp))
-                    store.accountStore.record(SyncRun(accountId, started, true, null, r.added, r.updated, r.removed, Duration.between(started, Instant.now()).toMillis()))
+                    store.accountStore.record(SyncRun(accountId, started, true, null, r.added, r.updated, r.removed, Duration.between(started, Clock.System.now()).toMillis()))
                 }
             }
         }
@@ -190,7 +191,7 @@ class TaskAppMirror(private val context: Context, private val store: CalendarSto
         put("title", t.title)
         put("description", t.description)
         put("status", when (t.status) { Status.COMPLETED -> 2; Status.IN_PROCESS -> 1; Status.CANCELLED -> 3; else -> 0 })
-        if (t.isDone) put("completed", (t.completedAt ?: Instant.now()).toEpochMilli()) else putNull("completed")
+        if (t.isDone) put("completed", (t.completedAt ?: Clock.System.now()).toEpochMilli()) else putNull("completed")
         put("priority", t.priority)
         put("percent_complete", t.percent)
         val w = Tasks.whenOf(t)
