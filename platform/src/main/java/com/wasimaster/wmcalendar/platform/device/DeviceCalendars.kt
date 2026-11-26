@@ -24,12 +24,15 @@ import com.wasimaster.wmcalendar.engine.TimeSpec
 import com.wasimaster.wmcalendar.engine.ics.IcsCodec
 import com.wasimaster.wmcalendar.engine.ics.IcsSeries
 import com.wasimaster.wmsuite.calendar.RRuleCodec
-import java.time.Duration
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.ZoneOffset
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toJavaLocalDate
+import kotlinx.datetime.toKotlinLocalDate
+import kotlinx.datetime.toKotlinLocalDateTime
+import kotlin.time.Duration
+import kotlin.time.Instant
+import kotlin.time.toJavaInstant
 import java.time.format.DateTimeFormatter
 
 /** A calendar in Android's calendar provider. */
@@ -97,7 +100,7 @@ object DeviceCalendars {
      * Every event of [calendarId] as series, plus a fingerprint of what was read, so a run that
      * finds nothing new can stop there.
      */
-    fun read(cr: ContentResolver, calendarId: Long, ownerAccount: String?, defaultZone: ZoneId): Pair<List<IcsSeries>, String> {
+    fun read(cr: ContentResolver, calendarId: Long, ownerAccount: String?, defaultZone: TimeZone): Pair<List<IcsSeries>, String> {
         val rows = ArrayList<Row>()
         val digest = java.security.MessageDigest.getInstance("SHA-1")
         // A null cursor is a provider that could not be reached, not an empty calendar to clear here.
@@ -156,8 +159,8 @@ object DeviceCalendars {
     }
 
     /** The wall time, in the series' own kind of time, of the occurrence at provider instant [millis]. */
-    private fun instanceSpec(start: TimeSpec, millis: Long, defaultZone: ZoneId): TimeSpec = when (start) {
-        is TimeSpec.AllDay -> TimeSpec.AllDay(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate())
+    private fun instanceSpec(start: TimeSpec, millis: Long, defaultZone: TimeZone): TimeSpec = when (start) {
+        is TimeSpec.AllDay -> TimeSpec.AllDay(Instant.ofEpochMilli(millis).atZone(TimeZone.UTC).toLocalDate())
         is TimeSpec.Zoned -> TimeSpec.Zoned(Instant.ofEpochMilli(millis).atZone(start.zone).toLocalDateTime(), start.zone)
         is TimeSpec.Floating -> TimeSpec.Floating(Instant.ofEpochMilli(millis).atZone(defaultZone).toLocalDateTime())
     }
@@ -172,21 +175,21 @@ object DeviceCalendars {
         return out
     }
 
-    private fun rowOf(c: Cursor, defaultZone: ZoneId): Row? {
+    private fun rowOf(c: Cursor, defaultZone: TimeZone): Row? {
         val id = c.getLong(0)
         if (c.isNull(4)) return null
         val dtstart = c.getLong(4)
         val allDay = c.getInt(9) != 0
-        val zone = c.getString(7)?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: defaultZone
-        val endZone = c.getString(8)?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: zone
-        val start: TimeSpec = if (allDay) TimeSpec.AllDay(Instant.ofEpochMilli(dtstart).atZone(ZoneOffset.UTC).toLocalDate())
+        val zone = c.getString(7)?.let { runCatching { TimeZone.of(it) }.getOrNull() } ?: defaultZone
+        val endZone = c.getString(8)?.let { runCatching { TimeZone.of(it) }.getOrNull() } ?: zone
+        val start: TimeSpec = if (allDay) TimeSpec.AllDay(Instant.ofEpochMilli(dtstart).atZone(TimeZone.UTC).toLocalDate())
         else TimeSpec.Zoned(Instant.ofEpochMilli(dtstart).atZone(zone).toLocalDateTime(), zone)
         val rrule = c.getString(10)?.takeIf { it.isNotBlank() }
         val rules = rrule?.split('\n')?.mapNotNull { RRuleCodec.parseOrNull(it.trim()) }.orEmpty()
         val end: TimeSpec = when {
             !c.isNull(5) && (rules.isEmpty() || c.isNull(6)) -> {
                 val e = c.getLong(5)
-                if (allDay) TimeSpec.AllDay(Instant.ofEpochMilli(e).atZone(ZoneOffset.UTC).toLocalDate())
+                if (allDay) TimeSpec.AllDay(Instant.ofEpochMilli(e).atZone(TimeZone.UTC).toLocalDate())
                 else TimeSpec.Zoned(Instant.ofEpochMilli(e).atZone(endZone).toLocalDateTime(), endZone)
             }
             else -> c.getString(6)?.let { providerDuration(it) }?.let { start.plus(it) } ?: start.plus(if (allDay) Duration.ofDays(1) else Duration.ofHours(1))
@@ -226,7 +229,7 @@ object DeviceCalendars {
                 "M" -> Duration.ofMinutes(n)
                 else -> Duration.ofSeconds(n)
             }
-            if (m.groupValues[1] == "-") d.negated() else d
+            if (m.groupValues[1] == "-") -d else d
         }
 
     private val BASIC = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
@@ -235,21 +238,21 @@ object DeviceCalendars {
     private fun dates(text: String?, start: TimeSpec): List<TimeSpec> {
         if (text.isNullOrBlank()) return emptyList()
         val (tz, values) = if (';' in text) text.substringBefore(';') to text.substringAfter(';') else null to text
-        val zone = tz?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+        val zone = tz?.let { runCatching { TimeZone.of(it) }.getOrNull() }
         return values.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { v ->
             runCatching {
                 when {
-                    v.length == 8 -> TimeSpec.AllDay(LocalDate.parse(v, DateTimeFormatter.BASIC_ISO_DATE))
+                    v.length == 8 -> TimeSpec.AllDay(java.time.LocalDate.parse(v, DateTimeFormatter.BASIC_ISO_DATE).toKotlinLocalDate())
                     v.endsWith("Z") -> {
-                        val instant = LocalDateTime.parse(v.dropLast(1).take(15), BASIC).toInstant(ZoneOffset.UTC)
+                        val instant = java.time.LocalDateTime.parse(v.dropLast(1).take(15), BASIC).toKotlinLocalDateTime().toInstant(TimeZone.UTC)
                         when (start) {
-                            is TimeSpec.AllDay -> TimeSpec.AllDay(instant.atZone(ZoneOffset.UTC).toLocalDate())
+                            is TimeSpec.AllDay -> TimeSpec.AllDay(instant.atZone(TimeZone.UTC).toLocalDate())
                             is TimeSpec.Zoned -> TimeSpec.Zoned(instant.atZone(start.zone).toLocalDateTime(), start.zone)
-                            is TimeSpec.Floating -> TimeSpec.Floating(instant.atZone(ZoneId.systemDefault()).toLocalDateTime())
+                            is TimeSpec.Floating -> TimeSpec.Floating(instant.atZone(TimeZone.currentSystemDefault()).toLocalDateTime())
                         }
                     }
                     else -> {
-                        val local = LocalDateTime.parse(v.take(15), BASIC)
+                        val local = java.time.LocalDateTime.parse(v.take(15), BASIC).toKotlinLocalDateTime()
                         if (start is TimeSpec.AllDay) TimeSpec.AllDay(local.toLocalDate()) else start.withLocal(local).let { s ->
                             if (zone != null && s is TimeSpec.Zoned && s.zone != zone) TimeSpec.Zoned(local.atZone(zone).withZoneSameInstant(s.zone).toLocalDateTime(), s.zone) else s
                         }
@@ -261,17 +264,17 @@ object DeviceCalendars {
 
     // ---- writing ----
 
-    private fun utc(t: TimeSpec, zone: ZoneId): String = when (t) {
-        is TimeSpec.AllDay -> t.date.format(DateTimeFormatter.BASIC_ISO_DATE)
-        else -> t.instant(zone).atOffset(ZoneOffset.UTC).format(BASIC) + "Z"
+    private fun utc(t: TimeSpec, zone: TimeZone): String = when (t) {
+        is TimeSpec.AllDay -> t.date.toJavaLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE)
+        else -> t.instant(zone).toJavaInstant().atOffset(java.time.ZoneOffset.UTC).format(BASIC) + "Z"
     }
 
-    private fun millis(t: TimeSpec, zone: ZoneId): Long = when (t) {
-        is TimeSpec.AllDay -> t.date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    private fun millis(t: TimeSpec, zone: TimeZone): Long = when (t) {
+        is TimeSpec.AllDay -> t.date.atStartOfDay(TimeZone.UTC).toInstant().toEpochMilli()
         else -> t.instant(zone).toEpochMilli()
     }
 
-    private fun values(i: Item, calendarId: Long, zone: ZoneId, master: Pair<Long, Item>?): ContentValues = ContentValues().apply {
+    private fun values(i: Item, calendarId: Long, zone: TimeZone, master: Pair<Long, Item>?): ContentValues = ContentValues().apply {
         put(Events.CALENDAR_ID, calendarId)
         put(Events.TITLE, i.title)
         put(Events.DESCRIPTION, i.description)
@@ -312,7 +315,7 @@ object DeviceCalendars {
      * exists, else an insert. [master] is the series' provider id and item for a changed
      * occurrence. Returns the provider id.
      */
-    fun write(cr: ContentResolver, item: Item, calendarId: Long, zone: ZoneId, master: Pair<Long, Item>?): Long {
+    fun write(cr: ContentResolver, item: Item, calendarId: Long, zone: TimeZone, master: Pair<Long, Item>?): Long {
         val existing = item.extra[EXTRA_ID]?.toLongOrNull()?.takeIf { exists(cr, it) }
         val ops = ArrayList<ContentProviderOperation>()
         val v = values(item, calendarId, zone, master)

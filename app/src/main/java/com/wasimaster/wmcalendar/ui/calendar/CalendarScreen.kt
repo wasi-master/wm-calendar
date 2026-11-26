@@ -123,9 +123,13 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewWeek
 import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.positionInRoot
 import kotlinx.coroutines.flow.collectLatest
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.YearMonth
+import com.wasimaster.wmcalendar.ui.common.orNull
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.YearMonth
+import kotlinx.datetime.toJavaLocalDate
+import kotlinx.datetime.toJavaMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
@@ -183,7 +187,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     val selectedDate = LocalDate.parse(selected)
     // Read only where it is shown (the title, the month strip): a page turn must not recompose the whole screen,
     // which would hand every month page new callbacks and make each draw itself again.
-    val shownMonthState = remember { mutableStateOf(YearMonth.from(selectedDate)) }
+    val shownMonthState = remember { mutableStateOf(yearMonthFrom(selectedDate)) }
     var shownMonth by shownMonthState
     var detail by remember { mutableStateOf<Instance?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -192,8 +196,8 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     /** The new-item menu the add button opens: event, task, quick add. */
     // Kept as a state object and read only inside the button and the menu, so opening it recomposes neither the screen nor the view.
     val dialState = remember { mutableStateOf(false) }
-    // Saved: a task being typed in the sheet would otherwise go on rotation (LocalDate is Serializable).
-    var newTask by rememberSaveable { mutableStateOf<LocalDate?>(null) }
+    // Saved: a task being typed in the sheet would otherwise go on rotation (saved as its ISO text).
+    var newTask by rememberSaveable(stateSaver = com.wasimaster.wmcalendar.ui.common.LocalDateSaver.orNull()) { mutableStateOf<LocalDate?>(null) }
     val cal = com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors.current
     // Where the last finger came down, over the whole screen and over the view: what opens next grows out of there.
     // Plain arrays, not state: a tap must not recompose anything.
@@ -217,7 +221,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     // Saved: back from the editor or settings, or turned on its side, the grid stays on the days, zoom and hour it was left at.
     val gridState = rememberSaveable(saver = TimeGridState.Saver) {
         // A week opened at launch starts on the week's first day, as a swipe or Today would leave it.
-        val anchor = if (kind.isGrid && kind.days(nDays) == 7) selectedDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(style.firstDay)) else selectedDate
+        val anchor = if (kind.isGrid && kind.days(nDays) == 7) selectedDate.previousOrSame(style.firstDay) else selectedDate
         TimeGridState(anchor, kind.days(nDays), p[S.hourHeight], p[S.scrollTo].toFloat()).also {
             it.firstDay = style.firstDay
             it.snap = Looks.daySnap(p)
@@ -251,7 +255,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         haptics.click()
         val was = kind
         // The schedule opens on the chosen day: its title starts there, not on a month another view was swiped to.
-        if (next == ViewKind.AGENDA) shownMonth = YearMonth.from(anchor)
+        if (next == ViewKind.AGENDA) shownMonth = yearMonthFrom(anchor)
         view = next.name
         p[S.lastView] = next.name
         // Started at once, not next frame: the grid's first frame is already on the right days, with their events.
@@ -269,7 +273,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     LaunchedEffect(selectedDate, style.firstDay) {
         kotlinx.coroutines.flow.combine(host.store.changes, host.store.collections) { a, b -> a to b }.collectLatest {
             kotlinx.coroutines.delay(300)
-            val weeks = com.wasimaster.wmcalendar.ui.grids.monthWeeks(YearMonth.from(selectedDate), style.firstDay, p[S.sixWeeks])
+            val weeks = com.wasimaster.wmcalendar.ui.grids.monthWeeks(yearMonthFrom(selectedDate), style.firstDay, p[S.sixWeeks])
             val weekBefore = com.wasimaster.wmcalendar.ui.grids.WeekSpanLayout.weekStart(selectedDate.minusDays(10), style.firstDay)
             val weekAfter = com.wasimaster.wmcalendar.ui.grids.WeekSpanLayout.weekStart(selectedDate.plusDays(17), style.firstDay).plusDays(6)
             val first = minOf(weeks.first(), weekBefore, selectedDate.minusDays(3))
@@ -286,7 +290,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         seenSignal = TodaySignal.serial
         val day = TodaySignal.target ?: return@LaunchedEffect
         selected = day.toString()
-        shownMonth = YearMonth.from(day)
+        shownMonth = yearMonthFrom(day)
         if (kind.isGrid) gridState.goTo(day, motion.glide())
     }
 
@@ -298,14 +302,14 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
     }
 
     // Read through derived state: the grid's position changes every frame of a swipe, its month seldom.
-    val gridMonth by remember(gridState) { androidx.compose.runtime.derivedStateOf { YearMonth.from(gridState.centerDay) } }
+    val gridMonth by remember(gridState) { androidx.compose.runtime.derivedStateOf { yearMonthFrom(gridState.centerDay) } }
     val gridDay by remember(gridState) { androidx.compose.runtime.derivedStateOf { gridState.centerDay } }
     val titleMonth: () -> YearMonth = {
         when {
             // The schedule too: its title follows the month scrolled to, as the month views' do.
             kind == ViewKind.MONTH || kind == ViewKind.SPLIT || kind == ViewKind.AGENDA -> shownMonthState.value
             kind.isGrid -> gridMonth
-            else -> YearMonth.from(selectedDate)
+            else -> yearMonthFrom(selectedDate)
         }
     }
 
@@ -335,7 +339,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
         }
         selected = host.today.toString()
         if (kind.isGrid) scope.launch { gridState.goTo(host.today, motion.glide()) }
-        shownMonth = YearMonth.from(host.today)
+        shownMonth = yearMonthFrom(host.today)
         TodaySignal.bump()
     }
 
@@ -353,7 +357,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             scope.launch { gridState.goTo(left.plusDays((dir * kind.days(nDays)).toLong()), motion.glide()) }
         } else TodaySignal.bump(when (kind) {
             // From the month on screen, which a swipe may have moved away from the chosen day's.
-            ViewKind.MONTH, ViewKind.SPLIT -> (if (YearMonth.from(selectedDate) == shownMonth) selectedDate else shownMonth.atDay(1)).plusMonths(dir.toLong())
+            ViewKind.MONTH, ViewKind.SPLIT -> (if (yearMonthFrom(selectedDate) == shownMonth) selectedDate else shownMonth.atDay(1)).plusMonths(dir.toLong())
             ViewKind.YEAR -> selectedDate.plusYears(dir.toLong())
             ViewKind.AGENDA -> selectedDate.plusWeeks(dir.toLong())
             else -> selectedDate.plusDays(dir.toLong())
@@ -520,7 +524,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
                     },
                     actions = {
                         IconButton(onClick = { open("search") }) { Icon(Icons.Outlined.Search, stringResource(R.string.search)) }
-                        TodayButton(host.today.dayOfMonth) { goToday() }
+                        TodayButton(host.today.day) { goToday() }
                         IconButton(onClick = { open("tasks") }) { Icon(Icons.Outlined.CheckCircle, stringResource(R.string.tasks_title)) }
                     },
                 )
@@ -551,7 +555,7 @@ fun CalendarScreen(open: (String) -> Unit, onEdit: (EditorTarget) -> Unit) {
             // Year, month, week, three days, day: pinch sideways to move along them.
             val ladder = listOf(ViewKind.YEAR, ViewKind.MONTH, ViewKind.WEEK, ViewKind.THREE, ViewKind.DAY)
             var mouseAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-            var ctxMenu by remember { mutableStateOf<Pair<Instance?, java.time.LocalDateTime?>?>(null) }
+            var ctxMenu by remember { mutableStateOf<Pair<Instance?, LocalDateTime?>?>(null) }
             Box(Modifier.fillMaxSize().padding(pad)) {
             Column(Modifier.fillMaxSize()) {
             AnimatedVisibility(picker, enter = androidx.compose.animation.expandVertically(motion.glide()) + fadeIn(motion.fadeIn()), exit = androidx.compose.animation.shrinkVertically(motion.glide()) + fadeOut(motion.fadeOut())) {
@@ -767,7 +771,7 @@ private fun titleSwap(still: Boolean, forward: Boolean): ContentTransform =
 
 /** "November" in this year, "November 2027" in any other. */
 fun monthTitle(m: YearMonth, today: LocalDate): String {
-    val name = m.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()).replaceFirstChar { it.titlecase(Locale.getDefault()) }
+    val name = m.month.toJavaMonth().getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()).replaceFirstChar { it.titlecase(Locale.getDefault()) }
     return if (m.year == today.year) name else "$name ${m.year}"
 }
 
@@ -895,7 +899,7 @@ private fun DrawerBody(current: ViewKind, offered: List<ViewKind>, onView: (View
 }
 
 /** A date written the long way in the phone's language: "Tuesday, 24 November". */
-fun longDate(d: LocalDate): String = d.format(longFormat())
+fun longDate(d: LocalDate): String = d.toJavaLocalDate().format(longFormat())
 
 private var longFormatCache: Pair<Locale, DateTimeFormatter>? = null
 

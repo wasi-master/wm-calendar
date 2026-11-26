@@ -104,8 +104,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
-import java.time.Duration
-import java.time.LocalDateTime
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.toJavaLocalDate
+import kotlinx.datetime.toJavaLocalDateTime
+import kotlin.time.Duration
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -372,10 +375,10 @@ fun QuickAddScreen(initial: String, onBack: () -> Unit, onMore: () -> Unit) {
 
             // Another reading of an unclear date, and free times when none was given.
             if (!useAi && (parsed.alternatives.isNotEmpty() || free.isNotEmpty())) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (alt in parsed.alternatives) AssistChip(onClick = { pickedStart = alt.atTime(parsed.time ?: java.time.LocalTime.of(9, 0)) },
-                    label = { Text(stringResource(R.string.quick_or, alt.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())))) })
+                for (alt in parsed.alternatives) AssistChip(onClick = { pickedStart = alt.atTime(parsed.time ?: kotlinx.datetime.LocalTime(9, 0)) },
+                    label = { Text(stringResource(R.string.quick_or, alt.toJavaLocalDate().format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())))) })
                 for (t in free) AssistChip(onClick = { pickedStart = t },
-                    label = { Text(stringResource(R.string.quick_free, t.format(DateTimeFormatter.ofPattern(if (use24) "EEE d MMM, HH:mm" else "EEE d MMM, h:mm a", Locale.getDefault())))) })
+                    label = { Text(stringResource(R.string.quick_free, t.toJavaLocalDateTime().format(DateTimeFormatter.ofPattern(if (use24) "EEE d MMM, HH:mm" else "EEE d MMM, h:mm a", Locale.getDefault())))) })
             }
 
             // The AI's reading, beside the phone's, when asked for.
@@ -432,10 +435,10 @@ private fun whenText(r: Reading, use24: Boolean): String {
     val time = DateTimeFormatter.ofPattern(if (use24) "HH:mm" else "h:mm a", Locale.getDefault())
     if (r.allDay) {
         val last = r.end?.toLocalDate()?.minusDays(1)?.takeIf { it.isAfter(s.toLocalDate()) }
-        return s.format(day) + (last?.let { " – " + it.format(day) } ?: "")
+        return s.toJavaLocalDateTime().format(day) + (last?.let { " – " + it.toJavaLocalDate().format(day) } ?: "")
     }
     val e = r.end
-    return s.format(day) + ", " + s.format(time) + (e?.let { " – " + (if (it.toLocalDate() != s.toLocalDate()) it.format(day) + ", " else "") + it.format(time) } ?: "")
+    return s.toJavaLocalDateTime().format(day) + ", " + s.toJavaLocalDateTime().format(time) + (e?.let { " – " + (if (it.toLocalDate() != s.toLocalDate()) it.toJavaLocalDateTime().format(day) + ", " else "") + it.toJavaLocalDateTime().format(time) } ?: "")
 }
 
 @Composable

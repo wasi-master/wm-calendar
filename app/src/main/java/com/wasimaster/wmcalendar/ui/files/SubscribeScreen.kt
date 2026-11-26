@@ -49,6 +49,7 @@ import com.wasimaster.wmsuite.settings.WmScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.toJavaLocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
@@ -117,7 +118,7 @@ fun SubscribeScreen(onBack: () -> Unit) {
                 WmRow(
                     title = pluralStringResource(R.plurals.import_events, p.calendar.series.size, p.calendar.series.size),
                     subtitle = p.calendar.series.sortedBy { it.master.start.local }.filter { it.master.start.date >= host.today }.take(3)
-                        .joinToString("\n") { it.master.start.date.format(fmt) + "  " + it.master.title }.ifEmpty { null },
+                        .joinToString("\n") { it.master.start.date.toJavaLocalDate().format(fmt) + "  " + it.master.title }.ifEmpty { null },
                 )
             }
         }

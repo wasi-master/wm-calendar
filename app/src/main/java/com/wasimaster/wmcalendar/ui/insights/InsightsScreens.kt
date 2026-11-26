@@ -70,19 +70,21 @@ import com.wasimaster.wmsuite.settings.WmRow
 import com.wasimaster.wmsuite.settings.WmScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.ZoneId
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaDayOfWeek
+import kotlinx.datetime.toJavaLocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
-import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 private enum class Period(val label: Int) { WEEK(R.string.period_week), MONTH(R.string.period_month), QUARTER(R.string.period_quarter), YEAR(R.string.period_year) }
 
 private fun rangeOf(period: Period, back: Int, today: LocalDate, firstDay: DayOfWeek): DayRange = when (period) {
-    Period.WEEK -> today.with(TemporalAdjusters.previousOrSame(firstDay)).minusWeeks(back.toLong()).let { DayRange(it, it.plusDays(6)) }
+    Period.WEEK -> today.previousOrSame(firstDay).minusWeeks(back.toLong()).let { DayRange(it, it.plusDays(6)) }
     Period.MONTH -> today.withDayOfMonth(1).minusMonths(back.toLong()).let { DayRange(it, it.plusMonths(1).minusDays(1)) }
     Period.QUARTER -> today.withDayOfMonth(1).withMonth(((today.monthValue - 1) / 3) * 3 + 1).minusMonths(3L * back).let { DayRange(it, it.plusMonths(3).minusDays(1)) }
     Period.YEAR -> today.withDayOfYear(1).minusYears(back.toLong()).let { DayRange(it, it.plusYears(1).minusDays(1)) }
@@ -117,7 +119,7 @@ fun InsightsScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit = {}) {
     val reports = loaded?.takeIf { it.first == range }?.second
     val fmt = remember { DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()) }
     WmScreen(title = stringResource(R.string.insights_title), onBack = onBack, route = "insights", icon = { Icon(Icons.Outlined.QueryStats, null) }) {
-        SettingsGroup(range.first.format(fmt) + " – " + range.last.format(fmt)) {
+        SettingsGroup(range.first.toJavaLocalDate().format(fmt) + " – " + range.last.toJavaLocalDate().format(fmt)) {
             item("period") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     for (x in Period.entries) FilterChip(period == x, { period = x; back = 0 }, { Text(stringResource(x.label)) })
@@ -163,12 +165,12 @@ fun InsightsScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit = {}) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 140.dp).padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
                     for (d in order) {
                         val m = r.byWeekday[d] ?: 0
-                        Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = d.getDisplayName(TextStyle.FULL, Locale.getDefault()) + ", " + hours(m) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = d.toJavaDayOfWeek().getDisplayName(TextStyle.FULL, Locale.getDefault()) + ", " + hours(m) }, horizontalAlignment = Alignment.CenterHorizontally) {
                             Canvas(Modifier.width(18.dp).height(100.dp)) {
                                 val h = size.height * m / max
                                 drawRoundRect(bar, Offset(0f, size.height - h), Size(size.width, h), CornerRadius(6f, 6f))
                             }
-                            Text(d.getDisplayName(TextStyle.NARROW, Locale.getDefault()), style = MaterialTheme.typography.labelSmall)
+                            Text(d.toJavaDayOfWeek().getDisplayName(TextStyle.NARROW, Locale.getDefault()), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -184,7 +186,7 @@ fun InsightsScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit = {}) {
                     // Read aloud as the fullest hour, since the grid itself cannot be.
                     val peak = r.heat.withIndex().flatMap { (d, row) -> row.withIndex().map { (h, m) -> Triple(d, h, m) } }.maxByOrNull { it.third }
                     val spoken = peak?.takeIf { it.third > 0 }?.let { (d, h, _) ->
-                        stringResource(R.string.insights_heat_peak, DayOfWeek.of(d + 1).getDisplayName(TextStyle.FULL, Locale.getDefault()), com.wasimaster.wmcalendar.ui.grids.clock(h * 60, Looks.use24h(context, p)))
+                        stringResource(R.string.insights_heat_peak, java.time.DayOfWeek.of(d + 1).getDisplayName(TextStyle.FULL, Locale.getDefault()), com.wasimaster.wmcalendar.ui.grids.clock(h * 60, Looks.use24h(context, p)))
                     }.orEmpty()
                     Canvas(Modifier.fillMaxWidth().height(120.dp).padding(top = 8.dp).semantics { contentDescription = spoken }) {
                         val cw = size.width / 24f
@@ -233,7 +235,7 @@ private fun SeriesToLookAt(onOpen: (Instance) -> Unit) {
             val use24 = Looks.use24h(context, p)
             val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
             val why = listOfNotNull(
-                d?.let { stringResource(R.string.drift_line, it.day.getDisplayName(TextStyle.FULL, locale), com.wasimaster.wmcalendar.ui.grids.clock(it.time.hour * 60 + it.time.minute, use24), it.moved, it.of) },
+                d?.let { stringResource(R.string.drift_line, it.day.toJavaDayOfWeek().getDisplayName(TextStyle.FULL, locale), com.wasimaster.wmcalendar.ui.grids.clock(it.time.hour * 60 + it.time.minute, use24), it.moved, it.of) },
                 k?.let { stringResource(R.string.skip_line, it) },
             ).joinToString("\n")
             // The next meeting opens in the calendar; its details hold the change to make.
@@ -267,10 +269,10 @@ fun ZonesScreen(onBack: () -> Unit, onNew: (LocalDateTime) -> Unit) {
     val p = host.prefs
     val context = LocalContext.current
     val home = host.zone
-    val zones = listOf(home) + p[S.zonesList].lines().map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { runCatching { ZoneId.of(it) }.getOrNull() }.filter { it != home }
+    val zones = listOf(home) + p[S.zonesList].lines().map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { runCatching { TimeZone.of(it) }.getOrNull() }.filter { it != home }
         // One row a zone: the list's keys are zone ids, and a line written twice (" Asia/Dhaka") would repeat one and throw.
         .distinct()
-    var day by rememberSaveable { mutableStateOf(host.today) }
+    var day by rememberSaveable(stateSaver = com.wasimaster.wmcalendar.ui.common.LocalDateSaver) { mutableStateOf(host.today) }
     var hour by rememberSaveable { mutableIntStateOf(host.now.hour) }
     var picking by remember { mutableStateOf(false) }
     val use24 = Looks.use24h(context, p)
@@ -288,7 +290,7 @@ fun ZonesScreen(onBack: () -> Unit, onNew: (LocalDateTime) -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(z.id.substringAfterLast('/').replace('_', ' '), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                        Text(com.wasimaster.wmcalendar.ui.grids.clock(at.hour * 60 + at.minute, use24) + (if (at.toLocalDate() != day) " (" + at.toLocalDate().dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) + ")" else ""), style = MaterialTheme.typography.labelLarge)
+                        Text(com.wasimaster.wmcalendar.ui.grids.clock(at.hour * 60 + at.minute, use24) + (if (at.toLocalDate() != day) " (" + at.toLocalDate().dayOfWeek.toJavaDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.getDefault()) + ")" else ""), style = MaterialTheme.typography.labelLarge)
                         if (z != home) IconButton(onClick = {
                             val before = p[S.zonesList]
                             p[S.zonesList] = before.lines().filter { it.trim() != z.id }.joinToString("\n")
@@ -360,7 +362,7 @@ fun PlacesScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit) {
                 val next = list.firstOrNull { it.startDay >= host.today }
                 WmRow(
                     title = place,
-                    subtitle = pluralStringResource(R.plurals.places_events, list.size, list.size) + (next?.let { "\n" + stringResource(R.string.places_next, it.title, it.startDay.format(fmt)) } ?: ""),
+                    subtitle = pluralStringResource(R.plurals.places_events, list.size, list.size) + (next?.let { "\n" + stringResource(R.string.places_next, it.title, it.startDay.toJavaLocalDate().format(fmt)) } ?: ""),
                     onClick = {
                         val geo = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(place)))
                         runCatching { context.startActivity(geo) }.onFailure { host.say(context.getString(R.string.places_no_maps)) }

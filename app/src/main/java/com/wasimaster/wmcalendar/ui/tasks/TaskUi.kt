@@ -55,7 +55,13 @@ import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Flag
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Repeat
 import androidx.compose.material.icons.Icons
-import java.time.LocalDate
+import com.wasimaster.wmsuite.time.isBefore
+import com.wasimaster.wmsuite.time.minusDays
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.toLocalTime
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.toJavaLocalDate
+import kotlinx.datetime.toJavaLocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
@@ -91,10 +97,10 @@ fun taskWhen(task: Item, today: LocalDate): String? {
         today -> stringResource(R.string.today)
         today.plusDays(1) -> stringResource(R.string.tomorrow)
         today.minusDays(1) -> stringResource(R.string.yesterday)
-        else -> day.format(DateTimeFormatter.ofPattern(if (day.year == today.year) "EEE d MMM" else "d MMM yyyy", Locale.getDefault()))
+        else -> day.toJavaLocalDate().format(DateTimeFormatter.ofPattern(if (day.year == today.year) "EEE d MMM" else "d MMM yyyy", Locale.getDefault()))
     }
     if (w.isAllDay) return dayText
-    val time = w.localIn(host.zone).toLocalTime().format(DateTimeFormatter.ofPattern(if (Looks.use24h(context, host.prefs)) "HH:mm" else "h:mm a", Locale.getDefault()))
+    val time = w.localIn(host.zone).toLocalTime().toJavaLocalTime().format(DateTimeFormatter.ofPattern(if (Looks.use24h(context, host.prefs)) "HH:mm" else "h:mm a", Locale.getDefault()))
     return "$dayText $time"
 }
 
@@ -179,7 +185,7 @@ fun TaskRow(
 
 /** Ticks or unticks [task] with Undo; a repeating one moves on to its next date. */
 fun toggleTask(host: AppHost, task: Item) {
-    val next = if (task.isDone) Tasks.reopen(task) else Tasks.complete(task, java.time.Instant.now())
+    val next = if (task.isDone) Tasks.reopen(task) else Tasks.complete(task, kotlin.time.Clock.System.now())
     val label = when {
         task.isDone -> host.context.getString(R.string.task_reopened, task.title)
         next.isDone -> host.context.getString(R.string.task_completed, task.title)

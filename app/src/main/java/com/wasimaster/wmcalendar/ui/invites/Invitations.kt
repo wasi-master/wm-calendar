@@ -57,6 +57,8 @@ import com.wasimaster.wmsuite.settings.WmScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.toJavaLocalDate
+import kotlinx.datetime.toJavaLocalDateTime
 import java.io.File
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -201,7 +203,7 @@ fun InvitationsScreen(onBack: () -> Unit) {
         fun Invite(i: Instance, isHeld: Boolean) {
             WmRow(
                 title = i.title.ifBlank { stringResource(R.string.no_title) },
-                subtitle = i.startDay.format(day) + ", " + timeRange(i, use24) + "\n" + stringResource(R.string.invite_from, i.organizer.orEmpty()),
+                subtitle = i.startDay.toJavaLocalDate().format(day) + ", " + timeRange(i, use24) + "\n" + stringResource(R.string.invite_from, i.organizer.orEmpty()),
                 supporting = {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AnswerChips(null) { a -> scope.launch { InviteSetup.answer(host, context, i.masterId, a) } }
@@ -306,7 +308,7 @@ fun InviteFile(message: Itip.Message, onDone: () -> Unit) {
                     is com.wasimaster.wmcalendar.engine.ics.ItipOutcome.Unsupported -> stringResource(R.string.invite_unsupported, outcome.method)
                 },
                 subtitle = listOfNotNull(
-                    one.start.local.format(day),
+                    one.start.local.toJavaLocalDateTime().format(day),
                     one.location.takeIf { it.isNotBlank() },
                     one.attendees.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.label },
                 ).joinToString("\n"),

@@ -68,11 +68,14 @@ import com.wasimaster.wmsuite.calendar.RecurrenceRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.ZoneOffset
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toJavaLocalDate
+import kotlinx.datetime.toJavaLocalTime
+import kotlin.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -94,7 +97,7 @@ val TaskTargetSaver = listSaver<TaskTarget, Any?>(
     restore = { l ->
         runCatching {
             if (l[0] == "edit") TaskTarget.Edit(l[1] as Long)
-            else TaskTarget.New((l[1] as String?)?.let(LocalDate::parse), l[2] as String?, l[3] as Long?)
+            else TaskTarget.New((l[1] as String?)?.let { LocalDate.parse(it) }, l[2] as String?, l[3] as Long?)
         }.getOrNull()
     },
 )
@@ -110,7 +113,7 @@ private val DraftSaver = listSaver<TaskDraft?, Any?>(
         if (l.size != 8) null
         else runCatching {
             TaskDraft(
-                l[0] as String, l[1] as String, (l[2] as String?)?.let(LocalDate::parse), (l[3] as String?)?.let(LocalTime::parse),
+                l[0] as String, l[1] as String, (l[2] as String?)?.let { LocalDate.parse(it) }, (l[3] as String?)?.let { LocalTime.parse(it) },
                 l[4] as Int, (l[5] as String?)?.let { Freq.valueOf(it) }, l[6] as Long, l[7] as Boolean,
             )
         }.getOrNull()
@@ -164,7 +167,7 @@ fun TaskSheet(target: TaskTarget, onDismiss: () -> Unit, onOpenSubtask: (TaskTar
           // A refused write (a read-only list, a full disk) is said rather than ending the app.
           try {
             val listId = TaskLists.target(host, d.listId.takeIf { it != 0L })
-            val zone: ZoneId? = host.zone
+            val zone: TimeZone? = host.zone
             val base = existing ?: Tasks.new(listId, d.title.trim(), d.day, d.time, zone, today, d.priority, (target as? TaskTarget.New)?.parentUid)
             var t = Tasks.withDate(base, d.day, d.time, zone, today).copy(
                 title = d.title.trim(), description = d.notes, priority = d.priority, collectionId = listId,
@@ -216,10 +219,10 @@ fun TaskSheet(target: TaskTarget, onDismiss: () -> Unit, onOpenSubtask: (TaskTar
                 FilterChip(draft.day == today, { draft = draft.copy(day = today) }, { Text(stringResource(R.string.today)) })
                 FilterChip(draft.day == today.plusDays(1), { draft = draft.copy(day = today.plusDays(1)) }, { Text(stringResource(R.string.tomorrow)) })
                 val other = draft.day != null && draft.day != today && draft.day != today.plusDays(1)
-                FilterChip(other, { pickDate = true }, { Text(if (other) draft.day!!.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())) else stringResource(R.string.pick_date)) })
+                FilterChip(other, { pickDate = true }, { Text(if (other) draft.day!!.toJavaLocalDate().format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())) else stringResource(R.string.pick_date)) })
                 if (draft.day != null) {
                     if (draft.time == null) FilterChip(false, { pickTime = true }, { Text(stringResource(R.string.add_time)) })
-                    else InputChip(true, { pickTime = true }, { Text(draft.time!!.format(DateTimeFormatter.ofPattern(if (use24) "HH:mm" else "h:mm a", Locale.getDefault()))) })
+                    else InputChip(true, { pickTime = true }, { Text(draft.time!!.toJavaLocalTime().format(DateTimeFormatter.ofPattern(if (use24) "HH:mm" else "h:mm a", Locale.getDefault()))) })
                     if (draft.time != null) TextButton(onClick = { draft = draft.copy(time = null) }) { Text(stringResource(R.string.all_day)) }
                 }
             }
@@ -263,10 +266,10 @@ fun TaskSheet(target: TaskTarget, onDismiss: () -> Unit, onOpenSubtask: (TaskTar
     }
 
     if (pickDate) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = (draft.day ?: today).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
+        val state = rememberDatePickerState(initialSelectedDateMillis = (draft.day ?: today).atStartOfDay().toInstant(TimeZone.UTC).toEpochMilli())
         DatePickerDialog(onDismissRequest = { pickDate = false }, confirmButton = {
             TextButton(onClick = {
-                state.selectedDateMillis?.let { draft = draft.copy(day = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
+                state.selectedDateMillis?.let { draft = draft.copy(day = Instant.ofEpochMilli(it).atZone(TimeZone.UTC).toLocalDate()) }
                 pickDate = false
             }) { Text(stringResource(android.R.string.ok)) }
         }, dismissButton = { TextButton(onClick = { pickDate = false }) { Text(stringResource(android.R.string.cancel)) } }) { DatePicker(state) }

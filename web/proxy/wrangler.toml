@@ -1,0 +1,13 @@
+# WM Calendar's sync proxy as a Cloudflare Worker. See README.md.
+name = "wm-calendar-proxy"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+# Origins that may use the proxy, comma-separated. Empty lets any page use it; set it to where
+# you open the web app.
+ALLOWED_ORIGINS = "https://wmcalendar.pages.dev"
+# The largest request body passed on, in bytes (10 MiB).
+MAX_BODY_BYTES = "10485760"
+
+# PROXY_SECRET is a secret, not a var: `npx wrangler secret put PROXY_SECRET`.

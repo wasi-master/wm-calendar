@@ -18,7 +18,23 @@ import com.wasimaster.wmcalendar.engine.TimeSpec
 import com.wasimaster.wmcalendar.prefs.PrefStore
 import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmsuite.calendar.RRuleCodec
+import com.wasimaster.wmsuite.time.atStartOfDay
+import com.wasimaster.wmsuite.time.atTime
+import com.wasimaster.wmsuite.time.firstInMonth
+import com.wasimaster.wmsuite.time.minusDays
+import com.wasimaster.wmsuite.time.minusWeeks
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.of
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.plusMinutes
+import com.wasimaster.wmsuite.time.plusYears
+import com.wasimaster.wmsuite.time.previousOrSame
+import com.wasimaster.wmsuite.time.withDayOfMonth
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -27,13 +43,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.time.DayOfWeek
 import java.time.Duration
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 /**
@@ -70,9 +80,9 @@ class PlayShots {
     private val app get() = RuntimeEnvironment.getApplication()
     private val prefs: PrefStore get() = Wiring.prefs(app)
 
-    private val zone = ZoneId.systemDefault()
+    private val zone = TimeZone.currentSystemDefault()
     private val today = LocalDate.now()
-    private val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    private val monday = today.previousOrSame(DayOfWeek.MONDAY)
 
     private val blue = 0xFF1E5BC6.toInt()
     private val green = 0xFF2E7D5B.toInt()
@@ -115,7 +125,7 @@ class PlayShots {
         ).first
 
         val firstOfMonth = today.withDayOfMonth(1)
-        val start = firstOfMonth.minusWeeks(2).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val start = firstOfMonth.minusWeeks(2).previousOrSame(DayOfWeek.MONDAY)
 
         // Every weekday and every week, from a few weeks back.
         event(work, "Team standup", start, 9, 30, 15, "Room 4B", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")
@@ -125,7 +135,7 @@ class PlayShots {
         event(personal, "Piano lesson", start.plusDays(3), 17, 30, 45, "Ms. Okafor's", "FREQ=WEEKLY;BYDAY=TH")
         event(fitness, "Yoga", start.plusDays(5), 10, 0, 60, "Riverside Park", "FREQ=WEEKLY;BYDAY=SA")
         event(family, "Dinner at Mom's", start.plusDays(6), 18, 30, 120, "", "FREQ=WEEKLY;BYDAY=SU")
-        event(personal, "Book club", firstOfMonth.with(TemporalAdjusters.firstInMonth(DayOfWeek.WEDNESDAY)), 19, 0, 90, "Corner Books", "FREQ=MONTHLY;BYDAY=1WE")
+        event(personal, "Book club", firstOfMonth.firstInMonth(DayOfWeek.WEDNESDAY), 19, 0, 90, "Corner Books", "FREQ=MONTHLY;BYDAY=1WE")
         allDay(personal, "Pay rent", firstOfMonth, rule = "FREQ=MONTHLY;BYMONTHDAY=1")
         allDay(family, "Maya's birthday", monday.plusDays(4), rule = "FREQ=YEARLY")
 
@@ -176,7 +186,7 @@ class PlayShots {
         store.create(Tasks.new(family, "Buy a gift for Maya", monday.plusDays(3), today = today), "you")
         store.create(Tasks.new(personal, "Water the plants", today.plusDays(3), today = today), "you")
         store.create(Tasks.new(personal, "Plan the Lisbon trip", null, today = today), "you")
-        store.create(Tasks.new(personal, "Call the bank", today.minusDays(1), today = today).copy(completedAt = java.time.Instant.now()), "you")
+        store.create(Tasks.new(personal, "Call the bank", today.minusDays(1), today = today).copy(completedAt = kotlin.time.Clock.System.now()), "you")
 
         // Countdowns.
         store.countdowns.save(Countdown(title = "Lisbon trip", target = monday.plusDays(15).atStartOfDay(), color = teal))

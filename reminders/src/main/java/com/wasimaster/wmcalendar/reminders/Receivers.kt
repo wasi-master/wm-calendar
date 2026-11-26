@@ -6,10 +6,11 @@ import android.content.Intent
 import android.os.UserManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import java.time.Duration
-import java.time.Instant
-import java.time.ZoneId
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.TimeZone
 import kotlin.concurrent.thread
+import kotlin.time.Duration
+import kotlin.time.Instant
 
 /** Rings a reminder, and answers its Snooze and Dismiss. */
 class ReminderReceiver : BroadcastReceiver() {
@@ -61,7 +62,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 }
                 if (store.ledger.claim(key)) {
                     val now = Instant.now()
-                    val zone = ZoneId.systemDefault()
+                    val zone = TimeZone.currentSystemDefault()
                     val plan = store.ledger.plan(now.minus(Duration.ofDays(1)), now.plus(Duration.ofMinutes(5)), zone, Reminders.config().defaultLevel)
                     // A snooze rung again more than a day after its event's alarm is past the plan's window: the alarm carried its level.
                     Notifier.show(context, plan.firstOrNull { it.key == key }, key, store.ledger.record(key)?.title, levelHint = Reminders.level(intent.getStringExtra(Reminders.EXTRA_LEVEL)) ?: store.ledger.level(key))

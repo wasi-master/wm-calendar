@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121211" media="(prefers-color-scheme: dark)">
+<title>WM Calendar</title>
+<meta name="description" content="A private calendar with tasks, habits and quick add. No ads, no account.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  /* The same colours and type as wmcalendar.pages.dev. Every path here is relative, so the app
+     works from a folder (wmcalendar.pages.dev/app/) as well as from a site's root. */
+  :root { --bg: #f7f6f3; --fg: #1b1b1a; --muted: #62615d; --accent: #c4502f; font-family: "Google Sans Flex", "Google Sans", Roboto, system-ui, sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121211; --fg: #ecebe7; --muted: #a3a19b; --accent: #ff9a7a; } }
+  html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; background: var(--bg); color: var(--fg); }
+  /* Compose draws into this; it brings its own canvas. */
+  #app { position: fixed; inset: 0; }
+  /* The loading screen, over the app until its first frame (wmcal.booted). */
+  #boot { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: var(--bg); transition: opacity 0.3s ease; }
+  #boot.done { opacity: 0; pointer-events: none; }
+  #boot main { max-width: 420px; padding: 24px; text-align: center; }
+  #boot h1 { font-size: 32px; margin: 16px 0 8px; font-weight: 600; }
+  #boot p { color: var(--muted); line-height: 1.6; font-size: 17px; margin: 0; min-height: 1.6em; }
+  #boot img { display: block; margin: 0 auto; animation: breathe 1.8s ease-in-out infinite; }
+  #boot.waiting img, #boot.failed img { animation: none; }
+  #boot button { margin-top: 20px; font: inherit; font-size: 16px; color: var(--bg); background: var(--accent); border: 0; border-radius: 999px; padding: 10px 22px; cursor: pointer; }
+  #boot button[hidden] { display: none; }
+  #boot a { color: var(--accent); }
+  @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+  @media (prefers-reduced-motion: reduce) { #boot img { animation: none; } #boot { transition: none; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="boot" role="status" aria-live="polite">
+  <main>
+    <img src="icon.svg" width="72" height="72" alt="">
+    <h1>WM Calendar</h1>
+    <p id="boot-status">Loading</p>
+    <button id="boot-action" type="button" hidden></button>
+    <noscript><p>WM Calendar needs JavaScript and WebAssembly. <a href="https://wmcalendar.pages.dev/">About the app</a></p></noscript>
+  </main>
+</div>
+<!-- config.js: this copy's sign-in client ids. wmcal.js: the browser side of the shell (storage,
+     tabs, notifications, files, sign-in). sql-wasm.js: sql.js, which defines initSqlJs.
+     wmcalendar.js: the app, which starts once its WebAssembly has loaded. -->
+<script src="config.js"></script>
+<script src="wmcal.js"></script>
+<script src="sql-wasm.js"></script>
+<script src="wmcalendar.js"></script>
+</body>
+</html>

@@ -39,8 +39,12 @@ import com.wasimaster.wmsuite.settings.WmRow
 import com.wasimaster.wmsuite.settings.WmScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.Duration
-import java.time.ZoneId
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaLocalDate
+import kotlinx.datetime.toJavaLocalTime
+import kotlinx.datetime.toJavaZoneId
+import kotlin.time.Duration
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -56,7 +60,7 @@ fun FreeScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val res = androidx.compose.ui.platform.LocalResources.current
     var picking by remember { mutableStateOf(false) }
-    val theirs = p[S.freeZone].takeIf { it.isNotEmpty() }?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: host.zone
+    val theirs = p[S.freeZone].takeIf { it.isNotEmpty() }?.let { runCatching { TimeZone.of(it) }.getOrNull() } ?: host.zone
     val changed = host.store.changes.collectAsState().value
     val daysOff = Looks.weekend(p)
     // Keyed on all it reads: a new zone or weekend, and the minute moving on past a slot's start, give new times.
@@ -104,15 +108,16 @@ fun FreeScreen(onBack: () -> Unit) {
 }
 
 /** "Tue 25 Nov: 11:00–13:00, 14:00–17:00", one line a day, in [theirs]; the person's own times in brackets when it differs. */
-fun freeText(context: android.content.res.Resources, slots: List<Availability.Slot>, theirs: ZoneId, mine: ZoneId, use24: Boolean): String {
+fun freeText(context: android.content.res.Resources, slots: List<Availability.Slot>, theirs: TimeZone, mine: TimeZone, use24: Boolean): String {
     val day = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
     val time = DateTimeFormatter.ofPattern(if (use24) "HH:mm" else "h:mm a", Locale.getDefault())
-    val other = theirs.rules != mine.rules
+    fun hm(z: ZonedDateTime) = z.toLocalTime().toJavaLocalTime().format(time)
+    val other = theirs.toJavaZoneId().rules != mine.toJavaZoneId().rules
     val lines = slots.map { Availability.inZone(it, theirs) to it }.groupBy { it.first.start.toLocalDate() }.map { (d, list) ->
-        d.format(day) + ": " + list.joinToString(", ") { (t, m) ->
-            t.start.format(time) + "–" + t.end.format(time) + if (other) " (" + m.start.format(time) + "–" + m.end.format(time) + ")" else ""
+        d.toJavaLocalDate().format(day) + ": " + list.joinToString(", ") { (t, m) ->
+            hm(t.start) + "–" + hm(t.end) + if (other) " (" + hm(m.start) + "–" + hm(m.end) + ")" else ""
         }
     }
-    val zoneName = theirs.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault())
+    val zoneName = theirs.toJavaZoneId().getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault())
     return context.getString(R.string.free_intro, zoneName) + "\n" + lines.joinToString("\n")
 }

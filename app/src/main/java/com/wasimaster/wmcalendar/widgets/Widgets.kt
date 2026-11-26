@@ -43,28 +43,38 @@ import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.ui.grids.SpanBar
 import com.wasimaster.wmcalendar.ui.grids.WeekSpanLayout
 import com.wasimaster.wmcalendar.ui.grids.monthWeeks
+import com.wasimaster.wmsuite.time.between
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.plus
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.toMinutes
+import com.wasimaster.wmsuite.time.yearMonthFrom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.Duration
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.YearMonth
-import java.time.ZoneId
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.YearMonth
+import kotlinx.datetime.toJavaDayOfWeek
+import kotlinx.datetime.toJavaLocalDate
+import kotlinx.datetime.toJavaLocalDateTime
+import kotlinx.datetime.toJavaMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as JTextStyle
 import java.util.Locale
+import kotlin.time.Duration
+import kotlin.time.Instant
 
 /** The language the widget is drawn in: the context's, which follows a per-app language too. */
 internal fun locale(context: Context): Locale = context.resources.configuration.locales[0] ?: Locale.getDefault()
 
 private fun time(context: Context, t: LocalDateTime): String =
-    t.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"))
+    t.toJavaLocalDateTime().format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"))
 
 private fun dayTitle(context: Context, d: LocalDate, today: LocalDate): String = when (d) {
     today -> context.getString(R.string.today)
     today.plusDays(1) -> context.getString(R.string.tomorrow)
-    else -> d.format(DateTimeFormatter.ofPattern("EEE, d MMM", locale(context)))
+    else -> d.toJavaLocalDate().format(DateTimeFormatter.ofPattern("EEE, d MMM", locale(context)))
 }
 
 private fun whenText(context: Context, i: Instance): String =
@@ -88,8 +98,8 @@ open class AgendaWidget(private val days: Int? = null) : GlanceAppWidget() {
         Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp).padding(14.dp)) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(GlanceModifier.defaultWeight().clickable(WidgetKit.openDay(context, today))) {
-                    Text(today.dayOfWeek.getDisplayName(JTextStyle.FULL, locale(context)), style = WidgetKit.style(colors.today, (ts - 1).sp, FontWeight.Medium))
-                    Text(today.format(DateTimeFormatter.ofPattern("d MMMM", locale(context))), style = WidgetKit.style(colors.text, (ts + 6).sp, FontWeight.Bold))
+                    Text(today.dayOfWeek.toJavaDayOfWeek().getDisplayName(JTextStyle.FULL, locale(context)), style = WidgetKit.style(colors.today, (ts - 1).sp, FontWeight.Medium))
+                    Text(today.toJavaLocalDate().format(DateTimeFormatter.ofPattern("d MMMM", locale(context))), style = WidgetKit.style(colors.text, (ts + 6).sp, FontWeight.Bold))
                 }
                 Box(
                     GlanceModifier.size(36.dp).background(colors.primary).cornerRadius(18.dp).clickable(WidgetKit.newEvent(context))
@@ -132,10 +142,10 @@ private fun DayColumn(context: Context, d: LocalDate, today: LocalDate, colors: 
     val isToday = d == today
     Column(GlanceModifier.width(44.dp).clickable(WidgetKit.openDay(context, d))) {
         Text(
-            d.dayOfWeek.getDisplayName(JTextStyle.SHORT, locale(context)),
+            d.dayOfWeek.toJavaDayOfWeek().getDisplayName(JTextStyle.SHORT, locale(context)),
             style = WidgetKit.style(if (isToday) colors.today else colors.textMid, (colors.textSize - 2).sp, FontWeight.Medium), maxLines = 1,
         )
-        Text(d.dayOfMonth.toString(), style = WidgetKit.style(if (isToday) colors.today else colors.text, (colors.textSize + 7).sp, if (isToday) FontWeight.Bold else FontWeight.Normal), maxLines = 1)
+        Text(d.day.toString(), style = WidgetKit.style(if (isToday) colors.today else colors.text, (colors.textSize + 7).sp, if (isToday) FontWeight.Bold else FontWeight.Normal), maxLines = 1)
     }
 }
 
@@ -224,21 +234,21 @@ class MonthWidget : GlanceAppWidget() {
         setOf(DpSize(180.dp, 180.dp), DpSize(250.dp, 250.dp), DpSize(250.dp, 380.dp), DpSize(320.dp, 320.dp), DpSize(320.dp, 460.dp)),
     )
 
-    private class Data(val today: LocalDate, val first: java.time.DayOfWeek, val weeks: List<LocalDate>, val bars: List<List<SpanBar>>, val colors: WidgetColors)
+    private class Data(val today: LocalDate, val first: kotlinx.datetime.DayOfWeek, val weeks: List<LocalDate>, val bars: List<List<SpanBar>>, val colors: WidgetColors)
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideLive({
             val today = LocalDate.now()
             val first = Looks.firstDay(Wiring.prefs(context))
-            val weeks = monthWeeks(YearMonth.from(today), first, false)
+            val weeks = monthWeeks(yearMonthFrom(today), first, false)
             val bars = withContext(Dispatchers.IO) {
-                val list = Wiring.store(context).queryInstances(com.wasimaster.wmcalendar.engine.DayRange(weeks.first(), weeks.last().plusDays(6)), ZoneId.systemDefault())
+                val list = Wiring.store(context).queryInstances(com.wasimaster.wmcalendar.engine.DayRange(weeks.first(), weeks.last().plusDays(6)), TimeZone.currentSystemDefault())
                 weeks.map { WeekSpanLayout.layout(list, it) }
             }
             Data(today, first, weeks, bars, WidgetKit.colors(context))
         }) { data ->
             val today = data.today
-            val month = YearMonth.from(today)
+            val month = yearMonthFrom(today)
             val first = data.first
             val weeks = data.weeks
             val bars = data.bars
@@ -254,7 +264,7 @@ class MonthWidget : GlanceAppWidget() {
             Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(colors.background).cornerRadius(24.dp).padding(8.dp)) {
                 Row(GlanceModifier.fillMaxWidth().padding(start = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        month.month.getDisplayName(JTextStyle.FULL_STANDALONE, locale(context)).replaceFirstChar { it.titlecase() },
+                        month.month.toJavaMonth().getDisplayName(JTextStyle.FULL_STANDALONE, locale(context)).replaceFirstChar { it.titlecase() },
                         GlanceModifier.defaultWeight().clickable(WidgetKit.openApp(context)),
                         style = WidgetKit.style(colors.text, (colors.textSize + 2).sp, FontWeight.Bold),
                     )
@@ -267,7 +277,7 @@ class MonthWidget : GlanceAppWidget() {
                 Row(GlanceModifier.fillMaxWidth()) {
                     for (k in 0 until 7) {
                         val d = first.plus(k.toLong())
-                        Text(d.getDisplayName(JTextStyle.NARROW, locale(context)), GlanceModifier.width(cell), style = WidgetKit.style(colors.textMid, 10.sp).copy(textAlign = TextAlign.Center))
+                        Text(d.toJavaDayOfWeek().getDisplayName(JTextStyle.NARROW, locale(context)), GlanceModifier.width(cell), style = WidgetKit.style(colors.textMid, 10.sp).copy(textAlign = TextAlign.Center))
                     }
                 }
                 weeks.forEachIndexed { n, w ->
@@ -295,9 +305,9 @@ private fun DayNumber(context: Context, d: LocalDate, today: LocalDate, month: Y
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                d.dayOfMonth.toString(),
+                d.day.toString(),
                 style = WidgetKit.style(
-                    if (isToday) colors.onToday else if (YearMonth.from(d) == month) colors.text else colors.textMid,
+                    if (isToday) colors.onToday else if (yearMonthFrom(d) == month) colors.text else colors.textMid,
                     if (height > 18.dp) 11.sp else 10.sp, if (isToday) FontWeight.Bold else FontWeight.Normal,
                 ).copy(textAlign = TextAlign.Center),
             )

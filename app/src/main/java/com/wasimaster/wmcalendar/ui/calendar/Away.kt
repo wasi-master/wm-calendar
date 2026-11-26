@@ -38,7 +38,10 @@ import com.wasimaster.wmcalendar.ui.LocalHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Instant
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.toJavaLocalDateTime
+import kotlin.time.Instant
+import kotlin.time.toJavaInstant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -129,7 +132,7 @@ private fun AwayDialog(list: List<Changes.Change>, onOpen: (Changes.Change) -> U
                 items(list) { c ->
                     val now = c.after?.start?.localIn(host.zone)
                     val what = when (c.kind) {
-                        Changes.Kind.MOVED -> stringResource(R.string.away_kind_moved, c.was?.first?.localIn(host.zone)?.format(fmt) ?: "")
+                        Changes.Kind.MOVED -> stringResource(R.string.away_kind_moved, c.was?.first?.localIn(host.zone)?.toJavaLocalDateTime()?.format(fmt) ?: "")
                         Changes.Kind.ADDED -> stringResource(R.string.away_kind_added)
                         Changes.Kind.CANCELLED -> stringResource(R.string.away_kind_cancelled)
                         Changes.Kind.REMOVED -> stringResource(R.string.away_kind_removed)
@@ -138,7 +141,7 @@ private fun AwayDialog(list: List<Changes.Change>, onOpen: (Changes.Change) -> U
                     Column(Modifier.fillMaxWidth().clickable(enabled = c.after != null && c.kind != Changes.Kind.REMOVED) { onOpen(c) }.padding(vertical = 10.dp)) {
                         Text(c.title.ifBlank { stringResource(R.string.no_title) }, style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            listOfNotNull(now?.format(fmt)?.takeIf { c.kind != Changes.Kind.REMOVED }, what, stringResource(R.string.away_by, actorName(context, c.actor))).joinToString(" · "),
+                            listOfNotNull(now?.toJavaLocalDateTime()?.format(fmt)?.takeIf { c.kind != Changes.Kind.REMOVED }, what, stringResource(R.string.away_by, actorName(context, c.actor))).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -170,7 +173,7 @@ fun LookBackBar(moments: List<CalendarStore.Moment>, index: Int, onIndex: (Int) 
             Text(
                 if (count == 0) stringResource(R.string.past_none)
                 else if (m == null) stringResource(R.string.past_now)
-                else stringResource(R.string.past_before, m.label) + " · " + m.at.atZone(ZoneId.systemDefault()).format(fmt),
+                else stringResource(R.string.past_before, m.label) + " · " + m.at.toJavaInstant().atZone(ZoneId.systemDefault()).format(fmt),
                 style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             if (count > 0) Slider(

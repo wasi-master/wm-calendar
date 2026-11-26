@@ -50,6 +50,7 @@ import com.wasimaster.wmcalendar.ui.editor.timeRange
 import com.wasimaster.wmkeyboard.core.icons.symbols.automirrored.outlined.ArrowBack
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.datetime.toJavaLocalDate
 
 /** Search over every event ever kept, not only the last year: titles, places, notes, guests, tags. */
 @OptIn(FlowPreview::class)
@@ -102,7 +103,7 @@ fun SearchScreen(onBack: () -> Unit, onOpen: (Instance) -> Unit) {
         val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
         read.range?.let { r ->
             val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", locale)
-            val words = if (r.first == r.last) r.first.format(fmt) else r.first.format(fmt) + " – " + r.last.format(fmt)
+            val words = if (r.first == r.last) r.first.toJavaLocalDate().format(fmt) else r.first.toJavaLocalDate().format(fmt) + " – " + r.last.toJavaLocalDate().format(fmt)
             androidx.compose.material3.AssistChip(onClick = {}, label = { Text(stringResource(R.string.search_in, words)) }, modifier = Modifier.padding(horizontal = 20.dp))
         }
         if (settled.isNotBlank() && answer?.first == read && results.isEmpty()) {

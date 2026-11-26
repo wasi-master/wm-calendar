@@ -37,7 +37,8 @@ import androidx.compose.material.icons.Icons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.time.Instant
+import kotlin.time.Instant
+import kotlin.time.toJavaInstant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -68,7 +69,7 @@ fun HealthScreen(onBack: () -> Unit) {
         value = withContext(Dispatchers.IO) { Triple(host.store.ledger.upcoming(8), host.store.ledger.log(30), Reminders.mirrorSize(context)) }
     }
     val fmt = remember { DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT) }
-    fun at(i: Instant) = i.atZone(ZoneId.systemDefault()).format(fmt)
+    fun at(i: Instant) = i.toJavaInstant().atZone(ZoneId.systemDefault()).format(fmt)
 
     WmScreen(title = stringResource(R.string.health_title), onBack = onBack, route = "health", icon = { Icon(Icons.Outlined.NotificationsActive, null) }) {
         val allowed = remember(tick) { Probes.notificationsAllowed(context) }

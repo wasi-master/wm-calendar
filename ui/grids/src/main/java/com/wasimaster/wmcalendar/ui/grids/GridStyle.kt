@@ -7,8 +7,12 @@ import androidx.compose.ui.graphics.luminance
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.engine.Partstat
 import com.wasimaster.wmcalendar.engine.Status
-import java.time.DayOfWeek
-import java.time.LocalDate
+import com.wasimaster.wmsuite.time.monthValue
+import com.wasimaster.wmsuite.time.of
+import com.wasimaster.wmsuite.time.toEpochDay
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.toJavaLocalDate
 
 /** How an event is drawn in a cell or a column. */
 enum class ChipStyle {
@@ -67,8 +71,8 @@ data class GridStyle(
 /** A day's number of the ISO or US week, or the fiscal week from [GridStyle.fiscalStartMonth]. */
 fun weekNumber(date: LocalDate, mode: WeekNumbers, fiscalStartMonth: Int = 1): Int? = when (mode) {
     WeekNumbers.NONE -> null
-    WeekNumbers.ISO -> date.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)
-    WeekNumbers.US -> date.get(java.time.temporal.WeekFields.SUNDAY_START.weekOfWeekBasedYear())
+    WeekNumbers.ISO -> date.toJavaLocalDate().get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+    WeekNumbers.US -> date.toJavaLocalDate().get(java.time.temporal.WeekFields.SUNDAY_START.weekOfWeekBasedYear())
     WeekNumbers.FISCAL -> {
         val startYear = if (date.monthValue >= fiscalStartMonth) date.year else date.year - 1
         val start = LocalDate.of(startYear, fiscalStartMonth, 1)

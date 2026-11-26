@@ -67,8 +67,9 @@ import com.wasimaster.wmcalendar.ui.onboarding.WelcomeScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
-import java.time.LocalDateTime
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 
 /** The app: theme from settings, then the navigation graph. */
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -205,9 +206,9 @@ private fun Graph() {
                 val a = entry.arguments!!
                 val master = a.getLong("master")
                 val target = if (master != 0L) {
-                    EditorTarget.Existing(master, LocalDateTime.parse(a.getString("occ")))
+                    EditorTarget.Existing(master, LocalDateTime.parse(a.getString("occ")!!))
                 } else {
-                    EditorTarget.New(a.getString("start")?.let(LocalDateTime::parse), a.getString("end")?.let(LocalDateTime::parse), a.getBoolean("allDay"), a.getBoolean("prefill"))
+                    EditorTarget.New(a.getString("start")?.let { LocalDateTime.parse(it) }, a.getString("end")?.let { LocalDateTime.parse(it) }, a.getBoolean("allDay"), a.getBoolean("prefill"))
                 }
                 EditorScreen(target, onDone = { nav.popBackStack() })
             }

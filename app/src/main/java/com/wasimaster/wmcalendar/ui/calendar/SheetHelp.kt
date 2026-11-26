@@ -44,6 +44,10 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Videocam
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.wasimaster.wmsuite.time.offsetSecondsIn
+import kotlinx.datetime.toJavaDayOfWeek
+import kotlinx.datetime.toJavaZoneId
+import kotlin.time.toJavaInstant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -85,12 +89,12 @@ fun ZoneLine(i: Instance, item: Item?) {
     val p = host.prefs
     if (!p[S.inviteZones] || i.allDay) return
     val start = item?.start as? TimeSpec.Zoned ?: return
-    if (start.zone.rules.getOffset(i.start) == host.zone.rules.getOffset(i.start)) return
+    if (i.start.offsetSecondsIn(start.zone) == i.start.offsetSecondsIn(host.zone)) return
     val use24 = Looks.use24h(context, p)
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val fmt = DateTimeFormatter.ofPattern(if (use24) "HH:mm" else "h:mm a", locale)
-    val there = ZonedDateTime.ofInstant(i.start, start.zone)
-    val here = ZonedDateTime.ofInstant(i.start, host.zone)
+    val there = ZonedDateTime.ofInstant(i.start.toJavaInstant(), start.zone.toJavaZoneId())
+    val here = ZonedDateTime.ofInstant(i.start.toJavaInstant(), host.zone.toJavaZoneId())
     val dayNote = if (there.toLocalDate() != here.toLocalDate()) " (" + there.dayOfWeek.getDisplayName(TextStyle.SHORT, locale) + ")" else ""
     val minute = here.hour * 60 + here.minute
     val night = if (p[S.nightFrom] > p[S.nightTo]) minute >= p[S.nightFrom] || minute < p[S.nightTo] else minute in p[S.nightFrom] until p[S.nightTo]
@@ -131,7 +135,7 @@ fun SeriesHints(i: Instance, master: Item?, onDone: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         Column(Modifier.padding(start = 16.dp, top = 10.dp, end = 8.dp, bottom = 4.dp)) {
             drift?.let { d ->
-                val day = d.day.getDisplayName(TextStyle.FULL, locale)
+                val day = d.day.toJavaDayOfWeek().getDisplayName(TextStyle.FULL, locale)
                 val time = com.wasimaster.wmcalendar.ui.grids.clock(d.time.hour * 60 + d.time.minute, use24)
                 Text(stringResource(R.string.drift_line, day, time, d.moved, d.of), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
                 TextButton(onClick = {

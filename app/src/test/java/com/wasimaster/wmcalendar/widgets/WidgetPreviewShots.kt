@@ -26,7 +26,20 @@ import com.wasimaster.wmcalendar.engine.Habit
 import com.wasimaster.wmcalendar.engine.Item
 import com.wasimaster.wmcalendar.engine.Tasks
 import com.wasimaster.wmcalendar.engine.TimeSpec
+import com.wasimaster.wmsuite.time.MIDNIGHT
+import com.wasimaster.wmsuite.time.atTime
+import com.wasimaster.wmsuite.time.minusDays
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.plusHours
+import com.wasimaster.wmsuite.time.plusMinutes
+import com.wasimaster.wmsuite.time.withNano
+import com.wasimaster.wmsuite.time.withSecond
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -36,10 +49,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.ZoneId
 import java.util.Locale
 
 /**
@@ -86,7 +95,7 @@ class WidgetPreviewShots {
     private fun seed(app: Application) = runBlocking {
         val store = Wiring.store(app)
         val cal = store.ensureStarterCalendar("On this phone", "Personal", blue) ?: store.collections.value.first().id
-        val zone = ZoneId.systemDefault()
+        val zone = TimeZone.currentSystemDefault()
         val today = LocalDate.now()
         val soon = LocalDateTime.now().plusMinutes(26).withSecond(0).withNano(0)
         fun event(title: String, place: String, color: Int, from: LocalDateTime, minutes: Long) = Item(

@@ -5,6 +5,9 @@ import android.os.Looper
 import com.wasimaster.wmcalendar.MainActivity
 import com.wasimaster.wmcalendar.Wiring
 import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.plusDays
+import kotlinx.datetime.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,7 +17,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
-import java.time.LocalDate
 
 /**
  * A reminder tapped, or a day asked for by a widget, while the calendar is already showing must

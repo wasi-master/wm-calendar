@@ -92,8 +92,13 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.LocalFireDepartment
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.time.DayOfWeek
-import java.time.LocalDate
+import com.wasimaster.wmsuite.time.isBefore
+import com.wasimaster.wmsuite.time.minusDays
+import com.wasimaster.wmsuite.time.plus
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.toJavaDayOfWeek
+import kotlinx.datetime.toJavaLocalDate
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.cos
@@ -128,7 +133,7 @@ internal val HabitSaver = listSaver<Habit, Any?>(
         runCatching {
             Habit(
                 it[0] as Long, it[1] as String, it[2] as String?, it[3] as Int, HabitSchedule.decode(it[4] as String), it[5] as Int,
-                (it[6] as String?)?.let(java.time.LocalTime::parse), it[7] as Boolean, it[8] as Int, LocalDate.parse(it[9] as String),
+                (it[6] as String?)?.let { t -> kotlinx.datetime.LocalTime.parse(t) }, it[7] as Boolean, it[8] as Int, LocalDate.parse(it[9] as String),
             )
         }.getOrNull()
     },
@@ -209,7 +214,7 @@ private fun HabitCard(h: Habit, log: Map<LocalDate, Int>, today: LocalDate, firs
                     val c = log[d] ?: 0
                     val due = Habits.isDue(h, d) && !d.isBefore(h.created)
                     val fill = (c.toFloat() / h.target).coerceIn(0f, 1f)
-                    val label = d.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault())
+                    val label = d.dayOfWeek.toJavaDayOfWeek().getDisplayName(TextStyle.NARROW, Locale.getDefault())
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Box(
@@ -218,12 +223,12 @@ private fun HabitCard(h: Habit, log: Map<LocalDate, Int>, today: LocalDate, firs
                                 .clickable(enabled = !d.isBefore(h.created), role = Role.Checkbox) { checkIn(host, h, d, if (c >= h.target) 0 else h.target, onMilestone) }
                                 // The date as words, not "2026-11-26"; ticked as any checkbox is, with the count beside it.
                                 .semantics {
-                                    contentDescription = d.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL))
+                                    contentDescription = d.toJavaLocalDate().format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL))
                                     stateDescription = "$c/${h.target}"
                                     toggleableState = androidx.compose.ui.state.ToggleableState(c >= h.target)
                                 },
                             contentAlignment = Alignment.Center,
-                        ) { Text(d.dayOfMonth.toString(), fontSize = 11.sp, color = if (fill >= 1f) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface) }
+                        ) { Text(d.day.toString(), fontSize = 11.sp, color = if (fill >= 1f) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface) }
                     }
                 }
             }
@@ -234,7 +239,7 @@ private fun HabitCard(h: Habit, log: Map<LocalDate, Int>, today: LocalDate, firs
 @Composable
 private fun scheduleText(h: Habit): String = when (val s = h.schedule) {
     HabitSchedule.Daily -> stringResource(R.string.habit_daily) + if (h.target > 1) " · ${h.target}×" else ""
-    is HabitSchedule.OnDays -> s.days.sorted().joinToString(", ") { it.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }
+    is HabitSchedule.OnDays -> s.days.sorted().joinToString(", ") { it.toJavaDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.getDefault()) }
     is HabitSchedule.PerWeek -> pluralStringResource(R.plurals.habit_per_week, s.times, s.times)
 }
 
@@ -355,7 +360,7 @@ private fun HabitDialog(start: Habit, onDismiss: () -> Unit) {
                             FilterChip(d in s.days, {
                                 val next = if (d in s.days) s.days - d else s.days + d
                                 if (next.isNotEmpty()) h = h.copy(schedule = HabitSchedule.OnDays(next))
-                            }, { Text(d.getDisplayName(TextStyle.SHORT, Locale.getDefault())) })
+                            }, { Text(d.toJavaDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.getDefault())) })
                         }
                     }
                     is HabitSchedule.PerWeek -> Stepper(s.times, 1..7, { pluralStringResource(R.plurals.habit_per_week, it, it) }) { h = h.copy(schedule = HabitSchedule.PerWeek(it)) }

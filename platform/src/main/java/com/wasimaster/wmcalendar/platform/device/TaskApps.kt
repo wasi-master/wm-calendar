@@ -18,15 +18,16 @@ import com.wasimaster.wmcalendar.engine.Tasks
 import com.wasimaster.wmcalendar.engine.TimeSpec
 import com.wasimaster.wmcalendar.engine.ics.IcsSeries
 import com.wasimaster.wmsuite.calendar.RRuleCodec
+import com.wasimaster.wmsuite.time.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
 import java.security.MessageDigest
-import java.time.Duration
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
+import kotlin.time.Duration
+import kotlin.time.Instant
 
 /** Task apps that share their lists through the OpenTasks provider contract. */
 enum class TaskApp(val label: String, val authority: String, val pkg: String, val read: String, val write: String) {
@@ -126,19 +127,19 @@ class TaskAppMirror(private val context: Context, private val store: CalendarSto
         val uidById = rows.associate { it.id to it.uid }
         val series = rows.map { r ->
             md.update(r.toString().toByteArray())
-            val zone = r.tz?.let { runCatching { ZoneId.of(it) }.getOrNull() }
-            fun spec(ms: Long): TimeSpec = if (r.allDay) TimeSpec.AllDay(Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate())
-            else TimeSpec.at(Instant.ofEpochMilli(ms).atZone(zone ?: ZoneId.systemDefault()).toLocalDateTime(), zone ?: ZoneId.systemDefault())
+            val zone = r.tz?.let { runCatching { TimeZone.of(it) }.getOrNull() }
+            fun spec(ms: Long): TimeSpec = if (r.allDay) TimeSpec.AllDay(Instant.ofEpochMilli(ms).atZone(TimeZone.UTC).toLocalDate())
+            else TimeSpec.at(Instant.ofEpochMilli(ms).atZone(zone ?: TimeZone.currentSystemDefault()).toLocalDateTime(), zone ?: TimeZone.currentSystemDefault())
             val due = r.due?.let(::spec)
             val start = r.start?.let(::spec) ?: due
             val noDate = start == null
-            val s = start ?: TimeSpec.AllDay(java.time.LocalDate.now())
+            val s = start ?: TimeSpec.AllDay(LocalDate.now())
             val item = Item(
                 collectionId = collectionId, uid = r.uid, type = ItemType.TASK, title = r.title, description = r.description,
                 start = s, end = if (s.isAllDay) s.plus(Duration.ofDays(1)) else s.plus(Duration.ofMinutes(30)), due = due,
                 rules = r.rrule?.let { runCatching { listOf(RRuleCodec.parse(it)) }.getOrNull() } ?: emptyList(),
                 status = when (r.status) { 1 -> Status.IN_PROCESS; 2 -> Status.COMPLETED; 3 -> Status.CANCELLED; else -> Status.NEEDS_ACTION },
-                completedAt = r.completed?.let(Instant::ofEpochMilli), busy = false,
+                completedAt = r.completed?.let { Instant.ofEpochMilli(it) }, busy = false,
                 priority = r.priority ?: 0, percent = r.percent ?: 0, parentUid = r.parent?.let { uidById[it] },
                 extra = buildMap { put(ROW, r.id.toString()); if (noDate) put(Tasks.NO_DATE, "1") },
             )
@@ -196,8 +197,8 @@ class TaskAppMirror(private val context: Context, private val store: CalendarSto
         if (w == null) { putNull("due"); putNull("dtstart"); putNull("tz"); put("is_allday", 0) }
         else {
             put("is_allday", if (w.isAllDay) 1 else 0)
-            val zone = (w as? TimeSpec.Zoned)?.zone ?: ZoneId.systemDefault()
-            put("due", if (w.isAllDay) w.date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() else w.local.atZone(zone).toInstant().toEpochMilli())
+            val zone = (w as? TimeSpec.Zoned)?.zone ?: TimeZone.currentSystemDefault()
+            put("due", if (w.isAllDay) w.date.atStartOfDay(TimeZone.UTC).toInstant().toEpochMilli() else w.local.atZone(zone).toInstant().toEpochMilli())
             if (w.isAllDay) putNull("tz") else put("tz", zone.id)
         }
         if (t.rules.isNotEmpty()) put("rrule", RRuleCodec.format(t.rules.first())) else putNull("rrule")

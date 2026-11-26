@@ -23,6 +23,8 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        // kotlin.time.Instant and Clock, which the calendar core speaks.
+        optIn.add("kotlin.time.ExperimentalTime")
     }
 }
 

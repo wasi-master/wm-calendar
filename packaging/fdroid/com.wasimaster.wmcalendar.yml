@@ -20,6 +20,7 @@ Builds:
       - yes
     gradleprops:
       - wmcalendar.fdroid=true
+      - wm.kmp.targets=jvm
 
 AutoUpdateMode: Version v%v
 UpdateCheckMode: Tags ^v.*$

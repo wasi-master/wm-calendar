@@ -27,7 +27,9 @@ import com.wasimaster.wmcalendar.ui.editor.shortDate
 import com.wasimaster.wmsuite.settings.SettingsGroup
 import com.wasimaster.wmsuite.settings.WmRow
 import com.wasimaster.wmsuite.settings.WmScreen
+import com.wasimaster.wmsuite.time.*
 import kotlinx.coroutines.launch
+import kotlin.time.toJavaInstant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -62,7 +64,7 @@ fun HistoryScreen(uid: String, onBack: () -> Unit) {
                     Column {
                         WmRow(
                             title = stringResource(what) + (if (e.undone) " (" + stringResource(R.string.history_undone) + ")" else ""),
-                            subtitle = e.at.atZone(ZoneId.systemDefault()).format(fmt) + " · " + stringResource(R.string.history_by, e.actor) + "\n" + diff(context, e.before, e.after),
+                            subtitle = e.at.toJavaInstant().atZone(ZoneId.systemDefault()).format(fmt) + " · " + stringResource(R.string.history_by, e.actor) + "\n" + diff(context, e.before, e.after),
                         )
                         val before = e.before
                         if (e.op == "update" && before != null && before.masterId == null) {

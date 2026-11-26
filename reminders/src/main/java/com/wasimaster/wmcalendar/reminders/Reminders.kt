@@ -25,14 +25,17 @@ import com.wasimaster.wmcalendar.engine.DueAlarm
 import com.wasimaster.wmcalendar.engine.ReminderPlanner
 import com.wasimaster.wmcalendar.engine.ReminderRecord
 import com.wasimaster.wmcalendar.platform.CalendarDb
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.TimeZone
 import org.json.JSONArray
 import org.json.JSONObject
-import java.time.Duration
-import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Instant
+import kotlin.time.toJavaInstant
 
 /** What the app's settings say about reminders, handed in at start-up so this module needs no settings of its own. */
 data class ReminderConfig(
@@ -63,7 +66,7 @@ object Reminders {
      * start-up coroutine, an alarm that started the process could be planned without them: a
      * wake-up rang as a plain notification, and the re-arm after it dropped and cancelled the rest.
      */
-    @Volatile var extraAlarms: ((List<com.wasimaster.wmcalendar.engine.Instance>, Instant, Instant, ZoneId) -> List<DueAlarm>)? = null
+    @Volatile var extraAlarms: ((List<com.wasimaster.wmcalendar.engine.Instance>, Instant, Instant, TimeZone) -> List<DueAlarm>)? = null
 
     /**
      * The screen a full-screen reminder opens over the lock screen; null opens the app. Set at
@@ -123,7 +126,7 @@ object Reminders {
         val store = store(app)
         val ledger = store.ledger
         val now = Instant.now()
-        val zone = ZoneId.systemDefault()
+        val zone = TimeZone.currentSystemDefault()
         val cfg = config()
         val plan = ledger.plan(now.minus(Duration.ofMinutes(2)), now.plus(Duration.ofDays(ReminderPlanner.HORIZON_DAYS)), zone, cfg.defaultLevel)
         ledger.sync(plan, now.minus(Duration.ofMinutes(2)))
@@ -181,7 +184,7 @@ object Reminders {
     private const val ARMED_KEYS = "armed_keys"
 
     fun lastRearm(context: Context): Pair<Instant?, String?> = meta(context).let { m ->
-        m.getLong("last_rearm", 0).takeIf { it > 0 }?.let(Instant::ofEpochMilli) to m.getString("last_reason", null)
+        m.getLong("last_rearm", 0).takeIf { it > 0 }?.let { Instant.ofEpochMilli(it) } to m.getString("last_reason", null)
     }
 
     fun mirrorSize(context: Context): Int = runCatching { JSONArray(dpPrefs(context).getString(MIRROR, "[]")).length() }.getOrDefault(0)
@@ -446,7 +449,7 @@ internal object Notifier {
         val zone = ZoneId.systemDefault()
         val text = a?.let {
             if (it.allDay) context.getString(R.string.all_day_label)
-            else it.start.atZone(zone).toLocalTime().format(timeFmt) + " – " + it.end.atZone(zone).toLocalTime().format(timeFmt) + if (it.location.isNotBlank()) " · " + it.location else ""
+            else it.start.toJavaInstant().atZone(zone).toLocalTime().format(timeFmt) + " – " + it.end.toJavaInstant().atZone(zone).toLocalTime().format(timeFmt) + if (it.location.isNotBlank()) " · " + it.location else ""
         }
         val id = Reminders.requestCode(key)
         val b = NotificationCompat.Builder(context, channel)
@@ -493,7 +496,7 @@ internal object Notifier {
         val b = NotificationCompat.Builder(context, Reminders.CH_LATE)
             .setSmallIcon(R.drawable.ic_reminder)
             .setContentTitle(r.title.ifBlank { context.getString(R.string.reminder_generic) })
-            .setContentText(context.getString(R.string.reminder_missed, r.fireAt.atZone(ZoneId.systemDefault()).toLocalTime().format(timeFmt)))
+            .setContentText(context.getString(R.string.reminder_missed, r.fireAt.toJavaInstant().atZone(ZoneId.systemDefault()).toLocalTime().format(timeFmt)))
             .setAutoCancel(true)
             .setContentIntent(Reminders.openApp(context, r.itemId))
         post(context, Reminders.requestCode(r.key), b.build())

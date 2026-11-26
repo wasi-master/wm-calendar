@@ -66,10 +66,14 @@ import com.wasimaster.wmcalendar.ui.common.ColorPicker
 import com.wasimaster.wmcalendar.ui.common.orNull
 import com.wasimaster.wmkeyboard.core.icons.symbols.automirrored.outlined.ArrowBack
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Add
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.ZoneOffset
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaLocalDate
+import kotlinx.datetime.toJavaLocalDateTime
+import kotlinx.datetime.toJavaLocalTime
+import kotlin.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -141,7 +145,7 @@ fun CountdownsScreen(onBack: () -> Unit) {
                                 Text(listOfNotNull(c.icon, c.title).joinToString(" "), style = MaterialTheme.typography.titleMedium)
                                 val t = Countdowns.next(c, now)
                                 Text(
-                                    t.format(DateTimeFormatter.ofPattern(if (c.allDay) "EEEE d MMMM yyyy" else "EEEE d MMMM yyyy, " + (if (Looks.use24h(host.context, host.prefs)) "HH:mm" else "h:mm a"), Locale.getDefault())),
+                                    t.toJavaLocalDateTime().format(DateTimeFormatter.ofPattern(if (c.allDay) "EEEE d MMMM yyyy" else "EEEE d MMMM yyyy, " + (if (Looks.use24h(host.context, host.prefs)) "HH:mm" else "h:mm a"), Locale.getDefault())),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -179,8 +183,8 @@ fun CountdownDialog(start: Countdown, onDismiss: () -> Unit) {
                     OutlinedTextField(c.title, { c = c.copy(title = it) }, Modifier.weight(1f).padding(start = 8.dp), singleLine = true, label = { Text(stringResource(R.string.countdown_name)) })
                 }
                 Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(true, { pickDate = true }, { Text(c.target.toLocalDate().format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))) })
-                    FilterChip(!c.allDay, { pickTime = true }, { Text(if (c.allDay) stringResource(R.string.add_time) else c.target.toLocalTime().format(DateTimeFormatter.ofPattern(if (use24) "HH:mm" else "h:mm a", Locale.getDefault()))) })
+                    FilterChip(true, { pickDate = true }, { Text(c.target.toLocalDate().toJavaLocalDate().format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))) })
+                    FilterChip(!c.allDay, { pickTime = true }, { Text(if (c.allDay) stringResource(R.string.add_time) else c.target.toLocalTime().toJavaLocalTime().format(DateTimeFormatter.ofPattern(if (use24) "HH:mm" else "h:mm a", Locale.getDefault()))) })
                     if (!c.allDay) TextButton(onClick = { c = c.copy(allDay = true, target = c.target.toLocalDate().atStartOfDay()) }) { Text(stringResource(R.string.all_day)) }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -223,10 +227,10 @@ fun CountdownDialog(start: Countdown, onDismiss: () -> Unit) {
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) } },
     )
     if (pickDate) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = c.target.toLocalDate().atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
+        val state = rememberDatePickerState(initialSelectedDateMillis = c.target.toLocalDate().atStartOfDay().atZone(TimeZone.UTC).toInstant().toEpochMilli())
         DatePickerDialog(onDismissRequest = { pickDate = false }, confirmButton = {
             TextButton(onClick = {
-                state.selectedDateMillis?.let { c = c.copy(target = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().atTime(c.target.toLocalTime())) }
+                state.selectedDateMillis?.let { c = c.copy(target = Instant.ofEpochMilli(it).atZone(TimeZone.UTC).toLocalDate().atTime(c.target.toLocalTime())) }
                 pickDate = false
             }) { Text(stringResource(android.R.string.ok)) }
         }) { DatePicker(state) }

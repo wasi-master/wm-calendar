@@ -17,8 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.time.Instant
-import java.time.ZoneId
+import kotlinx.datetime.TimeZone
+import kotlin.time.Clock
 
 /**
  * The phone's calendars, mirrored into the store so they search, expand, keep history and
@@ -41,8 +41,8 @@ class DeviceMirror(private val context: Context, private val store: CalendarStor
     }
 
     private suspend fun runLocked(): Outcome? {
-        val started = Instant.now()
-        val zone = ZoneId.systemDefault()
+        val started = Clock.System.now()
+        val zone = TimeZone.currentSystemDefault()
         // Unreachable provider: nothing is known, so nothing here is removed.
         val cals = (DeviceCalendars.calendars(cr) ?: return null).filter { it.readable }
         val byRemote = matchCalendars(cals)
@@ -60,7 +60,7 @@ class DeviceMirror(private val context: Context, private val store: CalendarStor
             val r = store.replaceContents(coll.id, keepIdentities(coll.id, series), "Phone calendar “${coll.title}” changed", actor = "device")
             added += r.added; updated += r.updated; removed += r.removed
             store.accountStore.setExtra(accountId, mapOf(fpKey to fp))
-            store.accountStore.record(SyncRun(accountId, started, true, null, r.added, r.updated, r.removed, java.time.Duration.between(started, Instant.now()).toMillis()))
+            store.accountStore.record(SyncRun(accountId, started, true, null, r.added, r.updated, r.removed, (Clock.System.now() - started).inWholeMilliseconds))
         }
         return Outcome(cals.size, pushed, added, updated, removed)
     }
@@ -136,7 +136,7 @@ class DeviceMirror(private val context: Context, private val store: CalendarStor
     }
 
     /** Writes edits made here to the provider: everything in the journal since the last run that the mirror itself did not do. */
-    private fun push(zone: ZoneId): Int {
+    private fun push(zone: TimeZone): Int {
         val since = store.meta(WATERMARK)?.toLongOrNull() ?: store.lastJournalId().also { store.setMeta(WATERMARK, it.toString()) }
         val all = store.journalSince(since)
         if (all.isEmpty()) return 0

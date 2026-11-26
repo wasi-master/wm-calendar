@@ -10,14 +10,16 @@ import com.wasimaster.wmcalendar.ui.countdowns.CountdownSaver
 import com.wasimaster.wmcalendar.ui.habits.HabitSaver
 import com.wasimaster.wmcalendar.ui.tasks.TaskTarget
 import com.wasimaster.wmcalendar.ui.tasks.TaskTargetSaver
+import com.wasimaster.wmsuite.time.atStartOfDay
+import com.wasimaster.wmsuite.time.of
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
 
 /**
  * Third bug hunt: dialogs and sheets that lost what was typed on a rotation now keep it in saved

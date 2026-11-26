@@ -25,3 +25,8 @@
     public static void checkFieldIsNotNull(java.lang.Object, java.lang.String);
     public static void checkFieldIsNotNull(java.lang.Object, java.lang.String, java.lang.String);
 }
+
+# Ktor comes in with the shared sync and AI modules (the phone itself talks through OkHttp). Its
+# debugger check reads java.lang.management, which Android does not have.
+-dontwarn java.lang.management.ManagementFactory
+-dontwarn java.lang.management.RuntimeMXBean

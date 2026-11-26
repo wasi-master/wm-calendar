@@ -35,11 +35,15 @@ import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.reminders.Reminders
 import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.ui.kit.Accent
+import com.wasimaster.wmsuite.time.atTime
+import com.wasimaster.wmsuite.time.atZone
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.toEpochMilli
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
-import java.time.LocalDate
-import java.time.ZoneId
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
 import androidx.glance.color.ColorProvider as DayNight
 
 /** What widgets draw with: the theme's colours for day and night, and the chosen backdrop. */
@@ -118,8 +122,8 @@ object WidgetKit {
     /** Occurrences from [from] for [days] days, past ones of today left out. */
     fun upcoming(context: Context, from: LocalDate, days: Int): List<Instance> {
         val store = Wiring.store(context)
-        val zone = ZoneId.systemDefault()
-        val now = java.time.Instant.now()
+        val zone = TimeZone.currentSystemDefault()
+        val now = kotlin.time.Clock.System.now()
         return store.queryInstances(DayRange(from, from.plusDays(days.coerceAtLeast(1).toLong() - 1)), zone).filter { it.end > now || it.allDay && it.endDay >= from }
     }
 
@@ -128,7 +132,7 @@ object WidgetKit {
     /** Opens the app on [day]. */
     fun openDay(context: Context, day: LocalDate): Action = actionStartActivity(
         activity(context).setAction(Intent.ACTION_VIEW)
-            .setData(Uri.parse("content://${CalendarContract.AUTHORITY}/time/${day.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()}")),
+            .setData(Uri.parse("content://${CalendarContract.AUTHORITY}/time/${day.atTime(12, 0).atZone(TimeZone.currentSystemDefault()).toInstant().toEpochMilli()}")),
     )
 
     /** Opens one occurrence. */

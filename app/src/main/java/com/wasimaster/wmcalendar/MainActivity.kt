@@ -10,12 +10,14 @@ import com.wasimaster.wmcalendar.platform.device.DeviceMirror
 import com.wasimaster.wmcalendar.reminders.Reminders
 import com.wasimaster.wmcalendar.sync.Prefill
 import com.wasimaster.wmcalendar.ui.AppRoot
-import java.time.LocalDateTime
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.toKotlinLocalDate
+import kotlinx.datetime.toKotlinLocalDateTime
 
 class MainActivity : ComponentActivity() {
     /** What another app sent with ACTION_INSERT, in CalendarContract's extras. */
     private fun prefill(i: Intent): Prefill {
-        fun time(key: String) = i.getLongExtra(key, -1L).takeIf { it > 0 }?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime() }
+        fun time(key: String) = i.getLongExtra(key, -1L).takeIf { it > 0 }?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime().toKotlinLocalDateTime() }
         return Prefill(
             title = i.getStringExtra(CalendarContract.Events.TITLE) ?: i.getStringExtra(Intent.EXTRA_SUBJECT) ?: "",
             location = i.getStringExtra(CalendarContract.Events.EVENT_LOCATION) ?: "",
@@ -69,7 +71,7 @@ class MainActivity : ComponentActivity() {
     private fun take(intent: Intent?) {
         when (intent?.action) {
             "com.wasimaster.wmcalendar.TODAY" -> {
-                Wiring.pendingDate.value = java.time.LocalDate.now(); return
+                Wiring.pendingDate.value = java.time.LocalDate.now().toKotlinLocalDate(); return
             }
             "com.wasimaster.wmcalendar.OPEN" -> {
                 // Only the app's own screens: a widget names one of these.
@@ -102,7 +104,7 @@ class MainActivity : ComponentActivity() {
                     val segs = data.pathSegments
                     when {
                         segs.firstOrNull() == "time" -> segs.getOrNull(1)?.toLongOrNull()?.let {
-                            Wiring.pendingDate.value = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                            Wiring.pendingDate.value = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toKotlinLocalDate()
                         }
                         segs.firstOrNull() == "events" -> segs.getOrNull(1)?.toLongOrNull()?.let { openProviderEvent(it, edit = false) }
                     }

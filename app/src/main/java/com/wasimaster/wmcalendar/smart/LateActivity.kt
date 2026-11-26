@@ -14,11 +14,15 @@ import com.wasimaster.wmcalendar.engine.Invites
 import com.wasimaster.wmcalendar.engine.Ripple
 import com.wasimaster.wmcalendar.reminders.Reminders
 import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmsuite.time.atZone
+import com.wasimaster.wmsuite.time.ofEpochMilli
+import com.wasimaster.wmsuite.time.ofMinutes
+import com.wasimaster.wmsuite.time.toLocalDate
 import kotlinx.coroutines.runBlocking
-import java.time.Duration
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneId
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlin.time.Duration
+import kotlin.time.Instant
 
 /**
  * "Running late", from a reminder: the event and the person's own back-to-back events after it
@@ -69,7 +73,7 @@ class LateActivity : Activity() {
     private fun shift(masterId: Long, occurrence: LocalDateTime, minutes: Int): Pair<String?, Intent?>? {
         val store = Wiring.store(this)
         val p = Wiring.prefs(this)
-        val zone = ZoneId.systemDefault()
+        val zone = TimeZone.currentSystemDefault()
         // The occurrence time is the series' own wall time: one moved to another day, or kept in
         // another zone, is on a different day here. Its start says which; the occurrence's own
         // date is the fallback, for a reminder posted before the start was passed along.

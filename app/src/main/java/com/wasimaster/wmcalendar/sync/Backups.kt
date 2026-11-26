@@ -11,6 +11,8 @@ import com.wasimaster.wmcalendar.engine.ics.IcsCodec
 import com.wasimaster.wmcalendar.engine.ics.ImportMode
 import com.wasimaster.wmkeyboard.core.settings.sink.SafFolderSink
 import com.wasimaster.wmsuite.sinks.BackupPipeline
+import com.wasimaster.wmsuite.time.now
+import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -37,7 +39,7 @@ data class BackupContents(
     val calendars: List<Pair<BackupCalendar, IcsCalendar>>,
     val subscriptions: List<BackupCalendar>,
     val settings: String?,
-    val habits: List<Pair<com.wasimaster.wmcalendar.engine.Habit, Map<java.time.LocalDate, Int>>> = emptyList(),
+    val habits: List<Pair<com.wasimaster.wmcalendar.engine.Habit, Map<kotlinx.datetime.LocalDate, Int>>> = emptyList(),
     val countdowns: List<com.wasimaster.wmcalendar.engine.Countdown> = emptyList(),
 ) {
     val events: Int get() = calendars.sumOf { it.second.series.size }
@@ -180,7 +182,7 @@ object Backups {
      * Reads a backup; null when [bytes] is not one. Throws [TooNewException] for a backup from a
      * newer app: read as this version reads its own, it would be restored wrongly or in part.
      */
-    fun read(bytes: ByteArray, zone: ZoneId = ZoneId.systemDefault()): BackupContents? {
+    fun read(bytes: ByteArray, zone: TimeZone = TimeZone.currentSystemDefault()): BackupContents? {
         val files = runCatching { unzip(bytes) }.getOrNull() ?: return null
         val manifest = runCatching { Json.parseToJsonElement(String(files["manifest.json"] ?: return null)).jsonObject }.getOrNull() ?: return null
         if ((manifest["format"] as? JsonPrimitive)?.contentOrNull != "wmcalendar-backup") return null
@@ -189,7 +191,7 @@ object Backups {
         return runCatching { contents(files, manifest, zone) }.getOrNull()
     }
 
-    private fun contents(files: Map<String, ByteArray>, manifest: JsonObject, zone: ZoneId): BackupContents {
+    private fun contents(files: Map<String, ByteArray>, manifest: JsonObject, zone: TimeZone): BackupContents {
         fun cal(o: JsonObject) = BackupCalendar(
             (o["name"] as? JsonPrimitive)?.contentOrNull ?: "", (o["color"] as? JsonPrimitive)?.intOrNull ?: 0xFF1E5BC6.toInt(), (o["url"] as? JsonPrimitive)?.contentOrNull,
             tasks = (o["type"] as? JsonPrimitive)?.contentOrNull == "TASKS",
@@ -203,9 +205,9 @@ object Backups {
                     val h = com.wasimaster.wmcalendar.engine.Habit(
                         name = str(o, "name") ?: return@mapNotNull null, icon = str(o, "icon"), color = str(o, "color")?.toIntOrNull() ?: 0xFF1E5BC6.toInt(),
                         schedule = com.wasimaster.wmcalendar.engine.HabitSchedule.decode(str(o, "schedule") ?: "daily"), target = str(o, "target")?.toIntOrNull() ?: 1,
-                        archived = bool(o, "archived", false), created = str(o, "created")?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } ?: java.time.LocalDate.now(),
+                        archived = bool(o, "archived", false), created = str(o, "created")?.let { runCatching { kotlinx.datetime.LocalDate.parse(it) }.getOrNull() } ?: kotlinx.datetime.LocalDate.now(),
                     )
-                    val log = (o["log"] as? JsonObject)?.entries?.mapNotNull { (d, v) -> runCatching { java.time.LocalDate.parse(d) to (v as JsonPrimitive).content.toInt() }.getOrNull() }?.toMap().orEmpty()
+                    val log = (o["log"] as? JsonObject)?.entries?.mapNotNull { (d, v) -> runCatching { kotlinx.datetime.LocalDate.parse(d) to (v as JsonPrimitive).content.toInt() }.getOrNull() }?.toMap().orEmpty()
                     h to log
                 }
             }.getOrNull()
@@ -215,7 +217,7 @@ object Backups {
                 Json.parseToJsonElement(String(b)).jsonArray.mapNotNull { el ->
                     val o = el.jsonObject
                     com.wasimaster.wmcalendar.engine.Countdown(
-                        title = str(o, "title") ?: return@mapNotNull null, target = str(o, "target")?.let { runCatching { java.time.LocalDateTime.parse(it) }.getOrNull() } ?: return@mapNotNull null,
+                        title = str(o, "title") ?: return@mapNotNull null, target = str(o, "target")?.let { runCatching { kotlinx.datetime.LocalDateTime.parse(it) }.getOrNull() } ?: return@mapNotNull null,
                         allDay = bool(o, "allDay", true), color = str(o, "color")?.toIntOrNull() ?: 0xFF1E5BC6.toInt(), icon = str(o, "icon"), yearly = bool(o, "yearly", false),
                         itemUid = str(o, "item"), showOnWidget = bool(o, "widget", true),
                     )
@@ -262,7 +264,7 @@ object Backups {
             for (sub in b.subscriptions) {
                 val url = sub.url ?: continue
                 if (store.collections.value.any { it.key == IcsSubscriptions.key(url) }) continue
-                runCatching { IcsSubscriptions.add(store, IcsSubscriptions.probe(OkHttp(), url, ZoneId.systemDefault()), sub.name, sub.color, IcsSubscriptions.DEFAULT_REFRESH, remind = false) }
+                runCatching { IcsSubscriptions.add(store, IcsSubscriptions.probe(OkHttp(), url, TimeZone.currentSystemDefault()), sub.name, sub.color, IcsSubscriptions.DEFAULT_REFRESH, remind = false) }
             }
         }
         // A habit or countdown already here by the same name stays as it is.

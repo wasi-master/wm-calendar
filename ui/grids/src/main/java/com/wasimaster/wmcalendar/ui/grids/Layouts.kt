@@ -1,11 +1,16 @@
 package com.wasimaster.wmcalendar.ui.grids
 
 import com.wasimaster.wmcalendar.engine.Instance
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.temporal.ChronoUnit
-import java.time.temporal.TemporalAdjusters
+import com.wasimaster.wmsuite.time.atStartOfDay
+import com.wasimaster.wmsuite.time.isAfter
+import com.wasimaster.wmsuite.time.isBefore
+import com.wasimaster.wmsuite.time.minutesBetween
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.previousOrSame
+import com.wasimaster.wmsuite.time.toEpochDay
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 
 /** How events that overlap in time share a day's column. */
 enum class OverlapLayout {
@@ -49,8 +54,8 @@ object TimelineLayout {
             .map { i ->
                 val s = maxOf(i.startLocal, start)
                 val e = minOf(maxOf(i.endLocal, i.startLocal), end)
-                val sm = ChronoUnit.MINUTES.between(start, s).toInt()
-                val em = ChronoUnit.MINUTES.between(start, e).toInt()
+                val sm = start.minutesBetween(s).toInt()
+                val em = start.minutesBetween(e).toInt()
                 Triple(i, sm, em)
             }
     }
@@ -203,5 +208,5 @@ object WeekSpanLayout {
     }
 
     /** The first day of the week holding [date], weeks starting on [firstDay]. */
-    fun weekStart(date: LocalDate, firstDay: DayOfWeek): LocalDate = date.with(TemporalAdjusters.previousOrSame(firstDay))
+    fun weekStart(date: LocalDate, firstDay: DayOfWeek): LocalDate = date.previousOrSame(firstDay)
 }

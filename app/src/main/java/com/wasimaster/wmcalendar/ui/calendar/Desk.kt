@@ -62,7 +62,7 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Keyboard
 import com.wasimaster.wmsuite.settings.SettingsGroup
 import com.wasimaster.wmsuite.settings.WmRow
 import com.wasimaster.wmsuite.settings.WmScreen
-import java.time.LocalDateTime
+import kotlinx.datetime.LocalDateTime
 
 /** A key with the modifiers held, as the person pressed it. Ctrl and Cmd count as one. */
 data class Combo(val code: Int, val ctrl: Boolean = false, val shift: Boolean = false, val alt: Boolean = false) {

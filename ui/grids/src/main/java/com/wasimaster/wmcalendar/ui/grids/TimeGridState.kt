@@ -10,11 +10,13 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import com.wasimaster.wmcalendar.engine.DayRange
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.temporal.TemporalAdjusters
+import com.wasimaster.wmsuite.time.ofEpochDay
+import com.wasimaster.wmsuite.time.previousOrSame
+import com.wasimaster.wmsuite.time.toEpochDay
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -69,7 +71,7 @@ class TimeGridState private constructor(at: Float, days: Float, hourHeightDp: Fl
             DaySnap.PAGE, DaySnap.WEEK -> {
                 if (snap == DaySnap.WEEK || n == 7) {
                     // Whole weeks starting on the week's first day.
-                    val start = LocalDate.ofEpochDay(from.roundToInt().toLong()).with(TemporalAdjusters.previousOrSame(firstDay)).toEpochDay().toFloat()
+                    val start = LocalDate.ofEpochDay(from.roundToInt().toLong()).previousOrSame(firstDay).toEpochDay().toFloat()
                     val pages = ((projected - start) / 7f).roundToInt().coerceIn(-1, 1)
                     start + pages * 7f
                 } else {
@@ -87,7 +89,7 @@ class TimeGridState private constructor(at: Float, days: Float, hourHeightDp: Fl
 
     fun target(date: LocalDate): Float {
         val n = daysVisible.targetValue.roundToInt()
-        val d = if (n == 7 || snap == DaySnap.WEEK) date.with(TemporalAdjusters.previousOrSame(firstDay)) else date
+        val d = if (n == 7 || snap == DaySnap.WEEK) date.previousOrSame(firstDay) else date
         return d.toEpochDay().toFloat()
     }
 
@@ -95,7 +97,7 @@ class TimeGridState private constructor(at: Float, days: Float, hourHeightDp: Fl
 
     /** Morphs to showing [days] days, keeping [anchor] on screen. */
     suspend fun morphTo(days: Int, anchor: LocalDate, spec: AnimationSpec<Float>) {
-        val start = if (days == 7) anchor.with(TemporalAdjusters.previousOrSame(firstDay)) else anchor
+        val start = if (days == 7) anchor.previousOrSame(firstDay) else anchor
         coroutineScope {
             launch { daysVisible.animateTo(days.toFloat(), spec) }
             launch { position.animateTo(start.toEpochDay().toFloat(), spec) }

@@ -20,6 +20,8 @@ import com.wasimaster.wmcalendar.weather.Place
 import com.wasimaster.wmcalendar.weather.Weather
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toKotlinLocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -31,11 +33,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.time.Instant
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+import kotlin.time.toJavaInstant
 
 /**
  * Where events are, worked out ahead of their reminders: the places written in the next two
@@ -93,10 +95,10 @@ object Ahead {
         else ExistingWorkPolicy.KEEP
 
     /** The next two days' timed events that have a place. */
-    fun upcoming(context: Context, zone: ZoneId = ZoneId.systemDefault()): List<Instance> {
+    fun upcoming(context: Context, zone: TimeZone = TimeZone.currentSystemDefault()): List<Instance> {
         val today = LocalDateTime.now().toLocalDate()
-        return Wiring.store(context).queryInstances(DayRange(today, today.plusDays(2)), zone)
-            .filter { !it.allDay && !it.isTask && it.location.isNotBlank() && it.end.isAfter(java.time.Instant.now()) }
+        return Wiring.store(context).queryInstances(DayRange(today.toKotlinLocalDate(), today.plusDays(2).toKotlinLocalDate()), zone)
+            .filter { !it.allDay && !it.isTask && it.location.isNotBlank() && it.end > kotlin.time.Clock.System.now() }
     }
 
     suspend fun run(context: Context) = withContext(Dispatchers.IO) {
@@ -123,7 +125,7 @@ object Ahead {
                 val at = point(context, i.location) ?: fallback ?: continue
                 val text = fetched.getOrPut(at) { fetch(at) }
                 // A forecast that could not be fetched now keeps the one fetched before.
-                (text?.let { hourAt(it, i.start) } ?: kept[lineKey(i)] as? String)?.let { w.putString(lineKey(i), it) }
+                (text?.let { hourAt(it, i.start.toJavaInstant()) } ?: kept[lineKey(i)] as? String)?.let { w.putString(lineKey(i), it) }
             }
             w.apply()
         }

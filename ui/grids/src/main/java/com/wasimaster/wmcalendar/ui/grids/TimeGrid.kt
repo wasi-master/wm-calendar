@@ -64,11 +64,23 @@ import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
 import com.wasimaster.wmcalendar.ui.kit.LocalMotion
 import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
+import com.wasimaster.wmsuite.time.atStartOfDay
+import com.wasimaster.wmsuite.time.atZone
+import com.wasimaster.wmsuite.time.daysBetween
+import com.wasimaster.wmsuite.time.minusDays
+import com.wasimaster.wmsuite.time.minutesBetween
+import com.wasimaster.wmsuite.time.ofEpochDay
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.plusHours
+import com.wasimaster.wmsuite.time.plusMinutes
+import com.wasimaster.wmsuite.time.toEpochDay
+import com.wasimaster.wmsuite.time.value
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaDayOfWeek
 import java.time.format.TextStyle as JTextStyle
 import java.util.Locale
 import kotlin.math.abs
@@ -91,7 +103,7 @@ data class GridDrag(
 
 /** The second zone shown in the gutter, with its label. */
 @Immutable
-data class SecondZone(val label: String, val zone: java.time.ZoneId, val home: java.time.ZoneId)
+data class SecondZone(val label: String, val zone: TimeZone, val home: TimeZone)
 
 /**
  * Day, N-day and week views: one drawn plane of days and hours. Scroll and swipe with one
@@ -294,7 +306,7 @@ fun TimeGrid(
             }
         }
         val mouseSlot by rememberUpdatedState { p: Offset ->
-            if (p.y < bodyTop) null else geo.dayAt(p.x)?.atTime(LocalTime.MIN)?.plusMinutes(TimelineLayout.snap(geo.minuteAt(p.y), style.snapMinutes).toLong())
+            if (p.y < bodyTop) null else geo.dayAt(p.x)?.atStartOfDay()?.plusMinutes(TimelineLayout.snap(geo.minuteAt(p.y), style.snapMinutes).toLong())
         }
 
         // Edge auto-scroll while something is being carried.
@@ -428,7 +440,7 @@ fun TimeGrid(
                                         // Never 24:00, which is the next day.
                                         val m = TimelineLayout.snap(geo.minuteAt(p.y), st.snapMinutes).coerceIn(0, 24 * 60 - st.snapMinutes)
                                         if (lv.tapEmptyCreates && !locked) cbCreate(d, m, m + lv.defaultLength, false)
-                                        else cbSlot(d.atTime(LocalTime.MIN).plusMinutes(m.toLong()))
+                                        else cbSlot(d.atStartOfDay().plusMinutes(m.toLong()))
                                     }
                                 }
                             }
@@ -458,15 +470,15 @@ fun TimeGrid(
                                     } else {
                                         // A piece of an event that runs over midnight carries the whole event, from its real start.
                                         val dayStart = d.atStartOfDay()
-                                        val s0 = if (hit.continuesBefore) java.time.temporal.ChronoUnit.MINUTES.between(dayStart, hit.instance.startLocal).toInt() else hit.startMin
-                                        val e0 = if (hit.continuesBefore || hit.continuesAfter) maxOf(s0, java.time.temporal.ChronoUnit.MINUTES.between(dayStart, hit.instance.endLocal).toInt()) else hit.endMin
+                                        val s0 = if (hit.continuesBefore) dayStart.minutesBetween(hit.instance.startLocal).toInt() else hit.startMin
+                                        val e0 = if (hit.continuesBefore || hit.continuesAfter) maxOf(s0, dayStart.minutesBetween(hit.instance.endLocal).toInt()) else hit.endMin
                                         grabOffsetMin = m - s0
                                         GridDrag(GridDrag.Kind.MOVE, hit.instance, d, s0, e0)
                                     }
                                     haptics.lift()
                                 }
                                 bar != null && !bar.readOnly -> {
-                                    grabDays = java.time.temporal.ChronoUnit.DAYS.between(bar.startDay, d).coerceAtLeast(0)
+                                    grabDays = bar.startDay.daysBetween(d).coerceAtLeast(0)
                                     drag = GridDrag(GridDrag.Kind.MOVE, bar, d, 0, 0, allDay = true)
                                     haptics.lift()
                                 }
@@ -1008,11 +1020,11 @@ private fun DrawScope.drawHeader(
     pulse: Float = 0f,
 ) {
     val isToday = d == today
-    val dayName = d.dayOfWeek.getDisplayName(if (colW < 44.dp.toPx()) JTextStyle.NARROW else JTextStyle.SHORT, Locale.getDefault())
+    val dayName = d.dayOfWeek.toJavaDayOfWeek().getDisplayName(if (colW < 44.dp.toPx()) JTextStyle.NARROW else JTextStyle.SHORT, Locale.getDefault())
     val t = measurer.measure(dayName, small.copy(color = if (isToday) cal.today else onVariant, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium))
     drawText(t, topLeft = Offset(x + (colW - t.size.width) / 2f, 5.dp.toPx()))
     val numStyle = big.copy(fontSize = (if (colW < 44.dp.toPx()) 17 else 21).sp, color = if (isToday) cal.onToday else onSurface, fontWeight = if (isToday) FontWeight.Bold else FontWeight.SemiBold)
-    val n = measurer.measure(d.dayOfMonth.toString(), numStyle)
+    val n = measurer.measure(d.day.toString(), numStyle)
     val cy = 5.dp.toPx() + t.size.height + 2.dp.toPx() + n.size.height / 2f
     if (isToday) {
         val rad = maxOf(n.size.width, n.size.height) / 2f + 4.dp.toPx()

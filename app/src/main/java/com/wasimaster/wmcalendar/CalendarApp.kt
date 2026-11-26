@@ -29,7 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import java.time.LocalDateTime
+import kotlinx.datetime.LocalDateTime
 
 /** The process: one store, one settings store, made on first use. No DI, as in the other WM apps. */
 class CalendarApp : Application() {
@@ -152,7 +152,7 @@ object Wiring {
     val pendingRoute = MutableStateFlow<String?>(null)
 
     /** A day another app asked to show. */
-    val pendingDate = MutableStateFlow<java.time.LocalDate?>(null)
+    val pendingDate = MutableStateFlow<kotlinx.datetime.LocalDate?>(null)
 
     @Volatile private var engine: SyncEngine? = null
     @Volatile private var mirror: DeviceMirror? = null

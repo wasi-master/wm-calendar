@@ -16,6 +16,13 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.wasimaster.wmcalendar.MainActivity
 import com.wasimaster.wmcalendar.R
+import com.wasimaster.wmsuite.time.atStartOfDay
+import com.wasimaster.wmsuite.time.between
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.plusSeconds
+import com.wasimaster.wmsuite.time.toEpochMilli
+import com.wasimaster.wmsuite.time.toMinutes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,11 +30,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.time.Duration
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaDayOfWeek
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Instant
 
 /** Keeps widgets current: at every change, every quarter hour, at midnight and when the clock moves. */
 object WidgetClock {
@@ -46,7 +54,7 @@ object WidgetClock {
 
     /** One alarm just after midnight, so "today" on every widget turns over with the day. */
     fun armMidnight(context: Context) {
-        val at = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().plusSeconds(5).toEpochMilli()
+        val at = LocalDate.now().plusDays(1).atStartOfDay(TimeZone.currentSystemDefault()).toInstant().plusSeconds(5).toEpochMilli()
         val pi = PendingIntent.getBroadcast(context, 41, Intent(context, WidgetTicker::class.java).setAction(MIDNIGHT), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC, at, pi)
     }
@@ -158,7 +166,7 @@ class NextEventTile : TileService() {
                 m <= 0 -> getString(R.string.widget_now)
                 m < 60 -> getString(R.string.widget_in_min, m)
                 m < 1440 -> getString(R.string.widget_in_h, m / 60, m % 60)
-                else -> it.startDay.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, locale(this@NextEventTile))
+                else -> it.startDay.dayOfWeek.toJavaDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT, locale(this@NextEventTile))
             }
         } ?: getString(R.string.widget_nothing)
         runCatching { tile.updateTile() }

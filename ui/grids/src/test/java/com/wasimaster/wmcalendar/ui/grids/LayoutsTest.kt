@@ -7,9 +7,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.ZoneOffset
+import com.wasimaster.wmsuite.time.atStartOfDay
+import com.wasimaster.wmsuite.time.atTime
+import com.wasimaster.wmsuite.time.minusDays
+import com.wasimaster.wmsuite.time.of
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.plusHours
+import com.wasimaster.wmsuite.time.plusMinutes
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 import kotlin.random.Random
 
 class LayoutsTest {
@@ -27,8 +36,8 @@ class LayoutsTest {
             location = "",
             color = 0xFF3366CC.toInt(),
             allDay = allDay,
-            start = start.toInstant(ZoneOffset.UTC),
-            end = end.toInstant(ZoneOffset.UTC),
+            start = start.toInstant(TimeZone.UTC),
+            end = end.toInstant(TimeZone.UTC),
             startLocal = start,
             endLocal = end,
             recurring = false,
@@ -138,7 +147,7 @@ class LayoutsTest {
         val e = ev(at(1, 30), at(1, 15))
         val p = TimelineLayout.layout(listOf(e), day, OverlapLayout.SIDE_BY_SIDE).single()
         assertTrue(p.endMin > p.startMin)
-        val week = WeekSpanLayout.weekStart(day, java.time.DayOfWeek.MONDAY)
+        val week = WeekSpanLayout.weekStart(day, DayOfWeek.MONDAY)
         val bars = WeekSpanLayout.layout(listOf(ev(at(23), at(1, d = day.plusDays(1))), ev(day.plusDays(1).atTime(1, 30), day.atTime(23, 0))), week)
         bars.forEach { assertTrue(it.firstCol <= it.lastCol) }
     }
@@ -170,8 +179,8 @@ class LayoutsTest {
     @Test
     fun foldedBarsAreNotShown() {
         // Four one-day events on the first day; three lanes leave two chips and a "+2".
-        val list = List(4) { ev(at(9 + it, d = WeekSpanLayout.weekStart(day, java.time.DayOfWeek.MONDAY)), at(10 + it, d = WeekSpanLayout.weekStart(day, java.time.DayOfWeek.MONDAY))) }
-        val bars = WeekSpanLayout.layout(list, WeekSpanLayout.weekStart(day, java.time.DayOfWeek.MONDAY))
+        val list = List(4) { ev(at(9 + it, d = WeekSpanLayout.weekStart(day, DayOfWeek.MONDAY)), at(10 + it, d = WeekSpanLayout.weekStart(day, DayOfWeek.MONDAY))) }
+        val bars = WeekSpanLayout.layout(list, WeekSpanLayout.weekStart(day, DayOfWeek.MONDAY))
         val shown = shownBars(bars, 3)
         assertEquals(2, shown.size)
         assertTrue(shown.all { it.lane < 2 })
@@ -230,12 +239,12 @@ class LayoutsTest {
     @Test
     fun fuzzWeekSpans() {
         val rnd = Random(7)
-        val week = WeekSpanLayout.weekStart(day, java.time.DayOfWeek.SUNDAY)
+        val week = WeekSpanLayout.weekStart(day, DayOfWeek.SUNDAY)
         repeat(1000) { round ->
             val list = List(rnd.nextInt(1, 30)) {
                 val start = week.atStartOfDay().plusMinutes(rnd.nextLong(-3 * 1440L, 9 * 1440L))
                 if (rnd.nextInt(3) == 0) {
-                    val d = start.toLocalDate()
+                    val d = start.date
                     ev(d.atStartOfDay(), d.plusDays(rnd.nextLong(1, 5)).atStartOfDay(), allDay = true)
                 } else {
                     ev(start, start.plusMinutes(rnd.nextLong(-60, 4 * 1440L)))

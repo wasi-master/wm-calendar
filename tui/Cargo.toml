@@ -1,0 +1,27 @@
+[package]
+name = "wmcal"
+version = "0.1.0"
+edition = "2021"
+description = "WM Calendar in the terminal, over the calendar's core built as a C library"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "wmcal"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.29"
+crossterm = "0.28"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+chrono = "0.4"
+dirs = "5"
+unicode-width = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

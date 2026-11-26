@@ -49,8 +49,12 @@ import com.wasimaster.wmsuite.settings.WmScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Duration
-import java.time.Instant
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.ofMillis
+import com.wasimaster.wmsuite.time.toMillis
+import kotlin.time.Duration
+import kotlin.time.Instant
+import kotlin.time.toJavaInstant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -97,7 +101,7 @@ fun SyncHealthScreen(onBack: () -> Unit, onSubscribe: () -> Unit) {
             return@WmScreen
         }
         val fmt = remember { DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT) }
-        fun at(i: Instant) = i.atZone(ZoneId.systemDefault()).format(fmt)
+        fun at(i: Instant) = i.toJavaInstant().atZone(ZoneId.systemDefault()).format(fmt)
         for (a in subs) {
             val coll = calendars.firstOrNull { it.accountId == a.id }
             val extra by produceState(emptyMap<String, String>(), a, tick) { value = withContext(Dispatchers.IO) { host.store.accountStore.extra(a.id) } }

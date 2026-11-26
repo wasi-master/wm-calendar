@@ -9,6 +9,10 @@ import com.wasimaster.wmcalendar.engine.AlertLevel
 import com.wasimaster.wmcalendar.engine.DueAlarm
 import com.wasimaster.wmcalendar.reminders.ReminderReceiver
 import com.wasimaster.wmcalendar.reminders.Reminders
+import com.wasimaster.wmsuite.time.minusSeconds
+import com.wasimaster.wmsuite.time.plusSeconds
+import com.wasimaster.wmsuite.time.toEpochMilli
+import kotlinx.datetime.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,8 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.time.Instant
-import java.time.LocalDateTime
+import kotlin.time.Instant
 
 /** The full-screen reminder: what reaches it, what it shows over the lock screen, and how it answers. */
 @RunWith(RobolectricTestRunner::class)

@@ -4,24 +4,32 @@ import androidx.compose.runtime.saveable.SaverScope
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.engine.InstanceKey
 import com.wasimaster.wmcalendar.engine.Status
+import com.wasimaster.wmsuite.time.atStartOfDay
+import com.wasimaster.wmsuite.time.atTime
+import com.wasimaster.wmsuite.time.isBefore
+import com.wasimaster.wmsuite.time.isAfter
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.plusMinutes
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.DayOfWeek
-import java.time.Duration
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.ZoneOffset
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** Layouts on the days the clocks change, "+N" in the month, and the grid's saved state. */
 class GridPropertiesTest {
     private var nextId = 1L
 
-    private fun ev(start: LocalDateTime, end: LocalDateTime, allDay: Boolean = false, startI: Instant = start.toInstant(ZoneOffset.UTC), endI: Instant = end.toInstant(ZoneOffset.UTC)): Instance {
+    private fun ev(start: LocalDateTime, end: LocalDateTime, allDay: Boolean = false, startI: Instant = start.toInstant(TimeZone.UTC), endI: Instant = end.toInstant(TimeZone.UTC)): Instance {
         val id = nextId++
         return Instance(
             key = InstanceKey(id, start), itemId = id, masterId = id, collectionId = 1, title = "e$id", location = "",
@@ -30,35 +38,37 @@ class GridPropertiesTest {
         )
     }
 
-    /** Days in 2026 when [zone] moves its clocks: a 23-hour or a 25-hour day (or 23.5 and 24.5 on Lord Howe). */
-    private fun changeDays(zone: ZoneId): List<LocalDate> {
-        var t = zone.rules.nextTransition(Instant.parse("2026-01-01T00:00:00Z"))
+    /**
+     * Days in 2026 when [zone] moves its clocks: a 23-hour or a 25-hour day (or 23.5 and 24.5 on Lord
+     * Howe). Found by asking how long each day is, which needs nothing beyond kotlinx-datetime.
+     */
+    private fun changeDays(zone: TimeZone): List<LocalDate> {
         val out = ArrayList<LocalDate>()
-        while (t != null && t.instant < Instant.parse("2027-01-01T00:00:00Z")) {
-            out += t.dateTimeBefore.toLocalDate()
-            out += t.dateTimeAfter.toLocalDate()
-            t = zone.rules.nextTransition(t.instant)
+        var d = LocalDate(2026, 1, 1)
+        while (d.year == 2026) {
+            val length = d.plusDays(1).atStartOfDayIn(zone) - d.atStartOfDayIn(zone)
+            if (length.inWholeMinutes != 24 * 60L) out += d
+            d = d.plusDays(1)
         }
-        // Only the days that are really short or long: a change at midnight leaves one of the two dates a plain day.
-        return out.distinct().filter { d -> Duration.between(d.atStartOfDay(zone), d.plusDays(1).atStartOfDay(zone)).toMinutes() != 24 * 60L }
+        return out
     }
 
     @Test
     fun layoutsHoldOnDaysTheClocksChange() {
-        val zones = listOf("America/New_York", "Europe/London", "Australia/Lord_Howe", "America/Havana", "America/Santiago", "Asia/Beirut").map(ZoneId::of)
+        val zones = listOf("America/New_York", "Europe/London", "Australia/Lord_Howe", "America/Havana", "America/Santiago", "Asia/Beirut").map { TimeZone.of(it) }
         val rnd = Random(2026_11_25)
         val days = zones.associateWith { changeDays(it) }
         assertTrue(days.values.sumOf { it.size } >= 10)
         for (zone in zones) for (day in days.getValue(zone)) {
-            val dayStart = day.atStartOfDay(zone).toInstant()
+            val dayStart = day.atStartOfDayIn(zone)
             repeat(150) { round ->
                 val list = List(rnd.nextInt(1, 20)) {
                     // Instants around the change, seen on the wall clock, as the engine hands them over.
-                    val s = dayStart.plusSeconds(rnd.nextLong(-6 * 3600L, 30 * 3600L) / 300 * 300)
-                    val e = s.plusSeconds(listOf(0L, 15 * 60L, 3600L, 90 * 60L, 5 * 3600L, 26 * 3600L)[rnd.nextInt(6)])
-                    ev(LocalDateTime.ofInstant(s, zone), LocalDateTime.ofInstant(e, zone), startI = s, endI = e)
+                    val s = dayStart + (rnd.nextLong(-6 * 3600L, 30 * 3600L) / 300 * 300).seconds
+                    val e = s + listOf(0L, 15 * 60L, 3600L, 90 * 60L, 5 * 3600L, 26 * 3600L)[rnd.nextInt(6)].seconds
+                    ev(s.toLocalDateTime(zone), e.toLocalDateTime(zone), startI = s, endI = e)
                 }
-                val ctx = "$zone $day round $round"
+                val ctx = "${zone.id} $day round $round"
                 val pieces = TimelineLayout.pieces(list, day)
                 for (mode in OverlapLayout.entries) {
                     val out = TimelineLayout.layout(list, day, mode, 3)
@@ -95,7 +105,7 @@ class GridPropertiesTest {
     fun monthPlusNNeverSitsOnAChip() {
         // Where a day ends in "+N", its last lane holds no chip: the words and a tap there are the "+N"'s alone.
         val rnd = Random(11)
-        val week = LocalDate.of(2026, 11, 23)
+        val week = LocalDate(2026, 11, 23)
         repeat(1500) { round ->
             val list = List(rnd.nextInt(1, 25)) {
                 val d = week.plusDays(rnd.nextLong(-2, 8))
@@ -118,7 +128,7 @@ class GridPropertiesTest {
 
     @Test
     fun gridStateSurvivesSaving() {
-        val s = TimeGridState(LocalDate.of(2026, 3, 8), 3, 90f, 7f)
+        val s = TimeGridState(LocalDate(2026, 3, 8), 3, 90f, 7f)
         s.hourHeightDp = 133f
         s.scrollY = 456f
         val saved = with(TimeGridState.Saver) { SaverScope { true }.save(s) }!!
@@ -128,6 +138,6 @@ class GridPropertiesTest {
         assertEquals(133f, r.hourHeightDp, 0f)
         assertEquals(456f, r.scrollY, 0f)
         assertEquals(7f, r.scrollToHour, 0f)
-        assertEquals(LocalDate.of(2026, 3, 8), r.leftDay)
+        assertEquals(LocalDate(2026, 3, 8), r.leftDay)
     }
 }

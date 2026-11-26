@@ -36,7 +36,7 @@ import com.wasimaster.wmcalendar.engine.EditScope
 import com.wasimaster.wmcalendar.engine.Item
 import com.wasimaster.wmcalendar.ui.LocalHost
 import com.wasimaster.wmcalendar.ui.kit.LocalMotion
-import java.time.LocalDateTime
+import kotlinx.datetime.LocalDateTime
 
 /**
  * This one, this and following, or all: each option says how many occurrences it touches and

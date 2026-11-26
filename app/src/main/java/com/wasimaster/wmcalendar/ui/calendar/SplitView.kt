@@ -60,8 +60,10 @@ import com.wasimaster.wmcalendar.ui.grids.monthWeeks
 import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
 import com.wasimaster.wmcalendar.ui.kit.LocalMotion
 import com.wasimaster.wmcalendar.ui.kit.rememberHaptics
-import java.time.LocalDate
-import java.time.YearMonth
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.YearMonth
+import kotlinx.datetime.toJavaMonth
 
 private const val PAGES = 12 * 400
 private const val CENTER = 12 * 200
@@ -85,8 +87,8 @@ fun SplitView(
     val motion = LocalMotion.current
     val haptics = rememberHaptics()
     // Saved alongside the pager's page, which is saved: back from another screen, the page must mean the same month.
-    val base = rememberSaveable { YearMonth.from(selected) }
-    val pager = rememberPagerState(initialPage = CENTER + monthsBetween(base, YearMonth.from(selected))) { PAGES }
+    val base = rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<YearMonth, String>({ it.toString() }, { YearMonth.parse(it) })) { yearMonthFrom(selected) }
+    val pager = rememberPagerState(initialPage = CENTER + monthsBetween(base, yearMonthFrom(selected))) { PAGES }
     fun monthAt(page: Int) = base.plusMonths((page - CENTER).toLong())
     val pick by rememberUpdatedState(onSelect)
     val chosen by rememberUpdatedState(selected)
@@ -96,15 +98,15 @@ fun SplitView(
         snapshotFlow { pager.settledPage }.collect { page ->
             val m = monthAt(page)
             onMonth(m)
-            if (YearMonth.from(chosen) != m) {
+            if (yearMonthFrom(chosen) != m) {
                 haptics.page()
-                pick(if (YearMonth.from(host.today) == m) host.today else m.atDay(1))
+                pick(if (yearMonthFrom(host.today) == m) host.today else m.atDay(1))
             }
         }
     }
     // Today, a jump, or a tap on a day of the next month: bring its month into view.
     LaunchedEffect(selected) {
-        val target = CENTER + monthsBetween(base, YearMonth.from(selected))
+        val target = CENTER + monthsBetween(base, yearMonthFrom(selected))
         if (target == pager.currentPage) return@LaunchedEffect
         if (kotlin.math.abs(target - pager.currentPage) <= 2) pager.animateScrollToPage(target, animationSpec = motion.glide()) else pager.scrollToPage(target)
     }
@@ -115,7 +117,7 @@ fun SplitView(
     Column(Modifier.fillMaxSize()) {
         WeekdayHeader(
             style.firstDay, style.weekend, gutter = false,
-            highlight = if (monthAt(pager.currentPage) == YearMonth.from(host.today)) host.today.dayOfWeek else null,
+            highlight = if (monthAt(pager.currentPage) == yearMonthFrom(host.today)) host.today.dayOfWeek else null,
         )
         HorizontalPager(pager, Modifier.fillMaxWidth().height(ROW_HEIGHT * 6), beyondViewportPageCount = 1) { index ->
             val month = monthAt(index)
@@ -179,7 +181,7 @@ internal fun MiniMonth(
             weeks.forEachIndexed { r, ws ->
                 for (c in 0 until 7) {
                     val d = ws.plusDays(c.toLong())
-                    val inMonth = YearMonth.from(d) == month
+                    val inMonth = yearMonthFrom(d) == month
                     if (!inMonth && !others) continue
                     val cx = c * cw + cw / 2f
                     val cy = r * rh + rh * 0.42f
@@ -192,7 +194,7 @@ internal fun MiniMonth(
                         !inMonth -> cal.otherMonthText
                         else -> colors.onSurface
                     }
-                    val t = measurer.measure(d.dayOfMonth.toString(), number.copy(color = color, fontWeight = if (isToday || d == selected) FontWeight.Bold else FontWeight.Normal))
+                    val t = measurer.measure(d.day.toString(), number.copy(color = color, fontWeight = if (isToday || d == selected) FontWeight.Bold else FontWeight.Normal))
                     drawText(t, topLeft = Offset(cx - t.size.width / 2f, cy - t.size.height / 2f))
                     val ds = dots[d].orEmpty()
                     if (ds.isNotEmpty()) {
@@ -272,7 +274,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
     val motion = LocalMotion.current
     val haptics = rememberHaptics()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val base = rememberSaveable { YearMonth.from(current) }
+    val base = rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<YearMonth, String>({ it.toString() }, { YearMonth.parse(it) })) { yearMonthFrom(current) }
     val pager = rememberPagerState(initialPage = CENTER) { PAGES }
     fun monthAt(page: Int) = base.plusMonths((page - CENTER).toLong())
     val describe = rememberDescribe()
@@ -282,7 +284,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
     // Read from the configuration, so a change of language names the months again.
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     Column(Modifier.fillMaxWidth().background(cal.page)) {
-        if (!stripOnly) WeekdayHeader(style.firstDay, style.weekend, gutter = false, narrow = true, highlight = if (monthAt(pager.currentPage) == YearMonth.from(host.today)) host.today.dayOfWeek else null)
+        if (!stripOnly) WeekdayHeader(style.firstDay, style.weekend, gutter = false, narrow = true, highlight = if (monthAt(pager.currentPage) == yearMonthFrom(host.today)) host.today.dayOfWeek else null)
         if (!stripOnly) HorizontalPager(pager, Modifier.fillMaxWidth().height(36.dp * 6), beyondViewportPageCount = 1) { index ->
             val month = monthAt(index)
             val weeks = remember(month, style.firstDay) { monthWeeks(month, style.firstDay, true) }
@@ -292,7 +294,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
         }
         // The months around, the shown one filled; the year where it changes.
         val strip = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = 12 - 2)
-        val shown = if (stripOnly) YearMonth.from(current) else monthAt(pager.currentPage)
+        val shown = if (stripOnly) yearMonthFrom(current) else monthAt(pager.currentPage)
         LaunchedEffect(shown) {
             val i = monthsBetween(base, shown) + 12
             if (i in 0..48) strip.animateScrollToItem((i - 2).coerceAtLeast(0))
@@ -342,7 +344,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
             items(49) { i ->
                 val m = base.plusMonths((i - 12).toLong())
                 val on = m == shown
-                val label = if (m.monthValue == 1 && !on) m.year.toString() else m.month.getDisplayName(java.time.format.TextStyle.SHORT, locale)
+                val label = if (m.monthValue == 1 && !on) m.year.toString() else m.month.toJavaMonth().getDisplayName(java.time.format.TextStyle.SHORT, locale)
                 val ink by androidx.compose.animation.animateColorAsState(if (on) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface, motion.tween(220), label = "month")
                 Box(
                     Modifier.onGloballyPositioned { chips[m] = it }
@@ -354,7 +356,7 @@ fun MonthPicker(current: LocalDate, style: GridStyle, stripOnly: Boolean = false
                             else scope.launch { pager.animateScrollToPage(CENTER + monthsBetween(base, m), animationSpec = motion.glide()) }
                         }
                         // The month shown is marked by its colour only; said too, with the year a short name leaves out.
-                        .semantics { selected = on; contentDescription = m.month.getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, locale) + " " + m.year }
+                        .semantics { selected = on; contentDescription = m.month.toJavaMonth().getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, locale) + " " + m.year }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(label, style = MaterialTheme.typography.labelLarge, color = ink)

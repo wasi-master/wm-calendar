@@ -43,8 +43,9 @@ import com.wasimaster.wmsuite.settings.WmScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDateTime
-import java.time.ZoneId
+import com.wasimaster.wmsuite.time.now
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
 
 /**
  * Where quick add's optional AI comes from: off, the model already set up in WM Keyboard, or
@@ -118,7 +119,7 @@ fun AiScreen(onBack: () -> Unit) {
                         scope.launch {
                             result = withContext(Dispatchers.IO) {
                                 val row = AiSetup.current(context) ?: return@withContext context.getString(R.string.ai_not_ready)
-                                runCatching { AiSetup.parser(row).parse("Lunch with Sam tomorrow at 1", LocalDateTime.now(), ZoneId.systemDefault(), "en") }
+                                runCatching { AiSetup.parser(row).parse("Lunch with Sam tomorrow at 1", LocalDateTime.now(), TimeZone.currentSystemDefault(), "en") }
                                     .fold({ context.getString(R.string.ai_test_ok, it.title, it.start?.toString() ?: "") }, { it.message ?: it.javaClass.simpleName })
                             }
                             testing = false

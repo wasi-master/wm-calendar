@@ -55,6 +55,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.wasimaster.wmsuite.time.toEpochMilli
+import kotlinx.datetime.toJavaLocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -179,7 +181,7 @@ private fun CalendarImport(l: Loaded.Calendar, m: ImportModel) {
                 title = pluralStringResource(R.plurals.import_events, l.cal.series.size, l.cal.series.size),
                 subtitle = listOfNotNull(
                     if (recurring > 0) pluralStringResource(R.plurals.import_repeating, recurring, recurring) else null,
-                    l.cal.series.minOfOrNull { it.master.start.date }?.let { a -> l.cal.series.maxOf { it.master.start.date }.let { b -> a.format(fmt) + " – " + b.format(fmt) } },
+                    l.cal.series.minOfOrNull { it.master.start.date }?.let { a -> l.cal.series.maxOf { it.master.start.date }.let { b -> a.toJavaLocalDate().format(fmt) + " – " + b.toJavaLocalDate().format(fmt) } },
                     if (l.cal.skipped > 0) stringResource(R.string.import_skipped, l.cal.skipped) else null,
                 ).joinToString("\n"),
             )
@@ -219,7 +221,7 @@ private fun CalendarImport(l: Loaded.Calendar, m: ImportModel) {
     SettingsGroup(stringResource(R.string.import_sample)) {
         // By place as well as uid: a file can hold one uid twice, and a key twice would throw.
         for ((n, s) in l.cal.series.sortedBy { it.master.start.local }.take(8).withIndex()) item(key = "$n:${s.uid}") {
-            WmRow(title = s.master.title.ifBlank { stringResource(R.string.untitled) }, subtitle = s.master.start.date.format(fmt) + if (s.master.isRecurring) " · " + stringResource(R.string.repeats) else "")
+            WmRow(title = s.master.title.ifBlank { stringResource(R.string.untitled) }, subtitle = s.master.start.date.toJavaLocalDate().format(fmt) + if (s.master.isRecurring) " · " + stringResource(R.string.repeats) else "")
         }
     }
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
@@ -253,7 +255,7 @@ private fun BackupRestore(l: Loaded.Backup, m: ImportModel) {
     SettingsGroup(stringResource(R.string.restore_title)) {
         item {
             WmRow(
-                title = b.created?.atZone(ZoneId.systemDefault())?.format(fmt)?.let { stringResource(R.string.restore_from, it) } ?: (l.file ?: ""),
+                title = b.created?.let { java.time.Instant.ofEpochMilli(it.toEpochMilli()) }?.atZone(ZoneId.systemDefault())?.format(fmt)?.let { stringResource(R.string.restore_from, it) } ?: (l.file ?: ""),
                 subtitle = pluralStringResource(R.plurals.import_events, b.events, b.events),
             )
         }

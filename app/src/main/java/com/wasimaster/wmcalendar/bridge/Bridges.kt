@@ -24,8 +24,17 @@ import com.wasimaster.wmcalendar.prefs.PrefStore
 import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.sync.SyncWorker
 import com.wasimaster.wmsuite.calendar.RRuleCodec
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.ofHours
+import com.wasimaster.wmsuite.time.ofMinutes
+import com.wasimaster.wmsuite.time.plus
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.toLocalDate
 import com.wasimaster.wmsuite.whenparse.When
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -37,10 +46,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
-import java.time.Duration
-import java.time.LocalDate
-import java.time.LocalDateTime
 import java.util.Locale
+import kotlin.time.Duration
 
 /** Whether [pkg] is signed with this app's key: another WM suite app built by the same person. */
 object SuiteTrust {
@@ -71,7 +78,7 @@ object CalendarWire {
     }
 
     fun instances(store: CalendarStore, from: LocalDate, to: LocalDate): JsonArray {
-        val zone = java.time.ZoneId.systemDefault()
+        val zone = TimeZone.currentSystemDefault()
         // At most a quarter at a time: enough for any picker, cheap enough for a keyboard.
         val last = minOf(to, from.plusDays(92))
         return buildJsonArray { store.queryInstances(DayRange(from, last), zone).forEach { add(instance(it)) } }
@@ -97,7 +104,7 @@ object CalendarWire {
     fun draft(text: String, store: CalendarStore, p: PrefStore): Item {
         val o = json.parseToJsonElement(text) as JsonObject
         fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
-        val zone = java.time.ZoneId.systemDefault()
+        val zone = TimeZone.currentSystemDefault()
         val now = LocalDateTime.now(zone)
         val read = s("text")?.let { When.parseAny(it, now, Locale.getDefault().language) }
         val task = (o["task"] as? JsonPrimitive)?.booleanOrNull == true
@@ -105,10 +112,10 @@ object CalendarWire {
         val cal = (o["calendar"] as? JsonPrimitive)?.longOrNull?.let { id -> writable.firstOrNull { it.id == id } }
             ?: writable.firstOrNull { it.id.toString() == p[S.defaultCalendar] } ?: writable.firstOrNull()
             ?: throw IllegalStateException("no_calendar")
-        val start = s("start")?.let(LocalDateTime::parse) ?: read?.start(now) ?: throw IllegalStateException("no_start")
+        val start = s("start")?.let { LocalDateTime.parse(it) } ?: read?.start(now) ?: throw IllegalStateException("no_start")
         val allDay = (o["allDay"] as? JsonPrimitive)?.booleanOrNull ?: read?.allDay ?: false
         val length = Duration.ofMinutes(p[S.defaultLength].toLong())
-        val end = s("end")?.let(LocalDateTime::parse) ?: read?.end(now, length) ?: start.plus(length)
+        val end = s("end")?.let { LocalDateTime.parse(it) } ?: read?.end(now, length) ?: start.plus(length)
         val reminders = (o["reminders"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull } ?: read?.reminders.orEmpty()
         val st: TimeSpec = if (allDay) TimeSpec.AllDay(start.toLocalDate()) else TimeSpec.Zoned(start, zone)
         val en: TimeSpec = if (allDay) TimeSpec.AllDay(maxOf(end.toLocalDate(), start.toLocalDate().plusDays(1))) else TimeSpec.Zoned(maxOf(end, start), zone)
@@ -136,8 +143,8 @@ internal fun answer(context: Context, method: String, arg: String?, extras: Bund
         "status" -> CalendarWire.ok(buildJsonObject { put("calendars", store.collections.value.size); put("ready", store.collections.value.any { !it.readOnly }) })
         "calendars" -> CalendarWire.ok(CalendarWire.calendars(store, p))
         "instances" -> {
-            val from = extras?.getString("from")?.let(LocalDate::parse) ?: LocalDate.now()
-            val to = extras?.getString("to")?.let(LocalDate::parse) ?: from.plusDays(7)
+            val from = extras?.getString("from")?.let { LocalDate.parse(it) } ?: LocalDate.now()
+            val to = extras?.getString("to")?.let { LocalDate.parse(it) } ?: from.plusDays(7)
             CalendarWire.ok(CalendarWire.instances(store, from, to))
         }
         "parse" -> CalendarWire.ok(CalendarWire.parse(arg ?: extras?.getString("text").orEmpty(), LocalDateTime.now()))
@@ -147,17 +154,17 @@ internal fun answer(context: Context, method: String, arg: String?, extras: Bund
             CalendarWire.ok(buildJsonObject { put("id", id) })
         }
         "busy" -> {
-            val from = extras?.getString("from")?.let(LocalDate::parse) ?: LocalDate.now()
-            val to = extras?.getString("to")?.let(LocalDate::parse) ?: from
+            val from = extras?.getString("from")?.let { LocalDate.parse(it) } ?: LocalDate.now()
+            val to = extras?.getString("to")?.let { LocalDate.parse(it) } ?: from
             CalendarWire.ok(buildJsonArray {
-                store.queryInstances(DayRange(from, minOf(to, from.plusDays(31))), java.time.ZoneId.systemDefault())
+                store.queryInstances(DayRange(from, minOf(to, from.plusDays(31))), TimeZone.currentSystemDefault())
                     .filter { it.busy && !it.allDay && !it.isTask }
                     .forEach { add(buildJsonObject { put("start", it.startLocal.toString()); put("end", it.endLocal.toString()) }) }
             })
         }
         "delete" -> if (!full) CalendarWire.error("not_allowed") else {
             val master = extras?.getLong("master") ?: return CalendarWire.error("no_event")
-            val occ = extras.getString("occurrence")?.let(LocalDateTime::parse) ?: return CalendarWire.error("no_event")
+            val occ = extras.getString("occurrence")?.let { LocalDateTime.parse(it) } ?: return CalendarWire.error("no_event")
             runBlocking { store.delete(master, occ, EditScope.THIS, actor) }
             CalendarWire.ok()
         }
@@ -173,7 +180,7 @@ internal fun answer(context: Context, method: String, arg: String?, extras: Bund
         "task_toggle" -> if (!full) CalendarWire.error("not_allowed") else {
             val id = extras?.getLong("id") ?: return CalendarWire.error("no_task")
             val t = runBlocking { store.item(id) } ?: return CalendarWire.error("no_task")
-            val next = if (t.isDone) com.wasimaster.wmcalendar.engine.Tasks.reopen(t) else com.wasimaster.wmcalendar.engine.Tasks.complete(t, java.time.Instant.now())
+            val next = if (t.isDone) com.wasimaster.wmcalendar.engine.Tasks.reopen(t) else com.wasimaster.wmcalendar.engine.Tasks.complete(t, kotlin.time.Clock.System.now())
             runBlocking { store.put(next, (if (t.isDone) "Reopen “" else "Done: “") + t.title + "”", actor) }
             CalendarWire.ok()
         }

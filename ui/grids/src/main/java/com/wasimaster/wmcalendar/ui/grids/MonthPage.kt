@@ -51,9 +51,18 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
 import com.wasimaster.wmcalendar.engine.Instance
 import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.YearMonth
+import com.wasimaster.wmsuite.time.atDay
+import com.wasimaster.wmsuite.time.atEndOfMonth
+import com.wasimaster.wmsuite.time.plus
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.plusWeeks
+import com.wasimaster.wmsuite.time.toEpochDay
+import com.wasimaster.wmsuite.time.toLocalTime
+import com.wasimaster.wmsuite.time.yearMonthFrom
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.YearMonth
+import kotlinx.datetime.toJavaDayOfWeek
 import java.time.format.TextStyle as JTextStyle
 
 /** The weekday names over a month grid, starting on [firstDay]. */
@@ -69,7 +78,7 @@ fun WeekdayHeader(firstDay: DayOfWeek, weekend: Set<DayOfWeek>, gutter: Boolean,
         for (i in 0 until 7) {
             val d = firstDay.plus(i.toLong())
             Text(
-                d.getDisplayName(if (narrow) JTextStyle.NARROW else JTextStyle.SHORT, locale),
+                d.toJavaDayOfWeek().getDisplayName(if (narrow) JTextStyle.NARROW else JTextStyle.SHORT, locale),
                 Modifier.weight(1f),
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.labelMedium,
@@ -235,7 +244,7 @@ fun MonthPage(
                     val col = g.col(o.x) ?: return null
                     val date = ws[row].plusDays(col.toLong())
                     // A day of another month left blank is not there to tap.
-                    if (!st.showOtherMonthDays && YearMonth.from(date) != monthNow) return null
+                    if (!st.showOtherMonthDays && yearMonthFrom(date) != monthNow) return null
                     val lane = g.lane(row, o.y)
                     // Only a bar that is drawn: a tap on "+N" opens the day, not an event folded into it.
                     val shown = shownBars(bs[row], g.lanes)
@@ -371,7 +380,7 @@ private fun DrawScope.drawWeek(
     for (c in 0 until 7) {
         val d = weekStart.plusDays(c.toLong())
         val x = g.gutter + c * g.cellW
-        val inMonth = YearMonth.from(d) == month
+        val inMonth = yearMonthFrom(d) == month
         if (!inMonth && !style.showOtherMonthDays) continue
         val wash = style.tintWeekends && d.dayOfWeek in style.weekend
         drawRoundRect(
@@ -389,7 +398,7 @@ private fun DrawScope.drawWeek(
     // Day numbers, today's ring, the selection, and the day's marks.
     for (c in 0 until 7) {
         val d = weekStart.plusDays(c.toLong())
-        val inMonth = YearMonth.from(d) == month
+        val inMonth = yearMonthFrom(d) == month
         if (!inMonth && !style.showOtherMonthDays) continue
         val x = g.gutter + c * g.cellW
         val cx = x + g.cellW / 2f
@@ -418,7 +427,7 @@ private fun DrawScope.drawWeek(
             !inMonth -> onSurface.copy(alpha = 0.72f)
             else -> onSurface
         }
-        val t = measurer.measure(d.dayOfMonth.toString(), numberStyle.copy(color = if (d == selected && !isToday) primary else color, fontWeight = if (isToday || d == selected) FontWeight.Bold else FontWeight.SemiBold))
+        val t = measurer.measure(d.day.toString(), numberStyle.copy(color = if (d == selected && !isToday) primary else color, fontWeight = if (isToday || d == selected) FontWeight.Bold else FontWeight.SemiBold))
         drawText(t, topLeft = Offset(cx - t.size.width / 2f, cy - t.size.height / 2f))
         marks(d)?.let { m ->
             m.alt?.takeIf { it.isNotEmpty() }?.let { alt ->
@@ -436,7 +445,7 @@ private fun DrawScope.drawWeek(
     // While a page's events arrive they fade in and rise the last few dp into place: colours and offset only, no layer.
     if (chipsIn <= 0f) return
     // With other months' days left blank, their events are too: the chips are cut to this month's days in the row.
-    val shownCols = (0 until 7).filter { style.showOtherMonthDays || YearMonth.from(weekStart.plusDays(it.toLong())) == month }
+    val shownCols = (0 until 7).filter { style.showOtherMonthDays || yearMonthFrom(weekStart.plusDays(it.toLong())) == month }
     if (shownCols.isEmpty()) return
     clipRect(g.gutter + shownCols.first() * g.cellW, top, g.gutter + (shownCols.last() + 1) * g.cellW, top + g.rowH) {
         drawChips(g, r, bars, today, style, measurer, chipText, surface, onSurface, chipsIn, fast)
@@ -532,7 +541,7 @@ private fun DrawScope.drawChips(
 }
 
 /** A short time, "9:30" or "9:30p" style in 12-hour mode, to save space in a cell. */
-fun shortTime(t: java.time.LocalTime, use24h: Boolean): String = if (use24h) {
+fun shortTime(t: kotlinx.datetime.LocalTime, use24h: Boolean): String = if (use24h) {
     "%d:%02d".format(t.hour, t.minute)
 } else {
     val h = if (t.hour % 12 == 0) 12 else t.hour % 12

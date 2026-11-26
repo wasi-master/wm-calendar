@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>WM Calendar</title>
+<style>
+  :root { --bg: #f7f6f3; --fg: #1b1b1a; --muted: #62615d; font-family: "Google Sans Flex", "Google Sans", Roboto, system-ui, sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121211; --fg: #ecebe7; --muted: #a3a19b; } }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  main { max-width: 420px; margin: 0 auto; padding: 72px 24px; text-align: center; }
+  p { color: var(--muted); line-height: 1.6; font-size: 17px; }
+</style>
+</head>
+<body>
+<main>
+  <img src="icon.svg" width="56" height="56" alt="">
+  <p>Signed in. You can close this window.</p>
+</main>
+<script>
+  // Where Google or Microsoft sends the browser back after sign-in. Hands this page's full address
+  // (with its code and state) to the app, which waits for it in wmcal.oauthAwait, then closes.
+  // Both ways, because a sign-in page's Cross-Origin-Opener-Policy may have cut window.opener.
+  (function () {
+    var message = { type: 'wmcal-oauth', url: location.href };
+    try {
+      if (window.opener && window.opener !== window) window.opener.postMessage(message, location.origin);
+    } catch (e) { /* cut off from the app */ }
+    try {
+      var channel = new BroadcastChannel('wm-calendar-oauth');
+      channel.postMessage(message);
+      channel.close();
+    } catch (e) { /* no BroadcastChannel */ }
+    // Keeps the code out of the window's history.
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* not allowed */ }
+    setTimeout(function () { window.close(); }, 300);
+  })();
+</script>
+</body>
+</html>

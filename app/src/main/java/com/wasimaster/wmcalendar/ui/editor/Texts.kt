@@ -8,9 +8,13 @@ import com.wasimaster.wmcalendar.ui.grids.clock
 import com.wasimaster.wmsuite.calendar.Freq
 import com.wasimaster.wmsuite.calendar.RecurrenceRule
 import com.wasimaster.wmsuite.calendar.Until
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.ZoneId
+import com.wasimaster.wmsuite.time.atZone
+import com.wasimaster.wmsuite.time.toLocalDate
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaDayOfWeek
+import kotlinx.datetime.toJavaLocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
@@ -20,11 +24,11 @@ import java.util.Locale
 sealed interface EditorTarget {
     fun route(): String
 
-    data class Existing(val masterId: Long, val occurrence: java.time.LocalDateTime) : EditorTarget {
+    data class Existing(val masterId: Long, val occurrence: kotlinx.datetime.LocalDateTime) : EditorTarget {
         override fun route() = "editor?master=$masterId&occ=$occurrence"
     }
 
-    data class New(val start: java.time.LocalDateTime?, val end: java.time.LocalDateTime?, val allDay: Boolean, val prefill: Boolean = false) : EditorTarget {
+    data class New(val start: kotlinx.datetime.LocalDateTime?, val end: kotlinx.datetime.LocalDateTime?, val allDay: Boolean, val prefill: Boolean = false) : EditorTarget {
         override fun route() = "editor?" + listOfNotNull(start?.let { "start=$it" }, end?.let { "end=$it" }, "allDay=$allDay", if (prefill) "prefill=true" else null).joinToString("&")
     }
 }
@@ -32,7 +36,7 @@ sealed interface EditorTarget {
 private val dayFormat get() = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.getDefault())
 private val fullFormat get() = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
 
-fun shortDate(d: LocalDate): String = d.format(fullFormat)
+fun shortDate(d: LocalDate): String = d.toJavaLocalDate().format(fullFormat)
 
 /** "Tue 24 Nov, 9 AM – 10 AM", or a range of days for whole-day and multi-day events. */
 fun timeRange(i: Instance, use24: Boolean): String = when {
@@ -69,7 +73,7 @@ private fun ordinalWord(context: Context, n: Int) = when (n) {
     else -> context.getString(R.string.ordinal_last)
 }
 
-private fun dayName(d: DayOfWeek) = d.getDisplayName(TextStyle.FULL, Locale.getDefault())
+private fun dayName(d: DayOfWeek) = d.toJavaDayOfWeek().getDisplayName(TextStyle.FULL, Locale.getDefault())
 
 /** A series' rules in plain words. Rules too unusual to say simply fall back to their text. */
 fun describeRules(context: Context, item: Item): String = item.rules.joinToString("; ") { describe(context, it, item.start.date) }
@@ -86,8 +90,8 @@ fun describe(context: Context, r: RecurrenceRule, start: LocalDate): String {
         }
         r.freq == Freq.MONTHLY && r.byDay.size == 1 && r.byDay[0].ordinal != 0 ->
             context.getString(R.string.repeat_monthly_nth, ordinalWord(context, r.byDay[0].ordinal), dayName(r.byDay[0].day))
-        r.freq == Freq.MONTHLY && r.byDay.isEmpty() -> context.getString(R.string.repeat_monthly_day, r.byMonthDay.firstOrNull() ?: start.dayOfMonth)
-        r.freq == Freq.YEARLY && r.byDay.isEmpty() -> context.getString(R.string.repeat_yearly, start.format(DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault())))
+        r.freq == Freq.MONTHLY && r.byDay.isEmpty() -> context.getString(R.string.repeat_monthly_day, r.byMonthDay.firstOrNull() ?: start.day)
+        r.freq == Freq.YEARLY && r.byDay.isEmpty() -> context.getString(R.string.repeat_yearly, start.toJavaLocalDate().format(DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault())))
         r.freq == Freq.DAILY -> "${context.getString(R.string.repeat_every)} ${r.interval} ${context.getString(R.string.freq_day)}s"
         else -> r.toString()
     }
@@ -96,9 +100,9 @@ fun describe(context: Context, r: RecurrenceRule, start: LocalDate): String {
     } else every
     val end = when (val u = r.until) {
         null -> r.count?.let { context.getString(R.string.repeat_after, it) }
-        is Until.OnDate -> context.getString(R.string.repeat_until, u.date.format(dayFormat))
-        is Until.Floating -> context.getString(R.string.repeat_until, u.dateTime.toLocalDate().format(dayFormat))
-        is Until.AtInstant -> context.getString(R.string.repeat_until, u.instant.atZone(ZoneId.systemDefault()).toLocalDate().format(dayFormat))
+        is Until.OnDate -> context.getString(R.string.repeat_until, u.date.toJavaLocalDate().format(dayFormat))
+        is Until.Floating -> context.getString(R.string.repeat_until, u.dateTime.date.toJavaLocalDate().format(dayFormat))
+        is Until.AtInstant -> context.getString(R.string.repeat_until, u.instant.atZone(TimeZone.currentSystemDefault()).toLocalDate().toJavaLocalDate().format(dayFormat))
     }
     return if (end != null) "$withInterval, ${end.replaceFirstChar { it.lowercase() }}" else withInterval
 }

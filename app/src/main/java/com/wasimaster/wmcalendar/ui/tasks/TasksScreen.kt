@@ -68,8 +68,9 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ExpandLess
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ExpandMore
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Schedule
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ViewAgenda
-import java.time.Duration
-import java.time.Instant
+import com.wasimaster.wmsuite.time.*
+import kotlin.time.Duration
+import kotlin.time.Instant
 
 /**
  * Every task in one place: grouped by when (overdue, today, tomorrow, this week, later, some
@@ -221,11 +222,11 @@ private fun TaskMenu(t: Item, onDone: () -> Unit, open: (String) -> Unit, edit: 
 
 /** The field that adds a task: type, pick when, press enter. */
 @Composable
-private fun QuickAdd(onAdd: (String, java.time.LocalDate?, Int) -> Unit) {
+private fun QuickAdd(onAdd: (String, kotlinx.datetime.LocalDate?, Int) -> Unit) {
     val host = LocalHost.current
     val today = host.today
     var text by rememberSaveable { mutableStateOf("") }
-    var day by remember { mutableStateOf<java.time.LocalDate?>(null) }
+    var day by remember { mutableStateOf<kotlinx.datetime.LocalDate?>(null) }
     var high by remember { mutableStateOf(false) }
     fun add() {
         if (text.isBlank()) return
@@ -250,7 +251,7 @@ private fun QuickAdd(onAdd: (String, java.time.LocalDate?, Int) -> Unit) {
 
 /** To do, doing and done side by side; a card moves on with a tap of its arrow. */
 @Composable
-private fun Board(tasks: List<Item>, color: (Item) -> Color, today: java.time.LocalDate, onOpen: (Item) -> Unit) {
+private fun Board(tasks: List<Item>, color: (Item) -> Color, today: kotlinx.datetime.LocalDate, onOpen: (Item) -> Unit) {
     val host = LocalHost.current
     val context = androidx.compose.ui.platform.LocalResources.current
     val columns = listOf(

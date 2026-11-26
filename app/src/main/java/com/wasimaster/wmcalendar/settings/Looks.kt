@@ -16,7 +16,8 @@ import com.wasimaster.wmcalendar.ui.kit.MotionLevel
 import com.wasimaster.wmkeyboard.core.tools.Weekend
 import com.wasimaster.wmsuite.settings.SettingsDepth
 import com.wasimaster.wmsuite.theme.ThemeMode
-import java.time.DayOfWeek
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.toKotlinDayOfWeek
 import java.time.temporal.WeekFields
 import java.util.Locale
 
@@ -51,7 +52,7 @@ object Looks {
     }
 
     fun firstDay(p: PrefStore): DayOfWeek = when (val v = p[S.firstDay]) {
-        "locale" -> WeekFields.of(Locale.getDefault()).firstDayOfWeek
+        "locale" -> WeekFields.of(Locale.getDefault()).firstDayOfWeek.toKotlinDayOfWeek()
         else -> runCatching { DayOfWeek.valueOf(v) }.getOrDefault(DayOfWeek.MONDAY)
     }
 
@@ -61,7 +62,7 @@ object Looks {
             else -> Weekend.fromId(v)
         }
         // The lifted keyboard type counts Sunday = 0 .. Saturday = 6.
-        return preset.days.map { if (it == 0) DayOfWeek.SUNDAY else DayOfWeek.of(it) }.toSet()
+        return preset.days.map { if (it == 0) DayOfWeek.SUNDAY else DayOfWeek(it) }.toSet()
     }
 
     fun use24h(context: Context, p: PrefStore): Boolean = when (p[S.timeFormat]) {

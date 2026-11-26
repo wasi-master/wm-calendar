@@ -65,8 +65,13 @@ import com.wasimaster.wmsuite.settings.WmScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Duration
-import java.time.Instant
+import com.wasimaster.wmsuite.time.between
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.toDays
+import com.wasimaster.wmsuite.time.toHours
+import com.wasimaster.wmsuite.time.toMinutes
+import kotlin.time.Duration
+import kotlin.time.Instant
 
 /**
  * Calendars: add one (on this phone, by address, or from a file), rename, recolour, export,

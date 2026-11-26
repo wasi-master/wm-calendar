@@ -15,6 +15,7 @@ import com.wasimaster.wmcalendar.BuildConfig
 import com.wasimaster.wmcalendar.Wiring
 import com.wasimaster.wmcalendar.settings.S
 import java.util.concurrent.TimeUnit
+import kotlin.time.toJavaInstant
 
 /** Background work: subscriptions refreshed when due, and the automatic backup. */
 object Jobs {
@@ -46,7 +47,7 @@ object Jobs {
         for (run in runs.filter { !it.ok }) {
             val a = engine.accounts().firstOrNull { it.id == run.accountId } ?: continue
             if (engine.retryAfter(a) == null) continue
-            val wait = java.time.Duration.between(now, engine.nextDue(a)).coerceIn(java.time.Duration.ofSeconds(1), java.time.Duration.ofHours(1))
+            val wait = java.time.Duration.between(now, engine.nextDue(a).toJavaInstant()).coerceIn(java.time.Duration.ofSeconds(1), java.time.Duration.ofHours(1))
             wm.enqueueUniqueWork(
                 "sync-retry:${a.id}", ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<SyncWorker>().setInitialDelay(wait).setConstraints(Constraints.Builder().setRequiredNetworkType(net).build()).build(),

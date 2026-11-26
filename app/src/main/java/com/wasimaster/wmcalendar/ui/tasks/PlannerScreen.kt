@@ -57,8 +57,9 @@ import com.wasimaster.wmcalendar.ui.calendar.longDate
 import com.wasimaster.wmkeyboard.core.icons.symbols.automirrored.outlined.ArrowBack
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ChevronLeft
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ChevronRight
-import java.time.Duration
-import java.time.LocalDateTime
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.toJavaLocalDateTime
+import kotlin.time.Duration
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -74,7 +75,7 @@ fun PlannerScreen(preselect: Long?, onBack: () -> Unit) {
     val p = host.prefs
     val context = LocalContext.current
     val colls by host.store.collections.collectAsState()
-    var day by rememberSaveable { mutableStateOf(host.today) }
+    var day by rememberSaveable(stateSaver = com.wasimaster.wmcalendar.ui.common.LocalDateSaver) { mutableStateOf(host.today) }
     val tasks by remember { host.store.tasksFlow() }.collectAsState(initial = emptyList())
     val range = remember(day) { DayRange.of(day) }
     val events by remember(range, host.zone) { host.store.instances(range, host.zone) }.collectAsState(initial = emptyList())
@@ -155,11 +156,11 @@ private fun Section(text: String) {
 @Composable
 private fun EventLine(i: Instance, fmt: DateTimeFormatter, color: Color) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(i.startLocal.format(fmt), Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall)
+        Text(i.startLocal.toJavaLocalDateTime().format(fmt), Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall)
         Box(Modifier.width(4.dp).height(40.dp).clip(CircleShape).background(color))
         Column(Modifier.padding(start = 12.dp)) {
             Text(i.title.ifBlank { stringResource(R.string.untitled) }, style = MaterialTheme.typography.bodyMedium)
-            Text(i.startLocal.format(fmt) + " – " + i.endLocal.format(fmt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(i.startLocal.toJavaLocalDateTime().format(fmt) + " – " + i.endLocal.toJavaLocalDateTime().format(fmt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -169,14 +170,14 @@ private fun GapLine(g: Planner.Gap, fmt: DateTimeFormatter, active: Boolean, onT
     val mins = g.length.toMinutes()
     val len = if (mins >= 60) "${mins / 60} h" + (if (mins % 60 != 0L) " ${mins % 60} min" else "") else "$mins min"
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(g.start.format(fmt), Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(g.start.toJavaLocalDateTime().format(fmt), Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(
             Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
                 .border(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
                 .clickable(enabled = active, onClick = onTap).padding(12.dp),
         ) {
             Text(
-                stringResource(if (active) R.string.planner_gap_put else R.string.planner_gap, g.start.format(fmt), g.end.format(fmt), len),
+                stringResource(if (active) R.string.planner_gap_put else R.string.planner_gap, g.start.toJavaLocalDateTime().format(fmt), g.end.toJavaLocalDateTime().format(fmt), len),
                 style = MaterialTheme.typography.bodySmall, color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

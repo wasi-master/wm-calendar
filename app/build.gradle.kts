@@ -152,6 +152,8 @@ configurations.configureEach {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        // The core's times are kotlin.time's Instant and Duration, as the shared modules use them.
+        optIn.add("kotlin.time.ExperimentalTime")
     }
 }
 

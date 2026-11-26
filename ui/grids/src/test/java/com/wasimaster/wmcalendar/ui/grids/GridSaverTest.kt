@@ -1,11 +1,11 @@
 package com.wasimaster.wmcalendar.ui.grids
 
 import androidx.compose.runtime.saveable.SaverScope
+import kotlinx.datetime.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
-import java.time.LocalDate
 
 /** The time grid's saved state: given back whole, and a shape another version saved starts afresh. */
 class GridSaverTest {
@@ -13,7 +13,7 @@ class GridSaverTest {
 
     @Test
     fun comesBackWhereItWasLeft() {
-        val s = TimeGridState(LocalDate.of(2026, 11, 23), 7, 72f, 9f).also { it.scrollY = 340f }
+        val s = TimeGridState(LocalDate(2026, 11, 23), 7, 72f, 9f).also { it.scrollY = 340f }
         val saved = with(TimeGridState.Saver) { scope.save(s) }!!
         val back = TimeGridState.Saver.restore(saved)
         assertNotNull(back)

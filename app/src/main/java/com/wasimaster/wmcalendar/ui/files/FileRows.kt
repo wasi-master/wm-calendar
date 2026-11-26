@@ -28,6 +28,7 @@ import com.wasimaster.wmsuite.settings.NavRow
 import com.wasimaster.wmsuite.settings.SettingsGroup
 import com.wasimaster.wmsuite.settings.WmRow
 import kotlinx.coroutines.launch
+import com.wasimaster.wmsuite.time.toEpochMilli
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -93,7 +94,7 @@ fun BackupRows(open: (String) -> Unit) {
             if (at == null) WmRow(title = stringResource(R.string.backup_last), subtitle = stringResource(R.string.backup_never))
             else Check(
                 stringResource(R.string.backup_last),
-                at.atZone(ZoneId.systemDefault()).format(fmt) + "\n" + (if (ok) message.orEmpty() else stringResource(R.string.backup_failed, message.orEmpty())),
+                java.time.Instant.ofEpochMilli(at.toEpochMilli()).atZone(ZoneId.systemDefault()).format(fmt) + "\n" + (if (ok) message.orEmpty() else stringResource(R.string.backup_failed, message.orEmpty())),
                 if (ok) Verdict.OK else Verdict.BAD, null,
             )
         }

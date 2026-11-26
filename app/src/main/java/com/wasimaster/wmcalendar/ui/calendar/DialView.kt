@@ -55,7 +55,9 @@ import com.wasimaster.wmcalendar.ui.kit.LocalMotion
 import com.wasimaster.wmcalendar.ui.kit.LocalCalendarColors
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ChevronLeft
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.ChevronRight
-import java.time.LocalDate
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.toJavaLocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
@@ -73,8 +75,8 @@ private fun arcsOf(list: List<Instance>, day: LocalDate): List<Arc> {
     val timed = list.filter { !it.allDay && it.endLocal > start && it.startLocal < end }.sortedBy { it.startLocal }
     val laneEnds = ArrayList<Float>()
     return timed.map { i ->
-        val a = (java.time.Duration.between(start, maxOf(i.startLocal, start)).toMinutes() / 1440f)
-        val b = (java.time.Duration.between(start, minOf(i.endLocal, end)).toMinutes() / 1440f).coerceAtLeast(a + 1f / 288)
+        val a = (kotlin.time.Duration.between(start, maxOf(i.startLocal, start)).toMinutes() / 1440f)
+        val b = (kotlin.time.Duration.between(start, minOf(i.endLocal, end)).toMinutes() / 1440f).coerceAtLeast(a + 1f / 288)
         val lane = laneEnds.indexOfFirst { it <= a }.let { if (it < 0) { laneEnds += 0f; laneEnds.size - 1 } else it }
         laneEnds[lane] = b
         Arc(i, a, b, lane.coerceAtMost(3))
@@ -166,7 +168,7 @@ fun DialView(day: LocalDate, onDay: (LocalDate) -> Unit, onOpen: (Instance) -> U
                 }
             }
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.displaySmall)
+                Text(day.day.toString(), style = MaterialTheme.typography.displaySmall)
                 Text(pluralStringResource(R.plurals.dial_events, arcs.size, arcs.size), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -177,7 +179,7 @@ fun DialView(day: LocalDate, onDay: (LocalDate) -> Unit, onOpen: (Instance) -> U
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(10.dp).clip(CircleShape).background(Color(i.color)))
-                Text(if (i.allDay) stringResource(R.string.all_day) else i.startLocal.format(fmt), Modifier.padding(start = 10.dp).widthIn(min = 72.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (i.allDay) stringResource(R.string.all_day) else i.startLocal.toJavaLocalDateTime().format(fmt), Modifier.padding(start = 10.dp).widthIn(min = 72.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(com.wasimaster.wmcalendar.ui.grids.chipTitle(i, stringResource(R.string.no_title)), style = MaterialTheme.typography.bodyMedium)
             }
         }

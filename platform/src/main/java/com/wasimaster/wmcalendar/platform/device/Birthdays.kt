@@ -16,6 +16,7 @@ import com.wasimaster.wmcalendar.engine.ics.IcsSeries
 import com.wasimaster.wmsuite.calendar.RRuleCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.toKotlinLocalDate
 import java.time.LocalDate
 import java.time.MonthDay
 
@@ -85,7 +86,7 @@ object Birthdays {
                         collectionId = 0, uid = uid,
                         title = if (type == ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY) labels.birthday(name) else labels.anniversary(name),
                         description = year?.let { labels.born(it) } ?: "",
-                        start = TimeSpec.AllDay(date), end = TimeSpec.AllDay(date.plusDays(1)), rules = listOf(rule),
+                        start = TimeSpec.AllDay(date.toKotlinLocalDate()), end = TimeSpec.AllDay(date.plusDays(1).toKotlinLocalDate()), rules = listOf(rule),
                         busy = false, icon = if (type == ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY) "🎂" else "💍",
                         alarms = coll.defaultAllDayAlarms.map { Alarm(it) },
                     ),

@@ -114,14 +114,16 @@ import com.wasimaster.wmsuite.calendar.RecurrenceRule
 import com.wasimaster.wmsuite.calendar.Until
 import com.wasimaster.wmsuite.calendar.WeekdayNum
 import kotlinx.coroutines.launch
-import java.time.DayOfWeek
-import java.time.Duration
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.ZoneOffset
+import com.wasimaster.wmsuite.time.*
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaDayOfWeek
+import kotlinx.datetime.toJavaLocalDate
+import kotlin.time.Duration
+import kotlin.time.Instant
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -139,7 +141,7 @@ private data class Draft(
     val start: LocalDateTime,
     val end: LocalDateTime,
     /** Null for a floating event. */
-    val zone: ZoneId?,
+    val zone: TimeZone?,
     val rules: List<RecurrenceRule> = emptyList(),
     val alarms: List<Int> = emptyList(),
     val collectionId: Long = 0,
@@ -157,7 +159,7 @@ private val DraftSaver: Saver<Draft?, Any> = Saver(
     save = { d ->
         d?.let {
             arrayListOf<Any?>(
-                it.title, it.allDay, it.start, it.end, it.zone?.id, ArrayList(it.rules.map(RRuleCodec::format)), ArrayList(it.alarms),
+                it.title, it.allDay, it.start.toString(), it.end.toString(), it.zone?.id, ArrayList(it.rules.map(RRuleCodec::format)), ArrayList(it.alarms),
                 it.collectionId, it.color, it.location, it.notes, it.busy, it.skip,
             )
         }
@@ -165,8 +167,8 @@ private val DraftSaver: Saver<Draft?, Any> = Saver(
     // A shape this build does not know (saved by another version) gives no draft, and the event is read afresh.
     restore = { v ->
         (v as? List<Any?>)?.takeIf { it.size == 13 }?.let { a -> runCatching { Draft(
-            title = a[0] as String, allDay = a[1] as Boolean, start = a[2] as LocalDateTime, end = a[3] as LocalDateTime,
-            zone = (a[4] as String?)?.let { ZoneId.of(it) }, rules = (a[5] as List<String>).mapNotNull { RRuleCodec.parseOrNull(it) },
+            title = a[0] as String, allDay = a[1] as Boolean, start = LocalDateTime.parse(a[2] as String), end = LocalDateTime.parse(a[3] as String),
+            zone = (a[4] as String?)?.let { TimeZone.of(it) }, rules = (a[5] as List<String>).mapNotNull { RRuleCodec.parseOrNull(it) },
             alarms = a[6] as List<Int>, collectionId = a[7] as Long, color = a[8] as Int?, location = a[9] as String,
             notes = a[10] as String, busy = a[11] as Boolean, skip = a[12] as String,
         ) }.getOrNull() }
@@ -385,13 +387,13 @@ fun EditorScreen(target: EditorTarget, onDone: () -> Unit) {
         "start_date", "end_date" -> {
             val isStart = picking == "start_date"
             val shown = if (isStart) d.start.toLocalDate() else (if (d.allDay) d.end.minusDays(1) else d.end).toLocalDate()
-            val state = rememberDatePickerState(initialSelectedDateMillis = shown.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+            val state = rememberDatePickerState(initialSelectedDateMillis = shown.atStartOfDay(TimeZone.UTC).toInstant().toEpochMilli())
             DatePickerDialog(
                 onDismissRequest = { picking = null },
                 confirmButton = {
                     TextButton(onClick = {
                         state.selectedDateMillis?.let { ms ->
-                            val date = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            val date = Instant.ofEpochMilli(ms).atZone(TimeZone.UTC).toLocalDate()
                             draft = if (isStart) {
                                 val len = Duration.between(d.start, d.end)
                                 val s = date.atTime(d.start.toLocalTime())
@@ -461,7 +463,7 @@ private fun DateTimeRow(label: String, at: LocalDateTime, allDay: Boolean, use24
     Row(Modifier.fillMaxWidth().padding(start = 64.dp, end = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(64.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            at.toLocalDate().format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.getDefault())),
+            at.toLocalDate().toJavaLocalDate().format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.getDefault())),
             Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClick = onDate).padding(horizontal = 6.dp, vertical = 10.dp),
             color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
         )
@@ -504,7 +506,7 @@ private fun SkipField(value: String, onChange: (String) -> Unit) {
  */
 private fun followStart(rules: List<RecurrenceRule>, old: LocalDate, new: LocalDate): List<RecurrenceRule> {
     if (old == new) return rules
-    fun nth(d: LocalDate) = (d.dayOfMonth - 1) / 7 + 1
+    fun nth(d: LocalDate) = (d.day - 1) / 7 + 1
     fun presetNth(d: LocalDate) = if (d.plusWeeks(1).monthValue != d.monthValue && nth(d) >= 4) -1 else nth(d)
     return rules.map { r ->
         val one = r.byDay.singleOrNull()
@@ -512,7 +514,7 @@ private fun followStart(rules: List<RecurrenceRule>, old: LocalDate, new: LocalD
             r.freq == Freq.WEEKLY && one != null && one.ordinal == 0 && one.day == old.dayOfWeek -> r.copy(byDay = listOf(WeekdayNum(0, new.dayOfWeek)))
             r.freq == Freq.MONTHLY && one != null && one.day == old.dayOfWeek && (one.ordinal == nth(old) || one.ordinal == presetNth(old)) ->
                 r.copy(byDay = listOf(WeekdayNum(presetNth(new), new.dayOfWeek)))
-            r.freq == Freq.MONTHLY && r.byMonthDay == listOf(old.dayOfMonth) -> r.copy(byMonthDay = listOf(new.dayOfMonth))
+            r.freq == Freq.MONTHLY && r.byMonthDay == listOf(old.day) -> r.copy(byMonthDay = listOf(new.day))
             else -> r
         }
     }
@@ -520,20 +522,20 @@ private fun followStart(rules: List<RecurrenceRule>, old: LocalDate, new: LocalD
 
 /** The repeat presets for a start date, and the custom editor behind the last one. */
 @Composable
-private fun RepeatField(rules: List<RecurrenceRule>, start: LocalDate, allDay: Boolean, zone: ZoneId?, onChange: (List<RecurrenceRule>) -> Unit) {
+private fun RepeatField(rules: List<RecurrenceRule>, start: LocalDate, allDay: Boolean, zone: TimeZone?, onChange: (List<RecurrenceRule>) -> Unit) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf(false) }
-    val nth = (start.dayOfMonth - 1) / 7 + 1
+    val nth = (start.day - 1) / 7 + 1
     val last = start.plusWeeks(1).monthValue != start.monthValue
     val presets: List<Pair<String, RecurrenceRule?>> = listOf(
         context.getString(R.string.repeat_none) to null,
         context.getString(R.string.repeat_daily) to RecurrenceRule(Freq.DAILY),
         context.getString(R.string.repeat_weekdays) to RecurrenceRule(Freq.WEEKLY, byDay = listOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY).map { WeekdayNum(0, it) }),
-        context.getString(R.string.repeat_weekly, start.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())) to RecurrenceRule(Freq.WEEKLY, byDay = listOf(WeekdayNum(0, start.dayOfWeek))),
-        context.getString(R.string.repeat_monthly_day, start.dayOfMonth) to RecurrenceRule(Freq.MONTHLY),
+        context.getString(R.string.repeat_weekly, start.dayOfWeek.toJavaDayOfWeek().getDisplayName(TextStyle.FULL, Locale.getDefault())) to RecurrenceRule(Freq.WEEKLY, byDay = listOf(WeekdayNum(0, start.dayOfWeek))),
+        context.getString(R.string.repeat_monthly_day, start.day) to RecurrenceRule(Freq.MONTHLY),
         describe(context, RecurrenceRule(Freq.MONTHLY, byDay = listOf(WeekdayNum(if (last && nth >= 4) -1 else nth, start.dayOfWeek))), start) to RecurrenceRule(Freq.MONTHLY, byDay = listOf(WeekdayNum(if (last && nth >= 4) -1 else nth, start.dayOfWeek))),
-        context.getString(R.string.repeat_yearly, start.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault()))) to RecurrenceRule(Freq.YEARLY),
+        context.getString(R.string.repeat_yearly, start.toJavaLocalDate().format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault()))) to RecurrenceRule(Freq.YEARLY),
     )
     Field(Icons.Outlined.Repeat) {
         Box {
@@ -555,7 +557,7 @@ private fun RepeatField(rules: List<RecurrenceRule>, start: LocalDate, allDay: B
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun CustomRepeatDialog(initial: RecurrenceRule, start: LocalDate, allDay: Boolean, zone: ZoneId?, onDone: (RecurrenceRule?) -> Unit) {
+private fun CustomRepeatDialog(initial: RecurrenceRule, start: LocalDate, allDay: Boolean, zone: TimeZone?, onDone: (RecurrenceRule?) -> Unit) {
     var freq by remember { mutableStateOf(if (initial.freq < Freq.DAILY) Freq.DAILY else initial.freq) }
     var interval by remember { mutableStateOf(initial.interval.toString()) }
     var days by remember { mutableStateOf(initial.byDay.map { it.day }.toSet().ifEmpty { setOf(start.dayOfWeek) }) }
@@ -566,7 +568,7 @@ private fun CustomRepeatDialog(initial: RecurrenceRule, start: LocalDate, allDay
             when (val u = initial.until) {
                 is Until.OnDate -> u.date
                 is Until.Floating -> u.dateTime.toLocalDate()
-                is Until.AtInstant -> u.instant.atZone(zone ?: ZoneId.systemDefault()).toLocalDate()
+                is Until.AtInstant -> u.instant.atZone(zone ?: TimeZone.currentSystemDefault()).toLocalDate()
                 null -> start.plusMonths(3)
             },
         )
@@ -593,13 +595,13 @@ private fun CustomRepeatDialog(initial: RecurrenceRule, start: LocalDate, allDay
                             val day = DayOfWeek.MONDAY.plus(i.toLong())
                             val on = day in days
                             // Named in full and ticked or not for TalkBack: "T" alone could be Tuesday or Thursday, and the fill is only a colour.
-                            val dayName = day.getDisplayName(TextStyle.FULL, Locale.getDefault())
+                            val dayName = day.toJavaDayOfWeek().getDisplayName(TextStyle.FULL, Locale.getDefault())
                             Box(
                                 Modifier.size(36.dp).clip(CircleShape).background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
                                     .toggleable(on, role = androidx.compose.ui.semantics.Role.Checkbox) { days = if (on && days.size > 1) days - day else days + day }
                                     .clearAndSetSemantics { contentDescription = dayName },
                                 contentAlignment = Alignment.Center,
-                            ) { Text(day.getDisplayName(TextStyle.NARROW, androidx.compose.ui.platform.LocalConfiguration.current.locales[0]), color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) }
+                            ) { Text(day.toJavaDayOfWeek().getDisplayName(TextStyle.NARROW, androidx.compose.ui.platform.LocalConfiguration.current.locales[0]), color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) }
                         }
                     }
                 }
@@ -648,10 +650,10 @@ private fun CustomRepeatDialog(initial: RecurrenceRule, start: LocalDate, allDay
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text(stringResource(R.string.cancel)) } },
     )
     if (pickUntil) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = until.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        val state = rememberDatePickerState(initialSelectedDateMillis = until.atStartOfDay(TimeZone.UTC).toInstant().toEpochMilli())
         DatePickerDialog(
             onDismissRequest = { pickUntil = false },
-            confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let { until = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }; pickUntil = false }) { Text(stringResource(R.string.save)) } },
+            confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let { until = Instant.ofEpochMilli(it).atZone(TimeZone.UTC).toLocalDate() }; pickUntil = false }) { Text(stringResource(R.string.save)) } },
         ) { DatePicker(state) }
     }
 }

@@ -20,12 +20,26 @@ import com.wasimaster.wmcalendar.settings.Looks
 import com.wasimaster.wmcalendar.settings.S
 import com.wasimaster.wmcalendar.weather.DayWeather
 import com.wasimaster.wmcalendar.weather.Weather
-import java.time.Duration
-import java.time.Instant
-import java.time.LocalTime
-import java.time.ZoneId
+import com.wasimaster.wmsuite.time.MIDNIGHT
+import com.wasimaster.wmsuite.time.atZone
+import com.wasimaster.wmsuite.time.isAfter
+import com.wasimaster.wmsuite.time.isZero
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.ofHours
+import com.wasimaster.wmsuite.time.ofMinutes
+import com.wasimaster.wmsuite.time.plusDays
+import com.wasimaster.wmsuite.time.plusMinutes
+import com.wasimaster.wmsuite.time.toEpochMilli
+import com.wasimaster.wmsuite.time.toLocalDate
+import com.wasimaster.wmsuite.time.toLocalTime
+import com.wasimaster.wmsuite.time.toMinutes
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toJavaLocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlin.time.Duration
+import kotlin.time.Instant
 
 /**
  * The reminders WM Calendar adds of its own (when to leave, the wake-up) and what it adds to
@@ -47,7 +61,7 @@ object Plans {
     }
 
     /** For the ledger: the reminders no event's alarm asks for. */
-    fun extra(context: Context, instances: List<Instance>, from: Instant, to: Instant, zone: ZoneId): List<DueAlarm> {
+    fun extra(context: Context, instances: List<Instance>, from: Instant, to: Instant, zone: TimeZone): List<DueAlarm> {
         val p = Wiring.prefs(context)
         val out = ArrayList<DueAlarm>()
         val byDay = instances.groupBy { it.startDay }
@@ -67,7 +81,7 @@ object Plans {
         }
         if (p[S.wake]) {
             val lead = Duration.ofMinutes(p[S.wakeLead].toLong())
-            val latest = LocalTime.MIN.plusMinutes(p[S.wakeLatest].toLong())
+            val latest = LocalTime.MIDNIGHT.plusMinutes(p[S.wakeLatest].toLong())
             val weekend = Looks.weekend(p)
             var day = from.atZone(zone).toLocalDate()
             val last = to.atZone(zone).toLocalDate()
@@ -77,7 +91,7 @@ object Plans {
                         val f = w.first
                         out += DueAlarm(
                             WAKE + day, f.itemId, f.masterId, f.key.occurrence,
-                            context.getString(R.string.wake_title, f.title.ifBlank { context.getString(R.string.no_title) }, f.startLocal.toLocalTime().format(timeFmt)),
+                            context.getString(R.string.wake_title, f.title.ifBlank { context.getString(R.string.no_title) }, f.startLocal.toLocalTime().toJavaLocalTime().format(timeFmt)),
                             f.location, f.start, f.end, false, w.at.atZone(zone).toInstant(), AlertLevel.ALARM, f.collectionId, f.color, lead.toMinutes().toInt(),
                         )
                     }
@@ -94,7 +108,7 @@ object Plans {
         val p = Wiring.prefs(context)
         val store = Wiring.store(context)
         val item = store.itemNow(a.itemId) ?: return NoteExtras()
-        val zone = ZoneId.systemDefault()
+        val zone = TimeZone.currentSystemDefault()
         // The day the occurrence is on here. Its occurrence time is the series' own wall time,
         // which for one moved to another day, or kept in another zone, names a different day.
         val onDay = DayRange.of(a.start.atZone(zone).toLocalDate())
@@ -115,7 +129,7 @@ object Plans {
             val wanted = store.queryInstances(onDay, zone).firstOrNull { it.masterId == a.masterId && it.key.occurrence == a.occurrence }
             wanted?.let { Ahead.forecast(context, it) }?.let { (wcode, temp, rain) ->
                 val icon = DayWeather(a.occurrence.toLocalDate(), wcode, temp, temp, rain).icon
-                lines += context.getString(R.string.venue_weather_line, icon, Weather.temp(temp, p[S.weatherUnit] == "F"), a.start.atZone(zone).toLocalTime().format(timeFmt)) +
+                lines += context.getString(R.string.venue_weather_line, icon, Weather.temp(temp, p[S.weatherUnit] == "F"), a.start.atZone(zone).toLocalTime().toJavaLocalTime().format(timeFmt)) +
                     (rain?.takeIf { it >= 20 }?.let { " · " + context.getString(R.string.weather_rain, it) } ?: "")
             }
         }

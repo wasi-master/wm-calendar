@@ -99,6 +99,8 @@ import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Notifications
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Repeat
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.Schedule
 import com.wasimaster.wmkeyboard.core.icons.symbols.outlined.SwapHoriz
+import com.wasimaster.wmsuite.time.minusDays
+import com.wasimaster.wmsuite.time.plusDays
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -429,7 +431,7 @@ private fun Line(icon: ImageVector, text: String, dot: Color? = null, modifier: 
 
 /** "Tomorrow · 10:00 AM – 10:00 PM": the day in words when it is near, as Google Calendar says it. */
 @Composable
-private fun whenLine(i: Instance, today: java.time.LocalDate, use24: Boolean): String {
+private fun whenLine(i: Instance, today: kotlinx.datetime.LocalDate, use24: Boolean): String {
     val near = when (i.startDay) {
         today -> stringResource(R.string.today)
         today.plusDays(1) -> stringResource(R.string.tomorrow)

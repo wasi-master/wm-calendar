@@ -92,10 +92,14 @@ import com.wasimaster.wmkeyboard.core.tools.MoonPhase
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
-import java.time.Duration
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.YearMonth
+import com.wasimaster.wmsuite.time.*
+import kotlin.time.Duration
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.YearMonth
+import kotlinx.datetime.toJavaDayOfWeek
+import kotlinx.datetime.toJavaMonth
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -120,12 +124,12 @@ fun rememberMarks(range: DayRange): (LocalDate) -> DayMarks? {
     return remember(range, alt, adjust, moon, zone, forecast, weatherOn, fahrenheit, holidays) {
         val phases: Map<LocalDate, Int> = if (!moon) emptyMap() else {
             val mid = range.first.plusDays(range.days / 2L).atStartOfDay(zone).toInstant().toEpochMilli()
-            MoonPhase.quarters(mid, past = 3, coming = 6).associate { java.time.Instant.ofEpochMilli(it.atMillis).atZone(zone).toLocalDate() to it.phaseIndex }
+            MoonPhase.quarters(mid, past = 3, coming = 6).associate { kotlin.time.Instant.ofEpochMilli(it.atMillis).atZone(zone).toLocalDate() to it.phaseIndex }
         }
         val weather = if (weatherOn) forecast else emptyMap()
         if (alt == AltCalendar.NONE && phases.isEmpty() && weather.isEmpty() && holidays.isEmpty()) { _ -> null } else { d ->
             DayMarks(
-                alt = if (alt.hasDayLabel) AltCalendars.dayLabel(alt, d.year, d.monthValue, d.dayOfMonth, adjust) else null,
+                alt = if (alt.hasDayLabel) AltCalendars.dayLabel(alt, d.year, d.monthValue, d.day, adjust) else null,
                 moonPhase = phases[d],
                 weather = weather[d]?.let { it.icon + com.wasimaster.wmcalendar.weather.Weather.temp(it.max, fahrenheit) },
                 holiday = d in holidays,
@@ -186,7 +190,7 @@ fun MonthView(
     val motion = LocalMotion.current
     val haptics = rememberHaptics()
     // Saved with the pager's page: back from another screen, the page restored must still mean the same month.
-    val base = rememberSaveable { YearMonth.from(selected) }
+    val base = rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<YearMonth, String>({ it.toString() }, { YearMonth.parse(it) })) { yearMonthFrom(selected) }
     val pager = rememberPagerState(initialPage = MONTH_CENTER) { MONTH_PAGES }
     val scope = rememberCoroutineScope()
     fun monthAt(page: Int) = base.plusMonths((page - MONTH_CENTER).toLong())
@@ -206,7 +210,7 @@ fun MonthView(
         if (TodaySignal.serial == seenSignal) return@LaunchedEffect
         seenSignal = TodaySignal.serial
         if (TodaySignal.serial == 0) return@LaunchedEffect
-        val target = MONTH_CENTER + (YearMonth.from(TodaySignal.target ?: host.today).let { (it.year - base.year) * 12 + it.monthValue - base.monthValue })
+        val target = MONTH_CENTER + (yearMonthFrom(TodaySignal.target ?: host.today).let { (it.year - base.year) * 12 + it.monthValue - base.monthValue })
         if (kotlin.math.abs(target - pager.currentPage) <= 2) pager.animateScrollToPage(target, animationSpec = motion.glide()) else pager.scrollToPage(target)
     }
     val describe = rememberDescribe()
@@ -229,7 +233,7 @@ fun MonthView(
             // The weekday names ride with the page, as Google Calendar's do when a month is swiped.
             WeekdayHeader(
                 style.firstDay, style.weekend, gutter = style.weekNumbers != com.wasimaster.wmcalendar.ui.grids.WeekNumbers.NONE,
-                highlight = if (month == YearMonth.from(host.today)) host.today.dayOfWeek else null,
+                highlight = if (month == yearMonthFrom(host.today)) host.today.dayOfWeek else null,
             )
             val weeks = monthWeeks(month, style.firstDay, p[S.sixWeeks])
             val range = DayRange(weeks.first(), weeks.last().plusDays(6))
@@ -253,7 +257,7 @@ fun MonthView(
                     val opens = p[S.monthTap] == "open_day" || d == selected
                     onSelect(d)
                     if (opens) onOpenDay(d)
-                    else if (YearMonth.from(d) != month) scope.launch { pager.animateScrollToPage(index + if (d < month.atDay(1)) -1 else 1, animationSpec = motion.glide()) }
+                    else if (yearMonthFrom(d) != month) scope.launch { pager.animateScrollToPage(index + if (d < month.atDay(1)) -1 else 1, animationSpec = motion.glide()) }
                 },
                 onDayDoubleTap = { d ->
                     when (p[S.monthDouble]) {
@@ -329,8 +333,8 @@ fun TimeView(state: TimeGridState, style: GridStyle, onOpen: (Instance) -> Unit,
     val zoneId = p[S.secondZone]
     val secondZone = remember(zoneId, host.zone) {
         zoneId.takeIf { it.isNotEmpty() }
-            ?.let { runCatching { java.time.ZoneId.of(it) }.getOrNull() }
-            ?.takeIf { it.normalized() != host.zone.normalized() }
+            ?.let { runCatching { TimeZone.of(it) }.getOrNull() }
+            ?.takeIf { it != host.zone }
             ?.let { z -> com.wasimaster.wmcalendar.ui.grids.SecondZone(z.id.substringAfterLast('/').replace('_', ' '), z, host.zone) }
     }
 
@@ -483,7 +487,7 @@ private fun MoreDialog(day: LocalDate, list: List<Instance>, style: GridStyle, o
 }
 
 /** A wall time seen in [viewZone] as the same instant in the clock [spec] is kept in. */
-fun toSeriesWall(spec: TimeSpec, local: LocalDateTime, viewZone: java.time.ZoneId): LocalDateTime =
+fun toSeriesWall(spec: TimeSpec, local: LocalDateTime, viewZone: TimeZone): LocalDateTime =
     if (spec is TimeSpec.Zoned && spec.zone != viewZone) local.atZone(viewZone).withZoneSameInstant(spec.zone).toLocalDateTime() else local
 
 /**
@@ -521,7 +525,7 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
         val out = ArrayList<AgendaEntry>()
         var month: YearMonth? = null
         for ((d, items) in days) {
-            val m = YearMonth.from(d)
+            val m = yearMonthFrom(d)
             if (m != month) { out += AgendaEntry(m, d, null); month = m }
             out += AgendaEntry(m, d, items)
         }
@@ -606,7 +610,7 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
                 Row(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null).fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
                     val isToday = d == host.today
                     Column(Modifier.width(52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelSmall, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium, color = if (isToday) cal.today else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(d.dayOfWeek.toJavaDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelSmall, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium, color = if (isToday) cal.today else MaterialTheme.colorScheme.onSurfaceVariant)
                         val pulse = com.wasimaster.wmcalendar.ui.grids.LocalTodayPulse.current
                         Box(
                             Modifier.padding(top = 2.dp).size(34.dp)
@@ -622,7 +626,7 @@ fun AgendaView(anchor: LocalDate, onOpen: (Instance) -> Unit, onVisibleMonth: (Y
                                 .clip(CircleShape).background(if (isToday) cal.today else Color.Transparent),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(d.dayOfMonth.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal, color = if (isToday) cal.onToday else MaterialTheme.colorScheme.onSurface)
+                            Text(d.day.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal, color = if (isToday) cal.onToday else MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     Column(Modifier.weight(1f).padding(start = 4.dp, top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -748,9 +752,9 @@ fun YearView(year: Int, onPickMonth: (YearMonth) -> Unit) {
     val labelStyle = MaterialTheme.typography.labelSmall
     LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
         items((1..12).toList()) { m ->
-            val ym = YearMonth.of(year, m)
+            val ym = yearMonthOf(year, m)
             Column(Modifier.padding(8.dp).clip(RoundedCornerShape(12.dp)).clickable { onPickMonth(ym) }.padding(6.dp)) {
-                Text(ym.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()), style = MaterialTheme.typography.titleSmall, color = if (YearMonth.from(host.today) == ym) cal.today else MaterialTheme.colorScheme.onSurface)
+                Text(ym.month.toJavaMonth().getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()), style = MaterialTheme.typography.titleSmall, color = if (yearMonthFrom(host.today) == ym) cal.today else MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(6.dp))
                 val weeks = monthWeeks(ym, style.firstDay, true)
                 Canvas(Modifier.fillMaxWidth().aspectRatio(7f / 6f).graphicsLayer()) {
@@ -759,13 +763,13 @@ fun YearView(year: Int, onPickMonth: (YearMonth) -> Unit) {
                     weeks.forEachIndexed { r, ws ->
                         for (c in 0 until 7) {
                             val d = ws.plusDays(c.toLong())
-                            if (YearMonth.from(d) != ym) continue
+                            if (yearMonthFrom(d) != ym) continue
                             val n = byDay[d]?.count ?: 0
                             val level = if (n == 0) 0 else (1 + (n - 1) * 3 / max).coerceIn(1, 4)
                             val pad = cw * 0.1f
                             drawRoundRect(cal.heat.getOrElse(level) { Color.Transparent }.copy(alpha = if (level == 0) 0.35f else 1f), Offset(c * cw + pad, r * ch + pad), Size(cw - pad * 2, ch - pad * 2), androidx.compose.ui.geometry.CornerRadius(cw * 0.22f))
                             if (d == host.today) drawCircle(cal.today, cw * 0.42f, Offset(c * cw + cw / 2, r * ch + ch / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(cw * 0.1f))
-                            val t = measurer.measure(d.dayOfMonth.toString(), labelStyle.copy(fontSize = 8.sp, color = if (level >= 3) Color.White else onSurface.copy(alpha = 0.75f)))
+                            val t = measurer.measure(d.day.toString(), labelStyle.copy(fontSize = 8.sp, color = if (level >= 3) Color.White else onSurface.copy(alpha = 0.75f)))
                             drawText(t, topLeft = Offset(c * cw + (cw - t.size.width) / 2f, r * ch + (ch - t.size.height) / 2f))
                         }
                     }
@@ -815,7 +819,7 @@ fun peekInstances(host: com.wasimaster.wmcalendar.ui.AppHost, range: DayRange, p
 
 /** The last few loads, each good while nothing has changed since: a cache for first frames only. */
 object Loaded {
-    private class Entry(val range: DayRange, val zone: java.time.ZoneId, val stamp: Long, val colls: Any, val list: List<Instance>)
+    private class Entry(val range: DayRange, val zone: TimeZone, val stamp: Long, val colls: Any, val list: List<Instance>)
     private val entries = ArrayDeque<Entry>()
 
     fun put(host: com.wasimaster.wmcalendar.ui.AppHost, range: DayRange, list: List<Instance>) {
@@ -846,7 +850,7 @@ object Loaded {
 
 /** Dashed outlines for events that a sync, an import or an invitation moved in the last day. */
 fun ghostsOf(host: com.wasimaster.wmcalendar.ui.AppHost): List<com.wasimaster.wmcalendar.ui.grids.GhostBlock> {
-    val since = java.time.Instant.now().minus(Duration.ofDays(1))
+    val since = kotlin.time.Clock.System.now().minus(Duration.ofDays(1))
     val colls = host.store.collections.value.associateBy { it.id }
     return com.wasimaster.wmcalendar.engine.Changes.summarize(host.store.changesSince(since)).mapNotNull { c ->
         val (s, e) = c.was ?: return@mapNotNull null

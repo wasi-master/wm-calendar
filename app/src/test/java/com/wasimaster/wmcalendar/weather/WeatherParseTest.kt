@@ -1,10 +1,11 @@
 package com.wasimaster.wmcalendar.weather
 
+import com.wasimaster.wmsuite.time.of
+import kotlinx.datetime.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDate
 import kotlin.random.Random
 
 /** Open-Meteo answers, good and bad, read the way the calendar shows them. */

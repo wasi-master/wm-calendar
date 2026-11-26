@@ -25,9 +25,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.ZoneId
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.toLocalDate
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
 
 /**
  * What every screen shares: the store, the settings, the clock, and the one place an undo is
@@ -38,7 +40,7 @@ class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefSto
     val snackbar = SnackbarHostState()
     var now by mutableStateOf(LocalDateTime.now())
         private set
-    var zone by mutableStateOf(ZoneId.systemDefault())
+    var zone by mutableStateOf(TimeZone.currentSystemDefault())
         private set
     val today: LocalDate get() = now.toLocalDate()
 
@@ -47,7 +49,7 @@ class AppHost(val context: Context, val store: CalendarStore, val prefs: PrefSto
 
     fun tick() {
         now = LocalDateTime.now()
-        zone = ZoneId.systemDefault()
+        zone = TimeZone.currentSystemDefault()
     }
 
     /** Shows what was done with an Undo button; the store can take any change back. */
@@ -144,7 +146,7 @@ fun rememberAppHost(scope: CoroutineScope): AppHost {
         while (true) {
             host.tick()
             val n = LocalDateTime.now()
-            delay(((60 - n.second) * 1000L - n.nano / 1_000_000).coerceAtLeast(200))
+            delay(((60 - n.second) * 1000L - n.nanosecond / 1_000_000).coerceAtLeast(200))
         }
     }
     return host

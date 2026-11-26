@@ -49,14 +49,16 @@ import com.wasimaster.wmcalendar.engine.Habits
 import com.wasimaster.wmcalendar.engine.Item
 import com.wasimaster.wmcalendar.engine.Tasks
 import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmsuite.time.isAfter
+import com.wasimaster.wmsuite.time.now
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.ZoneId
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlin.time.Instant
 
 private fun openRoute(context: Context, route: String): Action = actionStartActivity(
     Intent(context, MainActivity::class.java).setAction("com.wasimaster.wmcalendar.OPEN").putExtra("route", route)
@@ -113,11 +115,11 @@ class CheckInAction : ActionCallback {
 class TasksWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
-    private class Data(val today: LocalDate, val zone: ZoneId, val list: List<Item>, val colors: WidgetColors, val colls: Map<Long, com.wasimaster.wmcalendar.engine.Collection>)
+    private class Data(val today: LocalDate, val zone: TimeZone, val list: List<Item>, val colors: WidgetColors, val colls: Map<Long, com.wasimaster.wmcalendar.engine.Collection>)
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideLive({
-            val zone = ZoneId.systemDefault()
+            val zone = TimeZone.currentSystemDefault()
             val today = LocalDate.now(zone)
             // The day on the person's clock: a task due at 09:00 in New York is tomorrow's in Dhaka.
             val list = withContext(Dispatchers.IO) {

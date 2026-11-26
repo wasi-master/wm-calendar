@@ -22,14 +22,19 @@ import com.wasimaster.wmcalendar.platform.device.DeviceCalendars
 import com.wasimaster.wmcalendar.platform.device.DeviceMirror
 import com.wasimaster.wmcalendar.reminders.Reminders
 import com.wasimaster.wmcalendar.settings.S
+import com.wasimaster.wmsuite.time.atStartOfDay
+import com.wasimaster.wmsuite.time.minusYears
+import com.wasimaster.wmsuite.time.now
+import com.wasimaster.wmsuite.time.plusYears
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.time.LocalDateTime
-import java.time.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
 
 /** An event another app asked to add (ACTION_INSERT), before the editor opens. */
 data class Prefill(
@@ -158,7 +163,7 @@ object WorkdayRules {
         val store = Wiring.store(context)
         val ids = store.seriesWithWorkdays()
         if (ids.isEmpty()) return
-        val zone = java.time.ZoneId.systemDefault()
+        val zone = TimeZone.currentSystemDefault()
         val until = LocalDate.now().plusYears(2)
         val holidays = store.holidayDays(com.wasimaster.wmcalendar.engine.DayRange(LocalDate.now().minusYears(1), until), zone)
         val weekend = com.wasimaster.wmcalendar.settings.Looks.weekend(Wiring.prefs(context))
@@ -173,7 +178,7 @@ object WorkdayRules {
     /** The rule for one series right after it is saved. */
     suspend fun applyOne(context: Context, masterId: Long) {
         val store = Wiring.store(context)
-        val zone = java.time.ZoneId.systemDefault()
+        val zone = TimeZone.currentSystemDefault()
         val until = LocalDate.now().plusYears(2)
         val rule = com.wasimaster.wmcalendar.engine.SkipRule.decode(store.itemNow(masterId)?.extra?.get(com.wasimaster.wmcalendar.engine.SkipRule.KEY))
         val holidays = if (rule?.holidays == true) store.holidayDays(com.wasimaster.wmcalendar.engine.DayRange(LocalDate.now().minusYears(1), until), zone) else emptySet()

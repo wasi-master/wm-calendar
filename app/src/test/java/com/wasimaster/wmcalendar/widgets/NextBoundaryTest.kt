@@ -2,8 +2,10 @@ package com.wasimaster.wmcalendar.widgets
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import com.wasimaster.wmsuite.time.minusSeconds
+import com.wasimaster.wmsuite.time.plusSeconds
 import org.junit.Test
-import java.time.Instant
+import kotlin.time.Instant
 
 class NextBoundaryTest {
     private val now = Instant.parse("2026-11-25T10:00:00Z")
