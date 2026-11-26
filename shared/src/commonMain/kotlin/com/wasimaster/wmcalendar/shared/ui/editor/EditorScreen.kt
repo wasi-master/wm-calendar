@@ -263,7 +263,9 @@ private fun EventEditor(target: EditorTarget, pre: EditorPrefill?, onClose: () -
     val coll = calendars.firstOrNull { it.id == d.collectionId }
     val endsBefore = d.end <= d.start
 
-    fun build(): Item {
+    // Read from the draft's state when called, not from [d]: a click handler kept from an earlier
+    // composition would otherwise save the draft as it was then (the title typed since, lost).
+    fun build(d: Draft): Item {
         fun spec(t: LocalDateTime): TimeSpec = when {
             d.allDay -> TimeSpec.AllDay(t.date)
             d.zone == null -> TimeSpec.Floating(t)
@@ -279,9 +281,10 @@ private fun EventEditor(target: EditorTarget, pre: EditorPrefill?, onClose: () -
     }
 
     fun save(scopeChoice: EditScope? = null) {
+        val d = draft ?: return
         // A second press while the first save is still running would add the event twice.
-        if (endsBefore || saving || (target is EditorTarget.Existing && base == null)) return
-        val item = build()
+        if (d.end <= d.start || saving || (target is EditorTarget.Existing && base == null)) return
+        val item = build(d)
         p[S.defaultCalendar] = d.collectionId.toString()
         saving = true
         scope.launch {
@@ -318,7 +321,7 @@ private fun EventEditor(target: EditorTarget, pre: EditorPrefill?, onClose: () -
         }
     }
 
-    fun close() { if (dirty) discard = true else onClose() }
+    fun close() { if (draft != original) discard = true else onClose() }
 
     Scaffold(
         modifier = Modifier.onPreviewKeyEvent { e ->
