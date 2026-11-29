@@ -35,7 +35,7 @@ The desktop app's folder:
 | macOS | `~/Library/Application Support/WM Calendar/` |
 | Linux | `$XDG_DATA_HOME/wm-calendar/` (`~/.local/share/wm-calendar/`) |
 
-`--data-dir DIR` uses another folder. Passwords and sign-ins are kept where the desktop app keeps them: the macOS Keychain, the Secret Service on Linux (`secret-tool`), or else `secrets.json` in the folder, readable by you alone.
+The folder is readable by you alone. `--data-dir DIR` uses another one: a new folder is private too, and one that already exists keeps its permissions. Passwords and sign-ins are kept where the desktop app keeps them: the macOS Keychain, the Secret Service on Linux (`secret-tool`), or else `secrets.json` in the folder, readable by you alone.
 
 Google and Microsoft accounts are added in the desktop app; the terminal then syncs them. A sign-in works only with the client id it was made with, so for the desktop build's own ids set `WMCAL_GOOGLE_CLIENT_ID` and `WMCAL_MS_CLIENT_ID` to the same values. Ids of your own, set in the desktop's settings, are read from there.
 

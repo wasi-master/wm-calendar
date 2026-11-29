@@ -14,7 +14,10 @@ mod model;
 mod share;
 mod ui;
 
-use std::path::PathBuf;
+use std::fs::{DirBuilder, Permissions};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 
@@ -43,6 +46,20 @@ Press ? in the calendar for its keys.";
 fn default_data_dir() -> Result<PathBuf> {
     let base = dirs::data_dir().ok_or_else(|| anyhow!("This system has no data folder for the user; give one with --data-dir"))?;
     Ok(if cfg!(target_os = "linux") { base.join("wm-calendar") } else { base.join("WM Calendar") })
+}
+
+/// Makes a folder, and any above it that are missing, for its owner alone. One already there
+/// is left as it is.
+fn make_private_dir(dir: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)
+}
+
+/// Takes a folder away from everyone but its owner, as the desktop app does.
+fn keep_private(dir: &Path) -> io::Result<()> {
+    if std::fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
+        std::fs::set_permissions(dir, Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 fn main() {
@@ -84,12 +101,19 @@ fn run() -> Result<i32> {
         _ => {}
     }
 
+    let ours = data_dir.is_none();
     let dir = match data_dir {
         Some(d) if d.is_absolute() => d,
         Some(d) => std::env::current_dir().context("Cannot read the current folder")?.join(d),
         None => default_data_dir()?,
     };
-    std::fs::create_dir_all(&dir).with_context(|| format!("Cannot make the data folder {}", dir.display()))?;
+    make_private_dir(&dir).with_context(|| format!("Cannot make the data folder {}", dir.display()))?;
+    if ours {
+        // Only the calendar's own folder: one given with --data-dir may hold other things.
+        if let Err(e) = keep_private(&dir) {
+            eprintln!("wmcal: cannot make {} private: {e}", dir.display());
+        }
+    }
     let dir_text = dir.to_str().ok_or_else(|| anyhow!("The data folder's name is not UTF-8: {}", dir.display()))?;
 
     let (core, status) = ffi::Core::open(dir_text).context("Cannot open the calendar")?;
@@ -99,5 +123,29 @@ fn run() -> Result<i32> {
         Ok(0)
     } else {
         cli::run(&core, &status, &args)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_folders_are_private_and_others_are_left_alone() {
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let top = std::env::temp_dir().join(format!("wmcal-dirs-{}", std::process::id()));
+        let open = top.join("open");
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::set_permissions(&open, Permissions::from_mode(0o755)).unwrap();
+
+        let new = open.join("a").join("b");
+        make_private_dir(&new).unwrap();
+        assert_eq!((mode(&new), mode(&open.join("a"))), (0o700, 0o700));
+        make_private_dir(&open).unwrap();
+        assert_eq!(mode(&open), 0o755);
+
+        keep_private(&open).unwrap();
+        assert_eq!(mode(&open), 0o700);
+        std::fs::remove_dir_all(&top).unwrap();
     }
 }

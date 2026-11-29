@@ -282,8 +282,16 @@ impl LateReply {
 }
 
 fn restore() {
-    let _ = disable_raw_mode();
     let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture, LeaveAlternateScreen, crossterm::cursor::Show);
+    // The terminal sends mouse reports until it reads that. Any still on their way would be
+    // typed into the shell, so they are read here, before raw mode goes and they would show.
+    let end = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < end && event::poll(Duration::from_millis(50)).unwrap_or(false) {
+        if event::read().is_err() {
+            break;
+        }
+    }
+    let _ = disable_raw_mode();
 }
 
 impl App {
