@@ -1,0 +1,70 @@
+name: Terminal app
+
+# Builds wmcal for Macs with Apple silicon. Linking the Kotlin core for macOS needs the full
+# Xcode, which GitHub's Macs have. Started by hand only: in a private repository a minute on a
+# Mac costs about ten times one on Linux.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terminal-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      # The newest Xcode that Kotlin 2.4.20 and 2.4.21 list as supported.
+      - name: Choose Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.4.1.app
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Link the core
+        run: ./gradlew :native:linkReleaseStaticMacosArm64 --no-daemon
+
+      - name: Keep the core
+        uses: actions/upload-artifact@v7
+        with:
+          name: wmcalcore-macos-arm64
+          path: native/build/bin/macosArm64/releaseStatic/
+          if-no-files-found: error
+          retention-days: 3
+
+      # Before the tests, so that a failing one still leaves an app to try.
+      - name: Build the app
+        working-directory: tui
+        run: cargo build --release --locked
+
+      - name: Keep the app
+        uses: actions/upload-artifact@v7
+        with:
+          name: wmcal-macos-arm64
+          path: tui/target/release/wmcal
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Try the app on the real core
+        run: |
+          data="$RUNNER_TEMP/wmcal"
+          mkdir -p "$data"
+          tui/target/release/wmcal --data-dir "$data" add "Dentist tomorrow at 3pm"
+          tui/target/release/wmcal --data-dir "$data" agenda | tee agenda.txt
+          grep -q Dentist agenda.txt
+
+      - name: Test
+        working-directory: tui
+        run: cargo test --locked --config profile.dev.opt-level=1
