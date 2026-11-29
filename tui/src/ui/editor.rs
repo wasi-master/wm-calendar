@@ -1,18 +1,27 @@
 //! The event editor: a form for a new event or task, or for changing one. What it builds is
 //! the core's draft (for `save`) or its fields (for `edit`).
 
-use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
+use std::cell::RefCell;
+
+use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Block, BorderType, Borders, Clear};
-use ratatui::Frame;
+use ratatui::widgets::Widget;
+use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use serde_json::{json, Value};
+
+use crate::app::App;
 
 use crate::fmt;
 use crate::model::{self, ItemDetail};
+use crate::ui::icons::Icon;
 use crate::ui::input::Input;
-use crate::ui::{fill, put, Theme};
+use crate::ui::kit::{bg_at, bold, centered, fill, keys, pill, pill_width, popup, put, KeyHint};
+use crate::ui::popups::field;
+use crate::ui::theme::{color, mix};
+use crate::ui::{Hit, Hits};
 
 pub struct CalChoice {
     pub id: i64,
@@ -82,7 +91,8 @@ pub struct Editor {
     end_date: Input,
     end_time: Input,
     location: Input,
-    notes: Input,
+    /// Its scrolling moves as it is drawn.
+    notes: RefCell<TextArea<'static>>,
     calendars: Vec<CalChoice>,
     calendar: usize,
     repeat: usize,
@@ -93,14 +103,26 @@ pub struct Editor {
     /// As the form opened, so an edit sends only what changed in the repeat and the calendar.
     first_repeat: usize,
     first_calendar: usize,
+    first_notes: String,
+    today: NaiveDate,
 }
 
 fn date_text(d: NaiveDate) -> String {
-    model::day_text(d)
+    fmt::day_long(d)
 }
 
-fn time_text(t: NaiveDateTime) -> String {
-    format!("{:02}:{:02}", t.hour(), t.minute())
+fn time_text(t: NaiveDateTime, h24: bool) -> String {
+    fmt::hm(t, h24)
+}
+
+fn notes_area(text: &str) -> TextArea<'static> {
+    let mut area = TextArea::new(text.lines().map(str::to_string).collect());
+    area.set_wrap_mode(WrapMode::WordOrGlyph);
+    area.set_cursor_line_style(Style::default());
+    area.set_placeholder_text("");
+    area.move_cursor(CursorMove::Bottom);
+    area.move_cursor(CursorMove::End);
+    area
 }
 
 /// "9", "09:30", "930", "9:30pm", "21.30": an hour and minute.
@@ -209,8 +231,13 @@ fn choice_of(rule: Option<&str>, d: NaiveDate) -> usize {
     }
 }
 
+fn notes_text(area: &TextArea) -> String {
+    area.lines().join("\n")
+}
+
 impl Editor {
-    pub fn new_event(day: NaiveDate, hour: u32, length_min: i64, calendars: Vec<CalChoice>, default: Option<i64>, task: bool) -> Editor {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_event(day: NaiveDate, hour: u32, length_min: i64, calendars: Vec<CalChoice>, default: Option<i64>, task: bool, today: NaiveDate, h24: bool) -> Editor {
         let start = day.and_hms_opt(hour.min(23), 0, 0).unwrap_or_default();
         let end = start + chrono::Duration::minutes(length_min.max(5));
         let calendar = default.and_then(|id| calendars.iter().position(|c| c.id == id)).unwrap_or(0);
@@ -220,11 +247,11 @@ impl Editor {
             title: Input::default(),
             all_day: task,
             start_date: Input::new(&date_text(start.date())),
-            start_time: Input::new(&time_text(start)),
+            start_time: Input::new(&time_text(start, h24)),
             end_date: Input::new(&date_text(end.date())),
-            end_time: Input::new(&time_text(end)),
+            end_time: Input::new(&time_text(end, h24)),
             location: Input::default(),
-            notes: Input::default(),
+            notes: RefCell::new(notes_area("")),
             calendars,
             calendar,
             repeat: 0,
@@ -234,10 +261,12 @@ impl Editor {
             error: None,
             first_repeat: 0,
             first_calendar: calendar,
+            first_notes: String::new(),
+            today,
         }
     }
 
-    pub fn edit(d: &ItemDetail, calendars: Vec<CalChoice>) -> Editor {
+    pub fn edit(d: &ItemDetail, calendars: Vec<CalChoice>, today: NaiveDate, h24: bool) -> Editor {
         let start = model::parse_wall(&d.start).unwrap_or_default();
         let end = model::parse_wall(&d.end).unwrap_or(start);
         // A whole day's end is the next midnight; the form shows the last day itself.
@@ -250,11 +279,11 @@ impl Editor {
             title: Input::new(&d.title),
             all_day: d.all_day,
             start_date: Input::new(&date_text(start.date())),
-            start_time: Input::new(&time_text(start)),
+            start_time: Input::new(&time_text(start, h24)),
             end_date: Input::new(&date_text(end_shown.date())),
-            end_time: Input::new(&time_text(end_shown)),
+            end_time: Input::new(&time_text(end_shown, h24)),
             location: Input::new(&d.location),
-            notes: Input::new(&d.notes),
+            notes: RefCell::new(notes_area(&d.notes)),
             calendars,
             calendar,
             repeat,
@@ -264,6 +293,8 @@ impl Editor {
             error: None,
             first_repeat: repeat,
             first_calendar: calendar,
+            first_notes: notes_text(&notes_area(&d.notes)),
+            today,
         }
     }
 
@@ -303,13 +334,17 @@ impl Editor {
             Field::EndDate => Some(&mut self.end_date),
             Field::EndTime => Some(&mut self.end_time),
             Field::Location => Some(&mut self.location),
-            Field::Notes => Some(&mut self.notes),
             Field::Reminders => Some(&mut self.reminders),
             _ => None,
         }
     }
 
     pub fn paste(&mut self, s: &str) {
+        if self.field() == Field::Notes {
+            // Terminals send a pasted line break as a carriage return.
+            self.notes.get_mut().insert_str(s.replace("\r\n", "\n").replace('\r', "\n"));
+            return;
+        }
         if let Some(i) = self.input() {
             i.insert_str(s);
         }
@@ -321,6 +356,24 @@ impl Editor {
             KeyCode::Esc => return EditorAction::Cancel,
             KeyCode::Char('s') if ctrl => return EditorAction::Save,
             KeyCode::F(2) => return EditorAction::Save,
+            KeyCode::Tab | KeyCode::BackTab => {}
+            _ if self.field() == Field::Notes => {
+                // Up and down move within the notes, and leave them past their ends.
+                let notes = self.notes.get_mut();
+                let at = |n: &TextArea| (n.cursor().0, n.cursor().1);
+                let before = at(notes);
+                notes.input(k);
+                let still = at(notes) == before;
+                match k.code {
+                    KeyCode::Up if still => self.step(-1),
+                    KeyCode::Down if still => self.step(1),
+                    _ => {}
+                }
+                return EditorAction::None;
+            }
+            _ => {}
+        }
+        match k.code {
             KeyCode::Tab | KeyCode::Down => {
                 self.step(1);
                 return EditorAction::None;
@@ -376,8 +429,8 @@ impl Editor {
 
     /// The form read into the core's terms, or what is wrong with it.
     pub fn build(&self) -> Result<Save, String> {
-        let sd = model::parse_day(&self.start_date.text).ok_or("The start date is not a date (2026-12-03)")?;
-        let ed = model::parse_day(&self.end_date.text).ok_or("The end date is not a date (2026-12-03)")?;
+        let sd = fmt::parse_date(&self.start_date.text, self.today).ok_or("The start date can't be read. Try 3 Dec, friday or 2026-12-03")?;
+        let ed = fmt::parse_date(&self.end_date.text, self.today).ok_or("The end date can't be read. Try 3 Dec, friday or 2026-12-03")?;
         let (start, end) = if self.all_day {
             if ed < sd {
                 return Err("The event ends before it starts".to_string());
@@ -385,8 +438,8 @@ impl Editor {
             // The core's whole-day end is the midnight after the last day.
             (sd.and_hms_opt(0, 0, 0).unwrap_or_default(), fmt::add_days(ed, 1).and_hms_opt(0, 0, 0).unwrap_or_default())
         } else {
-            let (sh, sm) = parse_time(&self.start_time.text).ok_or("The start time is not a time (09:30)")?;
-            let (eh, em) = parse_time(&self.end_time.text).ok_or("The end time is not a time (10:30)")?;
+            let (sh, sm) = parse_time(&self.start_time.text).ok_or("The start time can't be read. Try 9:30 or 9:30pm")?;
+            let (eh, em) = parse_time(&self.end_time.text).ok_or("The end time can't be read. Try 10:30 or 10:30pm")?;
             let s = sd.and_hms_opt(sh, sm, 0).unwrap_or_default();
             let e = ed.and_hms_opt(eh, em, 0).unwrap_or_default();
             if e < s {
@@ -398,6 +451,7 @@ impl Editor {
         let rrule = if self.repeat == CUSTOM { self.custom_rule.clone() } else { rule_for(self.repeat, sd) };
         let calendar = self.calendars.get(self.calendar).map(|c| c.id);
         let title = self.title.text.trim().to_string();
+        let notes = notes_text(&self.notes.borrow());
         match &self.kind {
             Kind::New => {
                 let mut draft = json!({
@@ -406,7 +460,7 @@ impl Editor {
                     "end": model::wall_text(end),
                     "allDay": self.all_day,
                     "location": self.location.text.trim(),
-                    "notes": self.notes.text,
+                    "notes": notes,
                     "task": self.task,
                     "reminders": reminders,
                 });
@@ -425,9 +479,11 @@ impl Editor {
                     "end": model::wall_text(end),
                     "allDay": self.all_day,
                     "location": self.location.text.trim(),
-                    "notes": self.notes.text,
                     "reminders": reminders,
                 });
+                if notes != self.first_notes {
+                    fields["notes"] = json!(notes);
+                }
                 if self.repeat != self.first_repeat {
                     fields["rrule"] = json!(rrule.unwrap_or_default());
                 }
@@ -441,108 +497,191 @@ impl Editor {
         }
     }
 
-    pub fn draw(&self, f: &mut Frame, area: Rect, theme: &Theme) {
-        let w = 66u16.min(area.width);
-        let h = 19u16.min(area.height);
-        let r = crate::ui::centered(w, h, area);
-        f.render_widget(Clear, r);
-        let heading = match (&self.kind, self.task) {
-            (Kind::New, false) => " New event ",
-            (Kind::New, true) => " New task ",
-            (Kind::Edit { .. }, false) => " Edit event ",
-            (Kind::Edit { .. }, true) => " Edit task ",
-        };
-        let block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).title(heading).border_style(Style::default().fg(theme.accent()));
-        let inner = block.inner(r);
-        f.render_widget(block, r);
-        let buf = f.buffer_mut();
-        let label_w = 12u16;
-        let value_x = inner.x + label_w;
-        let value_w = inner.width.saturating_sub(label_w + 1);
-        let mut cursor: Option<(u16, u16)> = None;
-        let rows: [(Field, &str); 12] = [
-            (Field::Title, "Title"),
-            (Field::AllDay, "All day"),
-            (Field::StartDate, "Starts"),
-            (Field::StartTime, "  at"),
-            (Field::EndDate, "Ends"),
-            (Field::EndTime, "  at"),
-            (Field::Location, "Location"),
-            (Field::Notes, "Notes"),
-            (Field::Calendar, "Calendar"),
-            (Field::Repeat, "Repeat"),
-            (Field::Reminders, "Reminders"),
-            (Field::SaveButton, ""),
-        ];
-        for (n, (field, label)) in rows.iter().enumerate() {
-            let y = inner.y + n as u16;
-            if y >= inner.y + inner.height.saturating_sub(2) {
-                break;
-            }
-            let focused = self.field() == *field;
-            let label_style = if focused { Style::default().fg(theme.accent()).add_modifier(Modifier::BOLD) } else { theme.dim() };
-            put(buf, inner.x + 1, y, label, label_w - 1, label_style);
-            let value_style = if focused { Style::default().add_modifier(Modifier::UNDERLINED) } else { Style::default() };
-            let text_field = |input: &Input| -> (String, u16) { input.view(value_w as usize) };
-            match field {
-                Field::AllDay => {
-                    put(buf, value_x, y, if self.all_day { "[x]" } else { "[ ]" }, value_w, value_style);
+    /// What a date or time field comes to, said beside it: how a date is read, how long the
+    /// event is, or that it cannot be read.
+    fn reading(&self, field: Field) -> Option<(String, bool)> {
+        let date = |s: &str| fmt::parse_date(s, self.today);
+        let (sd, ed) = (date(&self.start_date.text), date(&self.end_date.text));
+        match field {
+            Field::StartDate | Field::StartTime => {
+                if sd.is_none() || (!self.all_day && parse_time(&self.start_time.text).is_none()) {
+                    return Some(("?".to_string(), true));
                 }
-                Field::StartTime | Field::EndTime if self.all_day => {
-                    put(buf, value_x, y, "—", value_w, theme.dim());
+                let read = sd.map(fmt::day_long)?;
+                (read != self.start_date.text.trim()).then_some((read, false))
+            }
+            _ => {
+                let (Some(sd), Some(ed)) = (sd, ed) else { return Some(("?".to_string(), true)) };
+                let minutes = if self.all_day {
+                    ((ed - sd).num_days() + 1) * 1440
+                } else {
+                    let (Some((sh, sm)), Some((eh, em))) = (parse_time(&self.start_time.text), parse_time(&self.end_time.text)) else {
+                        return Some(("?".to_string(), true));
+                    };
+                    (ed - sd).num_days() * 1440 + (eh as i64 * 60 + em as i64) - (sh as i64 * 60 + sm as i64)
+                };
+                if minutes < 0 || (self.all_day && minutes == 0) {
+                    return Some(("before it starts".to_string(), true));
+                }
+                Some((if self.all_day && minutes == 1440 { "1 day".to_string() } else { fmt::length(minutes) }, false))
+            }
+        }
+    }
+
+    /// Draws the form. Answers its card, and where the text cursor goes.
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, app: &App, hits: &mut Hits) -> (Rect, Option<(u16, u16)>) {
+        let theme = app.theme;
+        // The rows, each a field or two that share it, with its height.
+        let notes_h = if area.height >= 26 { 4 } else { 2 };
+        let rows: [(&[Field], Icon, &str, u16); 9] = [
+            (&[Field::Title], Icon::Calendar, "Title", 1),
+            (&[Field::AllDay], Icon::Today, "All day", 1),
+            (&[Field::StartDate, Field::StartTime], Icon::Clock, "Starts", 1),
+            (&[Field::EndDate, Field::EndTime], Icon::Clock, "Ends", 1),
+            (&[Field::Location], Icon::Where, "Where", 1),
+            (&[Field::Notes], Icon::Notes, "Notes", notes_h),
+            (&[Field::Calendar], Icon::Month, "Calendar", 1),
+            (&[Field::Repeat], Icon::Repeat, "Repeats", 1),
+            (&[Field::Reminders], Icon::Bell, "Reminders", 1),
+        ];
+        // A blank row between each, where there is room for them.
+        let content: u16 = rows.iter().map(|(_, _, _, h)| h).sum();
+        let gap = u16::from(area.height >= content + rows.len() as u16 + 8);
+        let full = content + gap * (rows.len() as u16 - 1);
+        let w = 72.min(area.width.saturating_sub(2));
+        let r = centered(w, (full + 8).min(area.height.saturating_sub(1)), area);
+        hits.push((r, Hit::Card));
+        let tint = self.calendars.get(self.calendar).map_or(theme.accent, |c| theme.cal(c.color));
+        let inner = popup(buf, &theme, r, tint);
+        let (icon, heading) = match (&self.kind, self.task) {
+            (Kind::New, false) => (Icon::Add, "New event"),
+            (Kind::New, true) => (Icon::Add, "New task"),
+            (Kind::Edit { .. }, false) => (Icon::Edit, "Edit event"),
+            (Kind::Edit { .. }, true) => (Icon::Edit, "Edit task"),
+        };
+        bold(buf, inner.x, inner.y, &app.icons.label(icon, heading), inner.width, theme.strong);
+        let foot_y = inner.bottom().saturating_sub(1);
+        let body = Rect::new(inner.x, inner.y + 2, inner.width, foot_y.saturating_sub(inner.y + 3));
+
+        let focus = self.field();
+        // Scrolled so the field in use is in sight, when the form is taller than its room.
+        let (mut y, mut focus_end) = (0u16, 0u16);
+        for (fields, _, _, h) in &rows {
+            if fields.contains(&focus) {
+                focus_end = y + h;
+            }
+            y += h + gap;
+        }
+        let skip = focus_end.saturating_sub(body.height);
+
+        let label_w = if app.icons.nerd { 14 } else { 11 };
+        let x = body.x + label_w;
+        let value_w = body.width.saturating_sub(label_w);
+        let mut cursor = None;
+        let mut top = 0u16;
+        for (fields, icon, label, h) in rows {
+            let (from, to) = (top, top + h);
+            top = to + gap;
+            if from < skip || to > skip + body.height {
+                continue;
+            }
+            let y = body.y + from - skip;
+            let here = fields.contains(&focus);
+            let label = if app.icons.nerd { app.icons.label(icon, label) } else { label.to_string() };
+            if here {
+                bold(buf, body.x, y, &label, label_w - 1, theme.accent);
+            } else {
+                put(buf, body.x, y, &label, label_w - 1, theme.muted);
+            }
+            let line = Rect::new(x, y, value_w, 1);
+            match fields[0] {
+                Field::Title => cursor = cursor.or(field(buf, &theme, line, &self.title, if self.task { "What to do" } else { "What is it?" }, here)),
+                Field::Location => cursor = cursor.or(field(buf, &theme, line, &self.location, "", here)),
+                Field::Reminders => cursor = cursor.or(field(buf, &theme, line, &self.reminders, "the calendar's own (or 10, 1h, 1d)", here)),
+                Field::AllDay => {
+                    // A switch: its knob to the right, in colour, when it is on.
+                    let on = if here { theme.accent } else { mix(theme.raised, theme.accent, 0.75) };
+                    let (bg, knob) = if self.all_day { (on, 3) } else { (mix(theme.raised, theme.text, 0.22), 1) };
+                    pill(buf, &app.icons, x, y, "   ", bg, bg);
+                    put(buf, x + knob, y, "●", 1, if self.all_day { theme.on(bg) } else { theme.text });
+                    put(buf, x + 6, y, if self.all_day { "yes" } else { "no" }, value_w.saturating_sub(6), theme.text);
+                }
+                Field::StartDate | Field::EndDate => {
+                    let (date, time, at) = if fields[0] == Field::StartDate { (&self.start_date, &self.start_time, Field::StartTime) } else { (&self.end_date, &self.end_time, Field::EndTime) };
+                    let date_w = 19.min(value_w);
+                    cursor = cursor.or(field(buf, &theme, Rect::new(x, y, date_w, 1), date, "", focus == fields[0]));
+                    let mut next = x + date_w + 1;
+                    if !self.all_day && next + 10 <= line.right() {
+                        cursor = cursor.or(field(buf, &theme, Rect::new(next, y, 10, 1), time, "", focus == at));
+                        next += 11;
+                    }
+                    if let Some((text, bad)) = self.reading(fields[0]) {
+                        put(buf, next + 1, y, &text, line.right().saturating_sub(next + 1), if bad { theme.red } else { theme.muted });
+                    }
+                }
+                Field::Notes => {
+                    let space = Rect::new(x, y, value_w, h);
+                    let under = bg_at(buf, x, y, theme.raised);
+                    let bg = mix(under, theme.bg, if here { 0.75 } else { 0.25 });
+                    fill(buf, space, bg);
+                    let mut notes = self.notes.borrow_mut();
+                    notes.set_style(Style::default().fg(color(theme.text)).bg(color(bg)));
+                    notes.set_cursor_style(if here { Style::default().add_modifier(Modifier::REVERSED) } else { Style::default() });
+                    Widget::render(&*notes, Rect::new(x + 1, y, value_w.saturating_sub(2), h), buf);
                 }
                 Field::Calendar => match self.calendars.get(self.calendar) {
                     Some(c) => {
-                        put(buf, value_x, y, "●", 1, Style::default().fg(theme.cal(c.color)));
-                        let text = if focused { format!("◀ {} ▶", c.title) } else { c.title.clone() };
-                        put(buf, value_x + 2, y, &text, value_w.saturating_sub(2), value_style);
+                        put(buf, x, y, "●", 1, theme.cal(c.color));
+                        self.choice(buf, app, x + 2, line, &c.title, here, hits);
                     }
-                    None => put(buf, value_x, y, "(no calendar)", value_w, theme.error()),
+                    None => {
+                        put(buf, x, y, "(no calendar)", value_w, theme.red);
+                    }
                 },
-                Field::Repeat => {
+                _ => {
                     let name = if self.repeat == CUSTOM {
                         format!("Custom: {}", self.custom_rule.as_deref().map(fmt::rrule_words).unwrap_or_default())
                     } else {
                         REPEATS[self.repeat.min(CUSTOM - 1)].to_string()
                     };
-                    let text = if focused { format!("◀ {name} ▶") } else { name };
-                    put(buf, value_x, y, &text, value_w, value_style);
-                }
-                Field::SaveButton => {
-                    let style = if focused { theme.selected().add_modifier(Modifier::BOLD) } else { Style::default().add_modifier(Modifier::BOLD) };
-                    put(buf, value_x, y, "[ Save ]", value_w, style);
-                }
-                _ => {
-                    let input = match field {
-                        Field::Title => &self.title,
-                        Field::StartDate => &self.start_date,
-                        Field::StartTime => &self.start_time,
-                        Field::EndDate => &self.end_date,
-                        Field::EndTime => &self.end_time,
-                        Field::Location => &self.location,
-                        Field::Notes => &self.notes,
-                        _ => &self.reminders,
-                    };
-                    let (shown, col) = text_field(input);
-                    if focused {
-                        fill(buf, Rect::new(value_x, y, value_w, 1), Style::default().bg(theme.rgb(0x30, 0x30, 0x30)));
-                        cursor = Some((value_x + col, y));
-                    }
-                    let style = if focused { Style::default().bg(theme.rgb(0x30, 0x30, 0x30)) } else { Style::default() };
-                    put(buf, value_x, y, &shown, value_w, style);
-                    if *field == Field::Reminders && input.text.is_empty() && !focused {
-                        put(buf, value_x, y, "calendar's own (10, 1h, 1d)", value_w, theme.dim());
-                    }
+                    self.choice(buf, app, x, line, &name, here, hits);
                 }
             }
         }
-        let foot_y = inner.y + inner.height.saturating_sub(1);
+
+        // The foot: Save, then what is wrong or the keys.
+        let saving = focus == Field::SaveButton;
+        let save = app.icons.label(Icon::Good, "Save");
+        let save = save.trim_start_matches("✓ ");
+        let (fg, bg) = if saving { (theme.on(theme.accent), theme.accent) } else { (theme.text, mix(theme.raised, theme.accent, 0.35)) };
+        let end = pill(buf, &app.icons, inner.x, foot_y, save, fg, bg);
+        hits.push((Rect::new(inner.x, foot_y, pill_width(save), 1), Hit::Key(KeyCode::F(2))));
+        let rest = Rect::new(end + 2, foot_y, inner.right().saturating_sub(end + 2), 1);
         match &self.error {
-            Some(e) => put(buf, inner.x + 1, foot_y, e, inner.width.saturating_sub(2), theme.error()),
-            None => put(buf, inner.x + 1, foot_y, "Tab next · ←/→ choose · Ctrl-S save · Esc cancel", inner.width.saturating_sub(2), theme.dim()),
+            Some(e) => {
+                put(buf, rest.x, foot_y, e, rest.width, theme.red);
+            }
+            None => {
+                let hints: [KeyHint; 4] = [("tab", "next", Some(KeyCode::Tab)), ("ctrl-s", "save", Some(KeyCode::F(2))), ("esc", "cancel", Some(KeyCode::Esc)), ("← →", "choose", None)];
+                keys(buf, &theme, &app.icons, rest, &hints, hits);
+            }
         }
-        if let Some((x, y)) = cursor {
-            f.set_cursor_position((x, y));
+        (r, cursor)
+    }
+
+    /// One of several choices, with arrows to change it while it is in use.
+    #[allow(clippy::too_many_arguments)]
+    fn choice(&self, buf: &mut Buffer, app: &App, x: u16, line: Rect, text: &str, here: bool, hits: &mut Hits) {
+        let theme = app.theme;
+        let room = line.right().saturating_sub(x);
+        if !here {
+            put(buf, x, line.y, text, room, theme.text);
+            return;
         }
+        put(buf, x, line.y, "◂", 1, theme.accent);
+        let used = bold(buf, x + 2, line.y, text, room.saturating_sub(4), theme.text);
+        put(buf, x + used + 3, line.y, "▸", 1, theme.accent);
+        hits.push((Rect::new(x, line.y, 2, 1), Hit::Key(KeyCode::Left)));
+        hits.push((Rect::new(x + 2, line.y, used + 2, 1), Hit::Key(KeyCode::Right)));
     }
 }

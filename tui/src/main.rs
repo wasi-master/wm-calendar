@@ -7,9 +7,11 @@
 
 mod app;
 mod cli;
+mod commands;
 mod ffi;
 mod fmt;
 mod model;
+mod share;
 mod ui;
 
 use std::path::PathBuf;

@@ -2,14 +2,15 @@
 //! core. Drawing is in ui/.
 
 use std::cell::Cell;
-use std::io::{self, Stdout};
+use std::io::{self, IsTerminal, Stdout};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use chrono::{Datelike, Local, NaiveDate, Timelike};
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, Timelike};
+use crossterm::clipboard::CopyToClipboard;
 use crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
     MouseEventKind,
@@ -20,12 +21,17 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 use serde_json::{json, Value};
 
+use crate::commands::{self, Action};
 use crate::ffi::Core;
 use crate::fmt;
 use crate::model::{self, Account, Calendar, Digest, HistoryEntry, Instance, ItemDetail, Parsed, Preview, Status, SyncRun, Task};
+use crate::share;
 use crate::ui::editor::{CalChoice, Editor, EditorAction, Save};
+use crate::ui::fx::Fx;
+use crate::ui::icons::Icons;
 use crate::ui::input::Input;
-use crate::ui::{self, Hit, Hits, Theme};
+use crate::ui::theme::{self, Theme};
+use crate::ui::{self, Hit, Hits};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -38,10 +44,6 @@ pub enum View {
 
 impl View {
     pub const ALL: [View; 5] = [View::Month, View::Week, View::Day, View::Agenda, View::Year];
-
-    pub fn key(self) -> char {
-        (b'1' + self.index() as u8) as char
-    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -66,6 +68,8 @@ impl View {
 pub struct Message {
     pub text: String,
     pub error: bool,
+    /// Tells one message from the next, so each comes in with its own animation.
+    pub id: u64,
     at: Instant,
 }
 
@@ -79,6 +83,31 @@ pub struct Detail {
     pub item: Option<ItemDetail>,
     pub error: Option<String>,
     pub history: Option<Vec<HistoryEntry>>,
+    /// How far the details are scrolled; drawing holds it to what there is.
+    pub scroll: Cell<u16>,
+}
+
+/// The command palette.
+pub struct Palette {
+    pub input: Input,
+    /// Places in [`commands::COMMANDS`], best first, with what matched in each name.
+    pub found: Vec<(usize, Vec<usize>)>,
+    pub sel: usize,
+}
+
+/// The theme picker. The theme under the cursor is shown at once; Esc goes back to `before`.
+pub struct Themes {
+    pub list: Vec<(String, String)>,
+    pub sel: usize,
+    before: String,
+}
+
+pub struct Qr {
+    pub title: String,
+    pub when: String,
+    pub data: String,
+    /// The details it was opened from, to go back to.
+    back: Option<Box<Detail>>,
 }
 
 pub struct QuickAdd {
@@ -125,7 +154,11 @@ pub struct Accounts {
 
 pub enum Mode {
     Normal,
-    Help,
+    Help(Cell<u16>),
+    Palette(Palette),
+    Themes(Themes),
+    Clock,
+    Qr(Qr),
     Detail(Detail),
     Editor(Box<Editor>),
     QuickAdd(QuickAdd),
@@ -141,6 +174,11 @@ pub struct App {
     core: Arc<Core>,
     pub status: Status,
     pub theme: Theme,
+    theme_key: String,
+    light_terminal: bool,
+    pub icons: Icons,
+    pub sidebar: bool,
+    pub motion: bool,
     pub view: View,
     pub cursor: NaiveDate,
     /// The selected event: its place in the cursor day's list, or in the agenda.
@@ -148,12 +186,17 @@ pub struct App {
     pub calendars: Vec<Calendar>,
     pub events: Vec<Instance>,
     loaded: Option<(NaiveDate, NaiveDate)>,
+    /// The week from today, whatever days are on screen: what is on now and what is next.
+    soon: Vec<Instance>,
+    soon_day: Option<NaiveDate>,
     pub digests: Vec<Digest>,
     digest_year: Option<i32>,
     pub tasks: Vec<Task>,
     pub mode: Mode,
     pub pane: Option<Pane>,
     pub message: Option<Message>,
+    messages: u64,
+    started: Instant,
     data_version: i64,
     last_poll: Instant,
     sync_rx: Option<Receiver<Result<Value>>>,
@@ -169,6 +212,8 @@ pub struct App {
 }
 
 pub fn run(core: Core, status: Status) -> Result<()> {
+    let mut app = App::new(Arc::new(core), status);
+    app.load_settings();
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     if let Err(e) = execute!(stdout, EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste) {
@@ -184,11 +229,21 @@ pub fn run(core: Core, status: Status) -> Result<()> {
     let result = (|| -> Result<()> {
         let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
         terminal.clear()?;
-        let mut app = App::new(Arc::new(core), status);
         app.main_loop(&mut terminal)
     })();
     restore();
     result
+}
+
+/// Whether the terminal's background is light. Asked before the calendar takes the screen; a
+/// terminal that does not answer counts as dark.
+fn light_terminal() -> bool {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return false;
+    }
+    let mut options = terminal_colorsaurus::QueryOptions::default();
+    options.timeout = Duration::from_millis(300);
+    matches!(terminal_colorsaurus::theme_mode(options), Ok(terminal_colorsaurus::ThemeMode::Light))
 }
 
 fn restore() {
@@ -204,19 +259,28 @@ impl App {
             core,
             data_version: status.data_version,
             status,
-            theme: Theme::detect(),
+            theme: Theme::named("auto", false, theme::truecolor()),
+            theme_key: "auto".to_string(),
+            light_terminal: false,
+            icons: Icons::detect(None),
+            sidebar: true,
+            motion: true,
             view: View::Month,
             cursor: today,
             sel: 0,
             calendars: Vec::new(),
             events: Vec::new(),
             loaded: None,
+            soon: Vec::new(),
+            soon_day: None,
             digests: Vec::new(),
             digest_year: None,
             tasks: Vec::new(),
             mode: Mode::Normal,
             pane: None,
             message: None,
+            messages: 0,
+            started: Instant::now(),
             last_poll: Instant::now(),
             sync_rx: None,
             last_sync: None,
@@ -229,28 +293,66 @@ impl App {
         }
     }
 
-    fn main_loop(&mut self, terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> Result<()> {
-        self.refresh_calendars();
-        let view = self.load_setting("tui_view");
-        if let Some(v) = View::ALL.iter().find(|v| Some(v.name()) == view.as_deref()) {
+    fn load_settings(&mut self) {
+        let v = self.core.call("settings_get", &Value::Null).unwrap_or(Value::Null);
+        let get = |key: &str| v.get("values").and_then(|m| m.get(key)).and_then(Value::as_str);
+        if let Some(v) = View::ALL.iter().find(|v| Some(v.name()) == get("tui_view")) {
             self.view = *v;
         }
+        self.icons = Icons::detect(get("tui_icons"));
+        self.sidebar = get("tui_sidebar") != Some("off");
+        self.motion = get("tui_motion") != Some("off") && std::env::var("WMCAL_MOTION").as_deref() != Ok("off");
+        let key = std::env::var("WMCAL_THEME").ok().filter(|k| !k.is_empty()).or_else(|| get("tui_theme").map(str::to_string)).unwrap_or_default();
+        self.theme_key = if theme::all().iter().any(|(k, _)| *k == key) { key } else { "auto".to_string() };
+        self.light_terminal = light_terminal();
+        self.use_theme();
+    }
+
+    fn use_theme(&mut self) {
+        self.theme = Theme::named(&self.theme_key, self.light_terminal, self.theme.truecolor);
+    }
+
+    fn save_setting(&mut self, key: &str, value: &str) {
+        if let Err(e) = self.core.call("settings_set", &json!({ "values": { key: value } })) {
+            self.fail(e);
+        }
+    }
+
+    fn main_loop(&mut self, terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> Result<()> {
+        self.refresh_calendars();
+        self.refresh_tasks();
+        let mut fx = Fx::default();
         while !self.quit {
             self.ensure_loaded();
             let mut hits = Vec::new();
-            terminal.draw(|f| ui::draw(f, &*self, &mut hits))?;
+            terminal.draw(|f| ui::draw(f, &*self, &mut fx, &mut hits))?;
             self.hits = hits;
-            if event::poll(Duration::from_millis(250))? {
+            let wait = if fx.running() {
+                16
+            } else if self.syncing() {
+                80
+            } else {
+                250
+            };
+            // Everything already typed is taken before the next frame, so a held key never
+            // runs ahead of the screen.
+            let mut more = event::poll(Duration::from_millis(wait))?;
+            let mut taken = 0;
+            while more && !self.quit {
                 match event::read()? {
                     Event::Key(k) if k.kind != KeyEventKind::Release => self.on_key(k),
                     Event::Mouse(m) => self.on_mouse(m),
                     Event::Paste(s) => self.on_paste(&s),
                     _ => {}
                 }
+                self.ensure_loaded();
+                taken += 1;
+                more = taken < 64 && event::poll(Duration::ZERO)?;
             }
             self.tick();
         }
-        let _ = self.core.call("settings_set", &json!({ "values": { "tui_view": self.view.name() } }));
+        let name = self.view.name();
+        self.save_setting("tui_view", name);
         Ok(())
     }
 
@@ -258,11 +360,6 @@ impl App {
 
     pub fn today(&self) -> NaiveDate {
         Local::now().date_naive()
-    }
-
-    fn load_setting(&self, key: &str) -> Option<String> {
-        let v = self.core.call("settings_get", &Value::Null).ok()?;
-        v.get("values")?.get(key)?.as_str().map(str::to_string)
     }
 
     fn refresh_calendars(&mut self) {
@@ -298,12 +395,19 @@ impl App {
         }
     }
 
+    /// The days to have loaded: those on screen, and the month and week the sidebar shows.
+    fn load_range(&self) -> (NaiveDate, NaiveDate) {
+        let (a, b) = self.needed();
+        let ws = self.status.week_start();
+        let month = fmt::week_start(NaiveDate::from_ymd_opt(self.cursor.year(), self.cursor.month(), 1).unwrap_or(self.cursor), ws);
+        (a.min(month), b.max(fmt::add_days(month, 41)))
+    }
+
     fn ensure_loaded(&mut self) {
-        let want = self.needed();
+        let want = self.load_range();
         let covered = matches!(self.loaded, Some((a, b)) if a <= want.0 && want.1 <= b);
         if !covered {
-            let args = json!({ "from": model::day_text(want.0), "to": model::day_text(want.1) });
-            match self.core.call("instances", &args).and_then(model::instances) {
+            match self.read_instances(want.0, want.1) {
                 Ok(list) => self.events = list,
                 Err(e) => {
                     self.events.clear();
@@ -312,6 +416,17 @@ impl App {
             }
             self.loaded = Some(want);
             self.clamp_sel();
+        }
+        let today = self.today();
+        if self.soon_day != Some(today) {
+            match self.read_instances(today, fmt::add_days(today, 7)) {
+                Ok(list) => self.soon = list,
+                Err(e) => {
+                    self.soon.clear();
+                    self.fail(e);
+                }
+            }
+            self.soon_day = Some(today);
         }
         if self.view == View::Year && self.digest_year != Some(self.cursor.year()) {
             let y = self.cursor.year();
@@ -327,14 +442,45 @@ impl App {
         }
     }
 
+    fn read_instances(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<Instance>> {
+        self.core.call("instances", &json!({ "from": model::day_text(from), "to": model::day_text(to) })).and_then(model::instances)
+    }
+
+    /// Has the events read again before the next frame.
+    fn stale(&mut self) {
+        self.loaded = None;
+        self.soon_day = None;
+        self.digest_year = None;
+    }
+
     /// After any change: everything is read again before the next frame.
     fn changed(&mut self) {
-        self.loaded = None;
-        self.digest_year = None;
+        self.stale();
         self.refresh_calendars();
-        if matches!(self.pane, Some(Pane::Tasks { .. })) {
-            self.refresh_tasks();
-        }
+        self.refresh_tasks();
+    }
+
+    fn timed_soon(&self) -> impl Iterator<Item = &Instance> {
+        self.soon.iter().filter(|e| !e.all_day && !e.task && !e.cancelled())
+    }
+
+    /// The event on now; of several, the one that started last.
+    pub fn on_now(&self, now: NaiveDateTime) -> Option<&Instance> {
+        self.timed_soon().filter(|e| e.s <= now && now < e.e).max_by_key(|e| e.s)
+    }
+
+    pub fn up_next(&self, now: NaiveDateTime) -> Option<&Instance> {
+        self.timed_soon().filter(|e| e.s > now).min_by_key(|e| e.s)
+    }
+
+    /// Minutes of timed events on `d`, the part of each that falls on that day.
+    pub fn busy_minutes(&self, d: NaiveDate) -> i64 {
+        let (from, to) = (d.and_hms_opt(0, 0, 0).unwrap_or_default(), fmt::add_days(d, 1).and_hms_opt(0, 0, 0).unwrap_or_default());
+        self.events
+            .iter()
+            .filter(|e| !e.all_day && !e.task && e.busy && !e.cancelled() && e.touches(d))
+            .map(|e| (e.e.min(to) - e.s.max(from)).num_minutes().max(0))
+            .sum()
     }
 
     /// The events touching `d`, as places in `events`: whole days first, then by start.
@@ -392,32 +538,43 @@ impl App {
         self.calendars.iter().find(|c| c.id == id)
     }
 
-    pub fn period_title(&self) -> String {
+    /// The first day of the days on screen: when it changes, the page has been turned.
+    pub fn page_start(&self) -> NaiveDate {
         let c = self.cursor;
         match self.view {
-            View::Month => format!("{} {}", fmt::month_name(c.month()), c.year()),
+            View::Month => NaiveDate::from_ymd_opt(c.year(), c.month(), 1).unwrap_or(c),
+            View::Year => NaiveDate::from_ymd_opt(c.year(), 1, 1).unwrap_or(c),
+            _ => self.needed().0,
+        }
+    }
+
+    /// What days are shown: the part that stands out, and the rest.
+    pub fn period_title(&self) -> (String, String) {
+        let c = self.cursor;
+        match self.view {
+            View::Month => (fmt::month_name(c.month()).to_string(), c.year().to_string()),
             View::Week => {
                 let (a, b) = self.needed();
-                format!("{} – {}", a.format("%-d %b"), b.format("%-d %b %Y"))
+                let from = if a.month() == b.month() { a.format("%-d").to_string() } else { a.format("%-d %b").to_string() };
+                (format!("{from} – {}", b.format("%-d %b")), b.year().to_string())
             }
-            View::Day => c.format("%A %-d %B %Y").to_string(),
-            View::Agenda => format!("From {}", fmt::day_long(c)),
-            View::Year => c.year().to_string(),
+            View::Day => (c.format("%A %-d %B").to_string(), c.year().to_string()),
+            View::Agenda => ("Agenda".to_string(), format!("from {}", fmt::day_short(c))),
+            View::Year => (c.year().to_string(), String::new()),
         }
     }
 
-    pub fn hint(&self) -> String {
-        "? help · a quick add · n new · / search · T tasks · c calendars · s sync · q quit".to_string()
+    pub fn syncing(&self) -> bool {
+        self.sync_rx.is_some()
     }
 
-    pub fn sync_label(&self) -> String {
-        if self.sync_rx.is_some() {
-            "syncing…".to_string()
-        } else if let Some(at) = &self.last_sync {
-            format!("synced {at}")
-        } else {
-            String::new()
-        }
+    pub fn last_sync(&self) -> Option<&str> {
+        self.last_sync.as_deref()
+    }
+
+    /// Milliseconds since the calendar opened, for what moves by itself.
+    pub fn clock_ms(&self) -> u128 {
+        self.started.elapsed().as_millis()
     }
 
     pub fn h24(&self) -> bool {
@@ -427,11 +584,16 @@ impl App {
     // ---- messages --------------------------------------------------------------------------
 
     fn flash(&mut self, text: impl Into<String>) {
-        self.message = Some(Message { text: text.into(), error: false, at: Instant::now() });
+        self.say(text.into(), false);
     }
 
     fn fail(&mut self, e: impl std::fmt::Display) {
-        self.message = Some(Message { text: e.to_string(), error: true, at: Instant::now() });
+        self.say(e.to_string(), true);
+    }
+
+    fn say(&mut self, text: String, error: bool) {
+        self.messages += 1;
+        self.message = Some(Message { text, error, id: self.messages, at: Instant::now() });
     }
 
     // ---- the loop's housekeeping -----------------------------------------------------------
@@ -494,7 +656,8 @@ impl App {
             let _ = tx.send(core.call("sync", &args));
         });
         self.sync_rx = Some(rx);
-        self.flash("Syncing…");
+        // The foot of the screen says so while it runs.
+        self.message = None;
     }
 
     fn sync_done(&mut self, r: Result<Value>) {
@@ -536,6 +699,10 @@ impl App {
             self.quit = true;
             return;
         }
+        if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('p') && matches!(self.mode, Mode::Normal) {
+            self.act(Action::Palette);
+            return;
+        }
         let mode = std::mem::replace(&mut self.mode, Mode::Normal);
         let next = match mode {
             Mode::Normal => {
@@ -544,7 +711,18 @@ impl App {
                 }
                 return;
             }
-            Mode::Help => Mode::Normal,
+            Mode::Help(scroll) => match k.code {
+                KeyCode::Char('j') | KeyCode::Down => Mode::Help(Cell::new(scroll.get().saturating_add(1))),
+                KeyCode::Char('k') | KeyCode::Up => Mode::Help(Cell::new(scroll.get().saturating_sub(1))),
+                _ => Mode::Normal,
+            },
+            Mode::Palette(p) => self.palette_key(p, k),
+            Mode::Themes(t) => self.themes_key(t, k),
+            Mode::Clock => Mode::Normal,
+            Mode::Qr(q) => match (k.code, q.back) {
+                (KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q'), Some(d)) => Mode::Detail(*d),
+                _ => Mode::Normal,
+            },
             Mode::Detail(d) => self.detail_key(d, k),
             Mode::Editor(e) => self.editor_key(e, k),
             Mode::QuickAdd(q) => self.quick_key(q, k),
@@ -558,8 +736,6 @@ impl App {
 
     fn normal_key(&mut self, k: KeyEvent) {
         match k.code {
-            KeyCode::Char('q') => self.quit = true,
-            KeyCode::Char('?') => self.mode = Mode::Help,
             KeyCode::Char('h') | KeyCode::Left => self.move_days(-1),
             KeyCode::Char('l') | KeyCode::Right => self.move_days(1),
             KeyCode::Char('j') | KeyCode::Down => self.down(1),
@@ -570,48 +746,168 @@ impl App {
             KeyCode::Char('L') | KeyCode::PageDown => self.page(1),
             KeyCode::Tab => self.set_view(self.view.step(1)),
             KeyCode::BackTab => self.set_view(self.view.step(-1)),
-            KeyCode::Char(c @ '1'..='5') => self.set_view(View::ALL[(c as u8 - b'1') as usize]),
-            KeyCode::Char('t') => {
-                self.cursor = self.today();
-                self.sel = 0;
-                self.show_now();
-            }
-            KeyCode::Char('n') => self.mode = self.new_editor(false),
-            KeyCode::Char('a') => self.mode = Mode::QuickAdd(QuickAdd { input: Input::default(), parsed: None, error: None, task: false }),
-            KeyCode::Char('/') => self.mode = Mode::Search(Search { input: Input::default(), results: Vec::new(), sel: 0, error: None }),
             KeyCode::Enter => match self.selected() {
                 Some(i) => self.mode = self.open_detail(i),
                 None if matches!(self.view, View::Month | View::Year | View::Week) => self.set_view(View::Day),
                 None => {}
             },
-            KeyCode::Char('e') => {
-                if let Some(i) = self.selected() {
-                    self.mode = self.edit_instance(&i);
-                }
-            }
-            KeyCode::Char('d') | KeyCode::Delete => {
-                if let Some(i) = self.selected() {
-                    self.mode = self.start_delete(&i);
-                }
-            }
-            KeyCode::Char('x') => match self.selected() {
-                Some(i) if i.task => self.toggle_task(i.item),
-                _ => {}
-            },
-            KeyCode::Char('y') => {
-                if let Some(i) = self.selected() {
-                    self.duplicate(i.master);
-                }
-            }
-            KeyCode::Char('u') => self.undo(),
-            KeyCode::Char('s') => self.start_sync(None),
-            KeyCode::Char('S') => self.mode = self.open_accounts(),
-            KeyCode::Char('T') => self.toggle_pane(true),
-            KeyCode::Char('c') => self.toggle_pane(false),
-            KeyCode::Char('r') => self.reload(true),
+            KeyCode::Delete => self.act(Action::Delete),
             KeyCode::Esc => self.message = None,
+            _ if k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {}
+            code => {
+                if let Some(a) = commands::by_key(code) {
+                    self.act(a);
+                }
+            }
+        }
+    }
+
+    /// Does what a key or the command palette asks, from the calendar itself.
+    fn act(&mut self, a: Action) {
+        match a {
+            Action::Quit => self.quit = true,
+            Action::Help => self.mode = Mode::Help(Cell::new(0)),
+            Action::Palette => self.mode = Mode::Palette(Palette { input: Input::default(), found: commands::find(""), sel: 0 }),
+            Action::View(v) => self.set_view(v),
+            Action::Today => {
+                self.cursor = self.today();
+                self.sel = 0;
+                self.agenda_top.set(0);
+                self.show_now();
+            }
+            Action::New => self.mode = self.new_editor(false),
+            Action::QuickAdd => self.mode = Mode::QuickAdd(QuickAdd { input: Input::default(), parsed: None, error: None, task: false }),
+            Action::Search => self.mode = Mode::Search(Search { input: Input::default(), results: Vec::new(), sel: 0, error: None }),
+            Action::Undo => self.undo(),
+            Action::Sync => self.start_sync(None),
+            Action::Accounts => self.mode = self.open_accounts(),
+            Action::Tasks => self.toggle_pane(true),
+            Action::Calendars => self.toggle_pane(false),
+            Action::Reload => self.reload(true),
+            Action::Clock => self.mode = Mode::Clock,
+            Action::Themes => {
+                let list = theme::all();
+                let sel = list.iter().position(|(k, _)| *k == self.theme_key).unwrap_or(0);
+                self.mode = Mode::Themes(Themes { list, sel, before: self.theme_key.clone() });
+            }
+            Action::Sidebar => {
+                self.sidebar = !self.sidebar;
+                let on = if self.sidebar { "on" } else { "off" };
+                self.save_setting("tui_sidebar", on);
+            }
+            Action::Motion => {
+                self.motion = !self.motion;
+                let on = if self.motion { "on" } else { "off" };
+                self.flash(format!("Animations are {on}"));
+                self.save_setting("tui_motion", on);
+            }
+            Action::Icons => {
+                self.icons.nerd = !self.icons.nerd;
+                self.flash(if self.icons.nerd { "Nerd Font icons are on. If you see boxes, press i again" } else { "Nerd Font icons are off" });
+                let key = self.icons.key();
+                self.save_setting("tui_icons", key);
+            }
+            Action::Edit | Action::Delete | Action::Duplicate | Action::Tick | Action::Copy | Action::Qr => match self.selected() {
+                Some(i) => self.act_on(a, i),
+                None => self.flash("Choose an event first"),
+            },
+        }
+    }
+
+    fn act_on(&mut self, a: Action, i: Instance) {
+        match a {
+            Action::Edit => self.mode = self.edit_instance(&i),
+            Action::Delete => self.mode = self.start_delete(&i),
+            Action::Duplicate => self.duplicate(i.master),
+            Action::Tick if i.task => self.toggle_task(i.item),
+            Action::Tick => self.flash("Only tasks can be ticked off"),
+            Action::Copy | Action::Qr => {
+                let Mode::Detail(d) = self.open_detail(i) else { return };
+                match (&d.item, a) {
+                    (None, _) => self.fail(d.error.unwrap_or_default()),
+                    (Some(item), Action::Copy) => {
+                        let item = item.clone();
+                        self.copy(&item);
+                    }
+                    (Some(item), _) => {
+                        if let Some(q) = self.qr(&item.clone()) {
+                            self.mode = Mode::Qr(q);
+                        }
+                    }
+                }
+            }
             _ => {}
         }
+    }
+
+    /// Sends the event's text to the clipboard through the terminal, which works over SSH too.
+    /// The terminal does not say whether it took it.
+    fn copy(&mut self, d: &ItemDetail) {
+        match execute!(io::stdout(), CopyToClipboard::to_clipboard_from(share::text(d, self.h24()))) {
+            Ok(()) => self.flash("Sent to the clipboard (some terminals have this turned off)"),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn qr(&mut self, d: &ItemDetail) -> Option<Qr> {
+        if d.task {
+            self.flash("Phones only take events from a QR code, not tasks");
+            return None;
+        }
+        let Some(data) = share::vevent(d) else {
+            self.fail("This event has no time to share");
+            return None;
+        };
+        Some(Qr { title: d.title.clone(), when: fmt::when(d.all_day, &d.start, &d.end, self.h24()), data, back: None })
+    }
+
+    fn palette_key(&mut self, mut p: Palette, k: KeyEvent) -> Mode {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        match k.code {
+            KeyCode::Esc => return Mode::Normal,
+            KeyCode::Down => p.sel = (p.sel + 1).min(p.found.len().saturating_sub(1)),
+            KeyCode::Up => p.sel = p.sel.saturating_sub(1),
+            KeyCode::Char('n') if ctrl => p.sel = (p.sel + 1).min(p.found.len().saturating_sub(1)),
+            KeyCode::Char('p') if ctrl => p.sel = p.sel.saturating_sub(1),
+            KeyCode::Enter => {
+                if let Some((i, _)) = p.found.get(p.sel) {
+                    self.act(commands::COMMANDS[*i].action);
+                    return std::mem::replace(&mut self.mode, Mode::Normal);
+                }
+            }
+            _ => {
+                if p.input.key(k) {
+                    p.found = commands::find(&p.input.text);
+                    p.sel = 0;
+                }
+            }
+        }
+        Mode::Palette(p)
+    }
+
+    fn themes_key(&mut self, mut t: Themes, k: KeyEvent) -> Mode {
+        match k.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('p') => {
+                self.theme_key = t.before;
+                self.use_theme();
+                return Mode::Normal;
+            }
+            KeyCode::Enter => {
+                let key = self.theme_key.clone();
+                self.save_setting("tui_theme", &key);
+                return Mode::Normal;
+            }
+            KeyCode::Char('j') | KeyCode::Down => t.sel = (t.sel + 1).min(t.list.len() - 1),
+            KeyCode::Char('k') | KeyCode::Up => t.sel = t.sel.saturating_sub(1),
+            _ => {}
+        }
+        self.show_theme(&t);
+        Mode::Themes(t)
+    }
+
+    fn show_theme(&mut self, t: &Themes) {
+        self.theme_key = t.list[t.sel].0.clone();
+        self.use_theme();
     }
 
     fn move_days(&mut self, n: i64) {
@@ -785,7 +1081,26 @@ impl App {
                 self.toggle_task(d.inst.item);
                 Mode::Normal
             }
+            KeyCode::Char('j') | KeyCode::Down => {
+                d.scroll.set(d.scroll.get().saturating_add(1));
+                Mode::Detail(d)
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                d.scroll.set(d.scroll.get().saturating_sub(1));
+                Mode::Detail(d)
+            }
+            KeyCode::Char('Y') => {
+                if let Some(item) = d.item.clone() {
+                    self.copy(&item);
+                }
+                Mode::Detail(d)
+            }
+            KeyCode::Char('Q') => match d.item.clone().and_then(|item| self.qr(&item)) {
+                Some(q) => Mode::Qr(Qr { back: Some(Box::new(d)), ..q }),
+                None => Mode::Detail(d),
+            },
             KeyCode::Char('h') => {
+                d.scroll.set(0);
                 if d.history.is_some() {
                     d.history = None;
                 } else {
@@ -869,6 +1184,12 @@ impl App {
             Mode::Editor(mut e) => {
                 e.paste(s);
                 Mode::Editor(e)
+            }
+            Mode::Palette(mut p) => {
+                p.input.insert_str(s);
+                p.found = commands::find(&p.input.text);
+                p.sel = 0;
+                Mode::Palette(p)
             }
             other => other,
         };
@@ -1009,33 +1330,51 @@ impl App {
 
     fn click(&mut self, x: u16, y: u16, double: bool) {
         let hit = self.hit_at(x, y);
+        // A key shown on screen does what pressing it does.
+        if let Some(Hit::Key(code)) = hit {
+            self.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+            return;
+        }
         let mode = std::mem::replace(&mut self.mode, Mode::Normal);
-        self.mode = match mode {
-            Mode::Normal => {
+        self.mode = match (mode, hit) {
+            (Mode::Normal, hit) => {
                 self.click_normal(hit, double);
                 return;
             }
-            Mode::Search(s) => match hit {
-                Some(Hit::Result(i)) => match s.results.get(i).cloned() {
-                    Some(inst) => {
-                        self.cursor = inst.first;
-                        self.sel = 0;
-                        self.open_detail(inst)
-                    }
-                    None => Mode::Search(s),
-                },
-                _ => Mode::Search(s),
+            (Mode::Search(s), Some(Hit::Result(i))) => match s.results.get(i).cloned() {
+                Some(inst) => {
+                    self.cursor = inst.first;
+                    self.sel = 0;
+                    self.open_detail(inst)
+                }
+                None => Mode::Search(s),
             },
-            // A click closes what only shows something.
-            Mode::Help => Mode::Normal,
-            Mode::Detail(d) => {
-                if hit.is_none() {
-                    Mode::Detail(d)
+            (Mode::Palette(mut p), Some(Hit::Result(i))) => {
+                p.sel = i;
+                self.palette_key(p, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            }
+            (Mode::Themes(mut t), Some(Hit::Result(i))) if i < t.list.len() => {
+                t.sel = i;
+                self.show_theme(&t);
+                if double {
+                    self.themes_key(t, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
                 } else {
-                    Mode::Normal
+                    Mode::Themes(t)
                 }
             }
-            other => other,
+            (Mode::Accounts(mut a), Some(Hit::Result(i))) if i < a.list.len() => {
+                a.sel = i;
+                Mode::Accounts(a)
+            }
+            (Mode::Scope(mut p), Some(Hit::Result(i))) => {
+                p.sel = i.min(2);
+                self.scope_key(p, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            }
+            // Outside its card, a click closes what holds nothing typed.
+            (Mode::Clock | Mode::Help(_) | Mode::Detail(_) | Mode::Palette(_) | Mode::Accounts(_), None) => Mode::Normal,
+            (Mode::Qr(q), None) => q.back.map_or(Mode::Normal, |d| Mode::Detail(*d)),
+            (Mode::Themes(t), None) => self.themes_key(t, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            (other, _) => other,
         };
     }
 
@@ -1074,18 +1413,32 @@ impl App {
                 }
                 Some(Pane::Calendars { sel }) => {
                     *sel = i;
-                    if let Some(c) = self.calendars.get(i) {
-                        let (id, visible) = (c.id, c.visible);
-                        self.set_visible(id, !visible);
-                    }
+                    self.flip_calendar(i);
                 }
                 None => {}
             },
+            Some(Hit::Calendar(i)) => self.flip_calendar(i),
+            Some(Hit::Tasks) => {
+                if !matches!(self.pane, Some(Pane::Tasks { .. })) {
+                    self.toggle_pane(true);
+                }
+            }
             _ => {}
         }
     }
 
+    fn flip_calendar(&mut self, i: usize) {
+        if let Some(c) = self.calendars.get(i) {
+            let (id, visible) = (c.id, c.visible);
+            self.set_visible(id, !visible);
+        }
+    }
+
     fn scroll(&mut self, n: i32) {
+        if matches!(self.mode, Mode::Help(_) | Mode::Detail(_) | Mode::Palette(_) | Mode::Themes(_) | Mode::Accounts(_)) {
+            self.on_key(KeyEvent::new(if n > 0 { KeyCode::Down } else { KeyCode::Up }, KeyModifiers::NONE));
+            return;
+        }
         match &mut self.mode {
             Mode::Search(s) => {
                 s.sel = (s.sel as i64 + n as i64).clamp(0, s.results.len().saturating_sub(1) as i64) as usize;
@@ -1112,7 +1465,7 @@ impl App {
             Ok(d) => (Some(d), None),
             Err(e) => (None, Some(e.to_string())),
         };
-        Mode::Detail(Detail { inst, item, error, history: None })
+        Mode::Detail(Detail { inst, item, error, history: None, scroll: Cell::new(0) })
     }
 
     fn writable_choices(&self, task: bool) -> Vec<CalChoice> {
@@ -1132,7 +1485,7 @@ impl App {
         let hour = if self.cursor == self.today() { (Local::now().hour() + 1).min(23) } else { 9 };
         let def = self.status.default_calendar;
         let length = self.status.default_length.clamp(5, 24 * 60);
-        Mode::Editor(Box::new(Editor::new_event(self.cursor, hour, length, choices, def, task)))
+        Mode::Editor(Box::new(Editor::new_event(self.cursor, hour, length, choices, def, task, self.today(), self.h24())))
     }
 
     fn edit_instance(&mut self, inst: &Instance) -> Mode {
@@ -1144,7 +1497,7 @@ impl App {
         match self.core.call("item", &args).and_then(|v| model::from_value::<ItemDetail>(v, "event")) {
             Ok(d) => {
                 let choices = self.writable_choices(d.task);
-                Mode::Editor(Box::new(Editor::edit(&d, choices)))
+                Mode::Editor(Box::new(Editor::edit(&d, choices, self.today(), self.h24())))
             }
             Err(e) => {
                 self.fail(e);
@@ -1298,8 +1651,7 @@ impl App {
                 if let Ok(list) = model::from_value::<Vec<Calendar>>(v, "calendars") {
                     self.calendars = list;
                 }
-                self.loaded = None;
-                self.digest_year = None;
+                self.stale();
             }
             Err(e) => self.fail(e),
         }
@@ -1313,5 +1665,144 @@ impl App {
                 Mode::Normal
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    const SIZES: ([u16; 11], [u16; 8]) = ([20, 30, 37, 48, 60, 79, 94, 100, 120, 140, 230], [5, 8, 12, 16, 22, 30, 42, 70]);
+
+    fn check(app: &App, fx: &mut Fx, w: u16, h: u16) -> Hits {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        let mut hits = Vec::new();
+        let cursor = ui::render(&mut buf, app, fx, &mut hits);
+        if let Some((x, y)) = cursor {
+            assert!(x < w && y < h, "the cursor is off a {w}x{h} screen: {x},{y}");
+        }
+        for (r, hit) in &hits {
+            if *hit == Hit::Card {
+                assert_eq!(r.intersection(area), *r, "a popup is off a {w}x{h} screen");
+            }
+        }
+        // Every cell has been drawn on, and in the colours the terminal has.
+        for c in &buf.content {
+            let rgb = |c: ratatui::style::Color| matches!(c, ratatui::style::Color::Rgb(..));
+            assert_eq!(rgb(c.bg), app.theme.truecolor, "{w}x{h}: {c:?}");
+            assert!(app.theme.truecolor || !rgb(c.fg), "{w}x{h}: {c:?}");
+        }
+        hits
+    }
+
+    /// One test, for the core keeps one store.
+    #[test]
+    fn every_screen_draws_at_every_size() {
+        let dir = std::env::temp_dir().join(format!("wmcal-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (core, status) = Core::open(dir.to_str().unwrap()).unwrap();
+        let mut app = App::new(Arc::new(core), model::from_value(status, "status").unwrap());
+        app.refresh_calendars();
+        app.refresh_tasks();
+
+        // Something to show, long enough to be in the way.
+        for text in ["A meeting about the meeting we had about meetings today at 1pm 日本語のタイトル", "Lunch today at 1pm", "x today at 1pm"] {
+            app.core.call("save", &json!({ "text": text })).unwrap();
+        }
+        app.changed();
+        app.ensure_loaded();
+        let inst = app.events.iter().find(|e| e.title.starts_with("Lunch")).cloned().expect("what was saved is there");
+        let long: ItemDetail = serde_json::from_value(json!({
+            "id": 1, "master": 1, "uid": "u", "calendar": 1, "title": "Long", "allDay": false, "start": "2026-11-27T13:00", "end": "2026-11-27T14:00",
+            "occurrence": "2026-11-27T13:00", "location": "A very long street name indeed, ".repeat(6), "notes": "Line\n\n".repeat(60), "zone": "Europe/Lisbon",
+            "attendees": (0..30).map(|i| json!({ "email": format!("somebody.with.a.long.name.{i}@example.com") })).collect::<Vec<_>>()
+        }))
+        .unwrap();
+
+        type Open = fn(&mut App, &Instance, &ItemDetail) -> Mode;
+        let modes: [Open; 14] = [
+            |_, _, _| Mode::Normal,
+            |_, _, _| Mode::Clock,
+            |_, _, _| Mode::Help(Cell::new(900)),
+            |a, i, _| a.open_detail(i.clone()),
+            |_, i, l| Mode::Detail(Detail { inst: i.clone(), item: Some(l.clone()), error: None, history: Some(Vec::new()), scroll: Cell::new(9999) }),
+            |a, _, _| a.new_editor(false),
+            |a, i, _| a.edit_instance(i),
+            |_, _, _| Mode::QuickAdd(QuickAdd { input: Input::new(&"word ".repeat(40)), parsed: None, error: None, task: true }),
+            |_, i, _| Mode::Search(Search { input: Input::new("lunch"), results: vec![i.clone(); 70], sel: 69, error: None }),
+            |a, i, _| a.scope_prompt(Pending::Delete, i.master, i.occurrence.clone(), i.title.clone()),
+            |a, i, _| a.start_delete(i),
+            |a, _, _| a.open_accounts(),
+            |_, _, _| Mode::Palette(Palette { input: Input::default(), found: commands::find(""), sel: 25 }),
+            |a, _, l| a.qr(l).map_or(Mode::Normal, Mode::Qr),
+        ];
+        for (key, light, nerd, true_color) in [("auto", false, true, true), ("auto", true, false, false), ("dracula", false, true, false)] {
+            app.theme = Theme::named(key, light, true_color);
+            app.icons = Icons { nerd };
+            for view in View::ALL {
+                app.set_view(view);
+                for pane in [None, Some(true), Some(false)] {
+                    app.pane = pane.map(|tasks| if tasks { Pane::Tasks { sel: 3, show_done: true } } else { Pane::Calendars { sel: 2 } });
+                    app.ensure_loaded();
+                    // What opens over the page is the same over any of them.
+                    let opened = if view == View::Week && pane.is_none() { modes.len() } else { 1 };
+                    for open in modes.into_iter().take(opened) {
+                        app.mode = open(&mut app, &inst, &long);
+                        for w in SIZES.0 {
+                            for h in SIZES.1 {
+                                check(&app, &mut Fx::default(), w, h);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Keys and clicks at random, on a screen that changes size, with everything moving.
+        app.mode = Mode::Normal;
+        app.pane = None;
+        let mut seed = 0x2545F4914F6CDD1Du64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let special = [
+            KeyCode::Enter, KeyCode::Esc, KeyCode::Tab, KeyCode::BackTab, KeyCode::Up, KeyCode::Down, KeyCode::Left, KeyCode::Right,
+            KeyCode::PageUp, KeyCode::PageDown, KeyCode::Backspace, KeyCode::Delete, KeyCode::Home, KeyCode::End, KeyCode::F(2),
+        ];
+        // Not Y, which writes to the terminal.
+        let chars: Vec<char> = (' '..='~').filter(|c| *c != 'Y').chain("é日🎂".chars()).collect();
+        let mut fx = Fx::default();
+        for _ in 0..6000 {
+            let (w, h) = (SIZES.0[next(11)], SIZES.1[next(8)]);
+            app.ensure_loaded();
+            app.hits = check(&app, &mut fx, w, h);
+            match next(10) {
+                0..=4 => app.on_key(KeyEvent::new(special[next(special.len())], KeyModifiers::NONE)),
+                5..=7 => app.on_key(KeyEvent::new(KeyCode::Char(chars[next(chars.len())]), KeyModifiers::NONE)),
+                8 => {
+                    if !app.hits.is_empty() {
+                        let (r, hit) = app.hits[next(app.hits.len())];
+                        if hit != Hit::Key(KeyCode::Char('Y')) {
+                            app.click(r.x, r.y, next(2) == 0);
+                        }
+                    }
+                }
+                _ => match next(3) {
+                    0 => app.on_paste("pasted\r\ntext\tand more\u{7}"),
+                    n => app.scroll(n as i32 * 2 - 3),
+                },
+            }
+            app.quit = false;
+            app.ensure_loaded();
+            app.tick();
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

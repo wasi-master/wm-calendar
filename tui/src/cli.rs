@@ -88,6 +88,15 @@ fn agenda(core: &Core, status: &Status, rest: &[String]) -> Result<i32> {
     }
     let list: Vec<Instance> = model::instances(v)?;
     let names: HashMap<i64, String> = calendar_list(core)?.into_iter().map(|c| (c.id, c.title)).collect();
+    // As wide as the longest time, so the titles line up.
+    let mut time_w = 0;
+    let mut d = from;
+    while d <= to {
+        for i in list.iter().filter(|i| i.touches(d)) {
+            time_w = time_w.max(fmt::span_on(i, d, status.use24h).chars().count());
+        }
+        d = fmt::add_days(d, 1);
+    }
     let mut any = false;
     let mut d = from;
     while d <= to {
@@ -99,7 +108,7 @@ fn agenda(core: &Core, status: &Status, rest: &[String]) -> Result<i32> {
             any = true;
             println!("{}", fmt::day_long(d));
             for i in on {
-                let mut line = format!("  {:<13} ", fmt::span_on(i, d, status.use24h));
+                let mut line = format!("  {:<time_w$}  ", fmt::span_on(i, d, status.use24h));
                 if i.task {
                     line.push_str(if i.done { "[x] " } else { "[ ] " });
                 }
@@ -121,24 +130,6 @@ fn agenda(core: &Core, status: &Status, rest: &[String]) -> Result<i32> {
     Ok(0)
 }
 
-/// "Thu 3 Dec 2026, 10:00–11:00" for an item as the core describes it.
-fn when(d: &ItemDetail, h24: bool) -> String {
-    let (s, e) = (model::parse_wall(&d.start), model::parse_wall(&d.end));
-    match (s, e) {
-        (Some(s), Some(e)) if d.all_day => {
-            let last = fmt::add_days(e.date(), -1).max(s.date());
-            if last == s.date() {
-                format!("{}, all day", fmt::day_long(s.date()))
-            } else {
-                format!("{} to {}, all day", fmt::day_long(s.date()), fmt::day_long(last))
-            }
-        }
-        (Some(s), Some(e)) if s.date() == e.date() => format!("{}, {}–{}", fmt::day_long(s.date()), fmt::hm(s, h24), fmt::hm(e, h24)),
-        (Some(s), Some(e)) => format!("{} {} to {} {}", fmt::day_long(s.date()), fmt::hm(s, h24), fmt::day_long(e.date()), fmt::hm(e, h24)),
-        _ => d.start.clone(),
-    }
-}
-
 fn add(core: &Core, status: &Status, rest: &[String]) -> Result<i32> {
     let text = words(rest, &["--calendar"]).join(" ");
     if text.trim().is_empty() {
@@ -152,7 +143,7 @@ fn add(core: &Core, status: &Status, rest: &[String]) -> Result<i32> {
     let id = saved.get("id").and_then(Value::as_i64).ok_or_else(|| anyhow!("The core saved nothing"))?;
     let item: ItemDetail = model::from_value(core.call("item", &json!({ "id": id }))?, "event")?;
     let title = if item.title.is_empty() { "(no title)" } else { item.title.as_str() };
-    let mut line = format!("Saved “{title}”, {}", when(&item, status.use24h));
+    let mut line = format!("Saved “{title}”, {}", fmt::when(item.all_day, &item.start, &item.end, status.use24h));
     if let Some(c) = &item.calendar_title {
         line.push_str(&format!(", in {c}"));
     }

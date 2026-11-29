@@ -1,29 +1,45 @@
 //! Drawing. Each view draws straight into the frame's buffer and notes, in `hits`, which
-//! rectangle shows what, so a mouse click can be matched to a day or an event.
+//! rectangle shows what, so a mouse click can be matched to a day, an event or a key.
+//!
+//! A frame is built in layers: the page, what animates it, the dimming behind a popup, the
+//! popup, and last the message. The whole frame is in truecolor until [`Theme::finish`].
 
 pub mod agenda;
+pub mod clock;
 pub mod editor;
+pub mod fx;
 pub mod grid;
+pub mod icons;
 pub mod input;
+pub mod kit;
 pub mod month;
 pub mod panes;
 pub mod popups;
+pub mod sidebar;
+pub mod spans;
+pub mod theme;
 pub mod year;
 
-use chrono::NaiveDate;
+use chrono::{Local, NaiveDate, NaiveDateTime};
+use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
 use ratatui::Frame;
-use unicode_width::UnicodeWidthChar;
+use throbber_widgets_tui::{Throbber, ThrobberState, WhichUse, BRAILLE_EIGHT};
 
-use crate::app::{App, View};
+use crate::app::{App, Mode, Pane, View};
 use crate::fmt;
+use crate::model::Instance;
+use crate::ui::fx::Fx;
+use crate::ui::icons::Icon;
+pub use crate::ui::kit::width;
+use crate::ui::kit::{bold, fill, keys, pill, pill_width, put, KeyHint};
+use crate::ui::theme::{mix, Theme};
 
 /// What a spot on the screen stands for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Hit {
-    /// A day: a month cell, a year cell, a week column.
+    /// A day: a month cell, a year cell, a week column, a day of the sidebar's month.
     Day(NaiveDate),
     /// An event shown on a day: the day and its place in that day's list.
     Event(NaiveDate, usize),
@@ -33,286 +49,238 @@ pub enum Hit {
     Tab(View),
     /// A row of the open pane (tasks, calendars).
     Row(usize),
-    /// A row of the search results.
+    /// A row of the open popup's list.
     Result(usize),
+    /// A calendar in the sidebar.
+    Calendar(usize),
+    /// The sidebar's tasks.
+    Tasks,
+    /// A key shown on screen: clicking it presses it.
+    Key(KeyCode),
+    /// A popup's card, where a click means nothing but is not outside it either.
+    Card,
 }
 
 pub type Hits = Vec<(Rect, Hit)>;
 
-/// Colours: calendar colours in truecolor where the terminal has it, else the nearest of 256.
-#[derive(Debug, Clone, Copy)]
-pub struct Theme {
-    pub truecolor: bool,
+/// Where the parts of the screen go.
+struct Layout {
+    sidebar: Option<Rect>,
+    pane: Option<Rect>,
+    header: Rect,
+    page: Rect,
+    footer: Rect,
 }
 
-impl Theme {
-    pub fn detect() -> Theme {
-        let forced = std::env::var("WMCAL_COLOR").unwrap_or_default();
-        let truecolor = match forced.as_str() {
-            "256" => false,
-            "truecolor" | "24bit" => true,
-            _ => matches!(std::env::var("COLORTERM").unwrap_or_default().as_str(), "truecolor" | "24bit"),
-        };
-        Theme { truecolor }
-    }
-
-    pub fn rgb(&self, r: u8, g: u8, b: u8) -> Color {
-        if self.truecolor {
-            Color::Rgb(r, g, b)
-        } else {
-            Color::Indexed(ansi256(r, g, b))
-        }
-    }
-
-    /// A calendar's ARGB colour.
-    pub fn cal(&self, argb: i64) -> Color {
-        let (r, g, b) = split(argb);
-        self.rgb(r, g, b)
-    }
-
-    /// Text that reads on a calendar colour: black on light ones, white on dark.
-    pub fn on(&self, argb: i64) -> Color {
-        let (r, g, b) = split(argb);
-        let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
-        if lum > 150.0 {
-            self.rgb(0, 0, 0)
-        } else {
-            self.rgb(255, 255, 255)
-        }
-    }
-
-    pub fn accent(&self) -> Color {
-        self.rgb(0x1E, 0x5B, 0xC6)
-    }
-
-    pub fn dim(&self) -> Style {
-        Style::default().fg(self.rgb(0x80, 0x80, 0x80))
-    }
-
-    pub fn line(&self) -> Style {
-        Style::default().fg(self.rgb(0x5A, 0x5A, 0x5A))
-    }
-
-    pub fn today(&self) -> Style {
-        Style::default().fg(self.rgb(0xFF, 0xFF, 0xFF)).bg(self.rgb(0xD5, 0x00, 0x00)).add_modifier(Modifier::BOLD)
-    }
-
-    pub fn selected(&self) -> Style {
-        Style::default().add_modifier(Modifier::REVERSED)
-    }
-
-    pub fn error(&self) -> Style {
-        Style::default().fg(self.rgb(0xFF, 0x55, 0x55)).add_modifier(Modifier::BOLD)
-    }
-
-    /// A heat level, 0 (nothing) to 4 (a full day), for the year view.
-    pub fn heat(&self, level: u8) -> Color {
-        match level {
-            0 => self.rgb(0x30, 0x30, 0x30),
-            1 => self.rgb(0x0E, 0x44, 0x29),
-            2 => self.rgb(0x00, 0x6D, 0x32),
-            3 => self.rgb(0x26, 0xA6, 0x41),
-            _ => self.rgb(0x39, 0xD3, 0x53),
-        }
+fn layout(area: Rect, app: &App) -> Layout {
+    let pane_w = if app.pane.is_some() { 38u16.min(area.width / 2) } else { 0 };
+    let side_w = if app.sidebar && area.width >= sidebar::WIDTH + pane_w + 66 && area.height >= 16 { sidebar::WIDTH } else { 0 };
+    let main = Rect::new(area.x + side_w, area.y, area.width - side_w - pane_w, area.height);
+    // Room to breathe, where there is room.
+    let gap = u16::from(area.height >= 26);
+    let edge = if main.width >= 70 { 2 } else { 0 };
+    let inner = Rect::new(main.x + edge, main.y, main.width - edge * 2, main.height);
+    let header = Rect::new(inner.x, inner.y + gap, inner.width, 1);
+    let footer = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
+    let top = header.bottom() + gap;
+    Layout {
+        sidebar: (side_w > 0).then(|| Rect::new(area.x, area.y, side_w, area.height)),
+        pane: (pane_w > 0).then(|| Rect::new(main.right(), area.y, pane_w, area.height)),
+        header,
+        page: Rect::new(inner.x, top, inner.width, (footer.y - gap).saturating_sub(top)),
+        footer,
     }
 }
 
-fn split(argb: i64) -> (u8, u8, u8) {
-    (((argb >> 16) & 0xFF) as u8, ((argb >> 8) & 0xFF) as u8, (argb & 0xFF) as u8)
-}
-
-/// The nearest colour of xterm's 256: the 6x6x6 cube or the grey ramp, whichever is closer.
-pub fn ansi256(r: u8, g: u8, b: u8) -> u8 {
-    let level = |v: u8| -> u8 {
-        if v < 48 {
-            0
-        } else if v < 115 {
-            1
-        } else {
-            (v - 35) / 40
-        }
-    };
-    let steps = [0u8, 95, 135, 175, 215, 255];
-    let (cr, cg, cb) = (level(r), level(g), level(b));
-    let cube = 16 + 36 * cr + 6 * cg + cb;
-    let dist = |x: u8, y: u8, z: u8| -> i32 {
-        let (dx, dy, dz) = (x as i32 - r as i32, y as i32 - g as i32, z as i32 - b as i32);
-        dx * dx + dy * dy + dz * dz
-    };
-    let cube_d = dist(steps[cr as usize], steps[cg as usize], steps[cb as usize]);
-    let avg = (r as u32 + g as u32 + b as u32) / 3;
-    let gi: u8 = if avg > 238 { 23 } else { (avg.saturating_sub(3) / 10).min(23) as u8 };
-    let gv = 8 + 10 * gi;
-    let grey_d = dist(gv, gv, gv);
-    if grey_d < cube_d {
-        232 + gi
-    } else {
-        cube
+pub fn draw(f: &mut Frame, app: &App, fx: &mut Fx, hits: &mut Hits) {
+    let cursor = render(f.buffer_mut(), app, fx, hits);
+    if let Some(at) = cursor {
+        f.set_cursor_position(at);
     }
 }
 
-/// The display width of `s`.
-pub fn width(s: &str) -> usize {
-    s.chars().map(|c| c.width().unwrap_or(0)).sum()
-}
-
-/// `s` cut to `w` columns, with "…" where it was cut.
-pub fn fit(s: &str, w: usize) -> String {
-    if width(s) <= w {
-        return s.to_string();
-    }
-    if w == 0 {
-        return String::new();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for c in s.chars() {
-        let cw = c.width().unwrap_or(0);
-        if used + cw + 1 > w {
-            break;
-        }
-        out.push(c);
-        used += cw;
-    }
-    out.push('…');
-    out
-}
-
-/// `s` cut or padded to exactly `w` columns.
-pub fn pad(s: &str, w: usize) -> String {
-    let mut out = fit(s, w);
-    let n = width(&out);
-    if n < w {
-        out.push_str(&" ".repeat(w - n));
-    }
-    out
-}
-
-/// Writes `s` at (x, y), never past `max` columns or the buffer's edge.
-pub fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, max: u16, style: Style) {
+/// Draws a whole frame; answers where the text cursor goes, if there is one.
+pub fn render(buf: &mut Buffer, app: &App, fx: &mut Fx, hits: &mut Hits) -> Option<(u16, u16)> {
     let area = buf.area;
-    if y < area.y || y >= area.y + area.height || x < area.x || x >= area.x + area.width || max == 0 {
-        return;
-    }
-    let room = (area.x + area.width - x).min(max) as usize;
-    buf.set_stringn(x, y, s, room, style);
-}
-
-/// Fills `r` with `style` (and spaces).
-pub fn fill(buf: &mut Buffer, r: Rect, style: Style) {
-    let r = r.intersection(buf.area);
-    for y in r.y..r.y + r.height {
-        for x in r.x..r.x + r.width {
-            if let Some(c) = buf.cell_mut((x, y)) {
-                c.set_symbol(" ");
-                c.set_style(style);
-            }
-        }
-    }
-}
-
-/// Sets one cell's character and style.
-pub fn set(buf: &mut Buffer, x: u16, y: u16, ch: &str, style: Style) {
-    if let Some(c) = buf.cell_mut((x, y)) {
-        c.set_symbol(ch);
-        c.set_style(style);
-    }
-}
-
-/// A rectangle of `w` by `h` in the middle of `area`, no bigger than it.
-pub fn centered(w: u16, h: u16, area: Rect) -> Rect {
-    let w = w.min(area.width);
-    let h = h.min(area.height);
-    Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h)
-}
-
-/// Splits `total` into `n` parts as evenly as whole columns allow; answers the n+1 edges.
-pub fn edges(start: u16, total: u16, n: u16) -> Vec<u16> {
-    (0..=n).map(|i| start + ((total as u32 * i as u32) / n.max(1) as u32) as u16).collect()
-}
-
-pub fn draw(f: &mut Frame, app: &App, hits: &mut Hits) {
-    let area = f.area();
     let theme = app.theme;
+    fill(buf, area, theme.bg);
     if area.width < 30 || area.height < 8 {
-        let buf = f.buffer_mut();
-        put(buf, area.x, area.y, "Make the window larger", area.width, theme.error());
-        return;
+        bold(buf, area.x, area.y, "Make the window larger", area.width, theme.red);
+        theme.finish(buf);
+        return None;
     }
-    let header = Rect::new(area.x, area.y, area.width, 1);
-    let footer = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
-    let mut main = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
-
-    // A pane takes the right-hand side while it is open.
-    if let Some(pane) = &app.pane {
-        let w = 36u16.min(main.width / 2);
-        let side = Rect::new(main.x + main.width - w, main.y, w, main.height);
-        main.width -= w;
-        panes::draw(f, side, app, pane, hits);
+    fx.begin(app);
+    if matches!(app.mode, Mode::Clock) {
+        clock::draw(buf, area, app);
+        fx.page(app, area, buf);
+        theme.finish(buf);
+        return None;
     }
 
-    draw_header(f.buffer_mut(), header, app, hits);
+    let l = layout(area, app);
+    if let Some(r) = l.sidebar {
+        sidebar::draw(buf, r, app, hits);
+    }
+    header(buf, l.header, app, hits);
     match app.view {
-        View::Month => month::draw(f.buffer_mut(), main, app, hits),
-        View::Week => grid::draw(f.buffer_mut(), main, app, 7, hits),
-        View::Day => grid::draw(f.buffer_mut(), main, app, 1, hits),
-        View::Agenda => agenda::draw(f.buffer_mut(), main, app, hits),
-        View::Year => year::draw(f.buffer_mut(), main, app, hits),
+        View::Month => month::draw(buf, l.page, app, hits),
+        View::Week => grid::draw(buf, l.page, app, 7, hits),
+        View::Day => grid::draw(buf, l.page, app, 1, hits),
+        View::Agenda => agenda::draw(buf, l.page, app, hits),
+        View::Year => year::draw(buf, l.page, app, hits),
     }
-    draw_footer(f.buffer_mut(), footer, app);
-    popups::draw(f, area, app, hits);
-}
+    footer(buf, l.footer, app, hits);
+    fx.page(app, l.page, buf);
+    if let (Some(r), Some(pane)) = (l.pane, &app.pane) {
+        panes::draw(buf, r, app, pane, hits);
+    }
+    fx.pane(app, l.pane, buf);
 
-fn draw_header(buf: &mut Buffer, r: Rect, app: &App, hits: &mut Hits) {
-    let theme = app.theme;
-    fill(buf, r, Style::default().bg(theme.rgb(0x20, 0x20, 0x20)));
-    let mut x = r.x;
-    for v in View::ALL {
-        let label = format!(" {} {} ", v.key(), v.name());
-        let w = width(&label) as u16;
-        if x + w > r.x + r.width {
-            break;
+    fx.backdrop(app, buf);
+    let mut cursor = None;
+    if popups::open(&app.mode) {
+        // Nothing behind a popup can be clicked.
+        hits.clear();
+        let behind = fx.opening().then(|| buf.clone());
+        let (card, at) = popups::draw(buf, area, app, hits);
+        cursor = at;
+        if let Some(behind) = behind {
+            fx.card(app, card, &behind, buf);
         }
-        let style = if v == app.view {
-            Style::default().fg(theme.rgb(255, 255, 255)).bg(theme.accent()).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme.rgb(0xC0, 0xC0, 0xC0)).bg(theme.rgb(0x20, 0x20, 0x20))
-        };
-        put(buf, x, r.y, &label, w, style);
-        hits.push((Rect::new(x, r.y, w, 1), Hit::Tab(v)));
-        x += w;
     }
-    let title = app.period_title();
-    let tw = width(&title) as u16;
-    if x + tw + 2 <= r.x + r.width {
-        put(buf, r.x + r.width - tw - 1, r.y, &title, tw, Style::default().fg(theme.rgb(255, 255, 255)).bg(theme.rgb(0x20, 0x20, 0x20)).add_modifier(Modifier::BOLD));
+    let toast = toast(buf, l.footer, app);
+    fx.toast(app, toast, buf);
+    theme.finish(buf);
+    cursor
+}
+
+fn view_icon(v: View) -> Icon {
+    match v {
+        View::Month => Icon::Month,
+        View::Week => Icon::Week,
+        View::Day => Icon::Day,
+        View::Agenda => Icon::Agenda,
+        View::Year => Icon::Year,
     }
 }
 
-fn draw_footer(buf: &mut Buffer, r: Rect, app: &App) {
+/// The days shown, and the views to pick from on the right.
+fn header(buf: &mut Buffer, r: Rect, app: &App, hits: &mut Hits) {
     let theme = app.theme;
-    let bg = Style::default().bg(theme.rgb(0x20, 0x20, 0x20)).fg(theme.rgb(0xC0, 0xC0, 0xC0));
-    fill(buf, r, bg);
-    let right = app.sync_label();
-    let rw = width(&right) as u16;
-    let left_room = r.width.saturating_sub(rw + 2);
-    match &app.message {
-        Some(m) if m.error => put(buf, r.x + 1, r.y, &m.text, left_room, theme.error().bg(theme.rgb(0x20, 0x20, 0x20))),
-        Some(m) => put(buf, r.x + 1, r.y, &m.text, left_room, bg.fg(theme.rgb(255, 255, 255))),
-        None => put(buf, r.x + 1, r.y, &app.hint(), left_room, bg),
+    let (main, rest) = app.period_title();
+    let full: Vec<String> = View::ALL.iter().map(|&v| app.icons.label(view_icon(v), v.name())).collect();
+    let short: Vec<String> = View::ALL.iter().map(|v| v.name()[..1].to_string()).collect();
+    let tabs_w = |names: &[String]| names.iter().map(|n| pill_width(n)).sum::<u16>();
+    let title_w = (width(&main) + width(&rest) + 2) as u16;
+    let names = if tabs_w(&full) + title_w + 1 <= r.width { &full } else { &short };
+    let mut x = r.right().saturating_sub(tabs_w(names)).max(r.x);
+    let room = x.saturating_sub(r.x + 1);
+    let used = bold(buf, r.x, r.y, &main, room, theme.text);
+    if used + 1 < room {
+        put(buf, r.x + used + 1, r.y, &rest, room - used - 1, theme.muted);
     }
-    if rw > 0 && rw + 2 < r.width {
-        put(buf, r.x + r.width - rw - 1, r.y, &right, rw, bg);
+    for (v, name) in View::ALL.into_iter().zip(names) {
+        let on = v == app.view;
+        let (fg, bg) = if on { (theme.on(theme.accent), theme.accent) } else { (theme.muted, theme.bg) };
+        let end = pill(buf, &app.icons, x, r.y, name, fg, bg);
+        hits.push((Rect::new(x, r.y, end - x, 1), Hit::Tab(v)));
+        x = end;
     }
 }
 
-/// The text of an event chip: "10:00 Title", or the title alone for a whole day.
-pub fn chip_text(i: &crate::model::Instance, d: NaiveDate, h24: bool) -> String {
-    let title = if i.title.is_empty() { "(no title)" } else { i.title.as_str() };
-    let mark = if i.task { if i.done { "☑ " } else { "☐ " } } else { "" };
-    if i.all_day || i.first < d {
-        format!("{mark}{title}")
+fn footer(buf: &mut Buffer, r: Rect, app: &App, hits: &mut Hits) {
+    let theme = app.theme;
+    let (text, fg) = if app.syncing() {
+        let spin = Throbber::default().throbber_set(BRAILLE_EIGHT).use_type(WhichUse::Spin);
+        let mut state = ThrobberState::default();
+        state.calc_step(1 + (app.clock_ms() / 80 % 8) as i8);
+        (format!("{}syncing", spin.to_symbol_span(&state).content), theme.accent)
+    } else if let Some(at) = app.last_sync() {
+        (app.icons.label(Icon::Good, &format!("synced {at}")), theme.muted)
     } else {
-        format!("{mark}{} {title}", fmt::hm(i.s, h24))
+        (String::new(), theme.muted)
+    };
+    let w = width(&text) as u16;
+    let mut room = r;
+    if w > 0 && w + 24 < r.width {
+        put(buf, r.right() - w, r.y, &text, w, fg);
+        room.width -= w + 2;
+    }
+    let key = |k: char| Some(KeyCode::Char(k));
+    let hints: &[KeyHint] = match app.pane {
+        Some(Pane::Tasks { .. }) => &[("space", "tick", key(' ')), ("n", "new task", key('n')), ("D", "done too", key('D')), ("T", "close", key('T'))],
+        Some(Pane::Calendars { .. }) => &[("space", "show or hide", key(' ')), ("c", "close", key('c'))],
+        None => &[
+            ("↵", "open", Some(KeyCode::Enter)),
+            ("a", "quick add", key('a')),
+            ("n", "new", key('n')),
+            ("/", "search", key('/')),
+            ("s", "sync", key('s')),
+            (":", "commands", key(':')),
+            ("?", "keys", key('?')),
+        ],
+    };
+    keys(buf, &theme, &app.icons, room, hints, hits);
+}
+
+/// The message, on a strip of its own above the keys. Answers where it is.
+fn toast(buf: &mut Buffer, footer: Rect, app: &App) -> Option<Rect> {
+    let theme = app.theme;
+    let m = app.message.as_ref()?;
+    let (icon, c) = if m.error { (Icon::Bad, theme.red) } else { (Icon::Good, theme.green) };
+    let text = app.icons.label(icon, &m.text.replace(['\n', '\r'], " "));
+    let w = (width(&text) as u16 + 4).min(footer.width);
+    let h = if footer.y >= 24 { 3 } else { 1 };
+    let r = Rect::new(footer.right() - w, footer.y - h, w, h);
+    fill(buf, r, theme.tint(theme.raised, c, 0.18));
+    for y in r.top()..r.bottom() {
+        kit::set(buf, r.x, y, "▎", c);
+    }
+    bold(buf, r.x + 2, r.y + h / 2, &text, w.saturating_sub(3), theme.ink(c));
+    Some(r)
+}
+
+/// Now, to the minute.
+pub fn now() -> NaiveDateTime {
+    Local::now().naive_local()
+}
+
+/// An event's title with what goes before it: whether a task is done, its own icon.
+pub fn event_title(app: &App, e: &Instance) -> String {
+    let title = fmt::title(&e.title);
+    if e.task {
+        return app.icons.label(if e.done { Icon::Done } else { Icon::Task }, title);
+    }
+    match app.icons.event(e.icon.as_deref(), &e.title) {
+        Some(i) => format!("{i} {title}"),
+        None => title.to_string(),
+    }
+}
+
+/// Whether an event is behind us, done or called off, and so drawn faintly.
+pub fn faded(e: &Instance, now: NaiveDateTime) -> bool {
+    if e.task {
+        return e.done;
+    }
+    e.cancelled() || e.e.max(e.s) <= now
+}
+
+pub fn struck(e: &Instance) -> bool {
+    e.cancelled() || (e.task && e.done)
+}
+
+/// A section heading in the sidebar and the panes.
+pub fn heading(buf: &mut Buffer, theme: &Theme, x: u16, y: u16, text: &str, max: u16) {
+    bold(buf, x, y, &text.to_uppercase(), max, theme.faint);
+}
+
+/// A bar `done` of the way along (0 to 1), to an eighth of a column.
+pub fn progress(buf: &mut Buffer, r: Rect, done: f32, c: theme::Rgb) {
+    let under = kit::bg_at(buf, r.x, r.y, c);
+    fill(buf, r, mix(under, c, 0.25));
+    let eighths = (r.width as f32 * 8.0 * done.clamp(0.0, 1.0)).round() as u16;
+    fill(buf, Rect::new(r.x, r.y, eighths / 8, 1), c);
+    if eighths % 8 > 0 {
+        kit::set(buf, r.x + eighths / 8, r.y, ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"][(eighths % 8) as usize], c);
     }
 }

@@ -2,6 +2,7 @@
 name = "wmcal"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.88"
 description = "WM Calendar in the terminal, over the calendar's core built as a C library"
 license = "MIT"
 publish = false
@@ -12,14 +13,27 @@ name = "wmcal"
 path = "src/main.rs"
 
 [dependencies]
-ratatui = "0.29"
-crossterm = "0.28"
+ratatui = "0.30.2"
+crossterm = { version = "0.29", features = ["osc52"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
 chrono = "0.4"
 dirs = "5"
 unicode-width = "0.2"
+# The look: animations, big digits, the sync spinner, theme palettes, icons, light or dark.
+tachyonfx = { version = "0.25.2", default-features = false, features = ["std"] }
+tui-big-text = "0.8.10"
+throbber-widgets-tui = "0.11.1"
+ratatui-themes = { version = "0.4", default-features = false }
+nerd-font-symbols = "0.3"
+terminal-colorsaurus = "1.0.3"
+# What it does: notes of several lines, scrolling, the command palette's matching, QR codes.
+ratatui-textarea = "0.9.5"
+tui-scrollview = "0.6.8"
+fuzzy-matcher = "0.3.7"
+tui-qrcode = "0.2.7"
+qrcode = { version = "0.14", default-features = false }
 
 [profile.release]
 lto = true

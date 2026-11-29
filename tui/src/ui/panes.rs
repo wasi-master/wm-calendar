@@ -1,14 +1,15 @@
 //! The side panes: tasks, with ticking, and calendars, with showing and hiding.
 
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Block, BorderType, Borders, Clear};
-use ratatui::Frame;
+use ratatui::style::Modifier;
 
 use crate::app::{App, Pane};
 use crate::fmt;
 use crate::model;
-use crate::ui::{fill, pad, put, Hit, Hits};
+use crate::ui::icons::Icon;
+use crate::ui::kit::{bold, fill, put, put_mod, row, scrollbar, width};
+use crate::ui::{heading, Hit, Hits};
 
 fn group_name(g: &str) -> &'static str {
     match g {
@@ -23,104 +24,111 @@ fn group_name(g: &str) -> &'static str {
     }
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &App, pane: &Pane, hits: &mut Hits) {
+pub fn draw(buf: &mut Buffer, area: Rect, app: &App, pane: &Pane, hits: &mut Hits) {
     let theme = app.theme;
-    f.render_widget(Clear, area);
-    let title = match pane {
-        Pane::Tasks { show_done: true, .. } => " Tasks, done too ",
-        Pane::Tasks { .. } => " Tasks ",
-        Pane::Calendars { .. } => " Calendars ",
-    };
-    let block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).title(title).border_style(Style::default().fg(theme.accent()));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let buf = f.buffer_mut();
-    if inner.height < 2 || inner.width < 6 {
+    fill(buf, area, theme.side);
+    if area.width < 12 || area.height < 4 {
         return;
     }
-    let list_h = inner.height - 1;
-    let foot_y = inner.y + inner.height - 1;
-
+    let gap = u16::from(area.height >= 26);
+    let edge = if area.width >= 30 { 2 } else { 1 };
+    let r = Rect::new(area.x + edge, area.y + gap, area.width - edge * 2, area.height - gap * 2);
+    let (icon, title) = match pane {
+        Pane::Tasks { show_done: true, .. } => (Icon::Done, "Tasks, done too"),
+        Pane::Tasks { .. } => (Icon::Done, "Tasks"),
+        Pane::Calendars { .. } => (Icon::Calendar, "Calendars"),
+    };
+    bold(buf, r.x, r.y, &app.icons.label(icon, title), r.width, theme.text);
+    let list = Rect::new(r.x, r.y + 2, r.width, r.height.saturating_sub(2));
+    let room = (list.height as usize).max(1);
     match pane {
-        Pane::Tasks { sel, .. } => {
-            // Rows: a heading where the group changes, then the task.
-            let mut rows: Vec<(Option<usize>, String)> = Vec::new();
-            let mut group = String::new();
-            for (i, t) in app.tasks.iter().enumerate() {
-                if t.group != group {
-                    group = t.group.clone();
-                    rows.push((None, group_name(&group).to_string()));
-                }
-                rows.push((Some(i), String::new()));
+        Pane::Tasks { sel, .. } => tasks(buf, list, room, app, *sel, hits),
+        Pane::Calendars { sel } => calendars(buf, list, room, app, *sel, hits),
+    }
+}
+
+enum Line<'a> {
+    Gap,
+    Group(&'a str),
+    Task(usize),
+}
+
+fn tasks(buf: &mut Buffer, list: Rect, room: usize, app: &App, sel: usize, hits: &mut Hits) {
+    let theme = app.theme;
+    if app.tasks.is_empty() {
+        put(buf, list.x, list.y, "No open tasks. Press n to add one.", list.width, theme.muted);
+        return;
+    }
+    let mut lines: Vec<Line> = Vec::new();
+    let mut group = "";
+    for (i, t) in app.tasks.iter().enumerate() {
+        if t.group != group || i == 0 {
+            group = &t.group;
+            if i > 0 {
+                lines.push(Line::Gap);
             }
-            if rows.is_empty() {
-                put(buf, inner.x + 1, inner.y, "No open tasks", inner.width - 2, theme.dim());
-            }
-            let sel_row = rows.iter().position(|(i, _)| *i == Some(*sel)).unwrap_or(0);
-            let top = if sel_row >= list_h as usize { sel_row + 1 - list_h as usize } else { 0 };
-            for (n, (idx, heading)) in rows.iter().skip(top).take(list_h as usize).enumerate() {
-                let y = inner.y + n as u16;
-                match idx {
-                    None => put(buf, inner.x + 1, y, heading, inner.width - 2, theme.dim().add_modifier(Modifier::BOLD)),
-                    Some(i) => {
-                        let t = &app.tasks[*i];
-                        let r = Rect::new(inner.x, y, inner.width, 1);
-                        let chosen = *i == *sel;
-                        let style = if chosen { theme.selected() } else { Style::default() };
-                        if chosen {
-                            fill(buf, r, style);
-                        }
-                        let color = t.color.or_else(|| app.calendar(t.calendar).map(|c| c.color)).unwrap_or(0xFF1E5BC6);
-                        put(buf, inner.x, y, "▌", 1, Style::default().fg(theme.cal(color)));
-                        let due = match t.due.as_deref().and_then(model::parse_wall) {
-                            Some(d) if t.all_day => fmt::day_short(d.date()),
-                            Some(d) => format!("{} {}", d.format("%-d %b"), fmt::hm(d, app.h24())),
-                            None => String::new(),
-                        };
-                        let due_w = due.chars().count() as u16;
-                        let mark = if t.done { "☑ " } else { "☐ " };
-                        let text_w = inner.width.saturating_sub(due_w + 3);
-                        let mut ts = style;
-                        if t.done {
-                            ts = ts.add_modifier(Modifier::CROSSED_OUT);
-                        }
-                        let title = if t.title.is_empty() { "(no title)" } else { t.title.as_str() };
-                        put(buf, inner.x + 1, y, &pad(&format!("{mark}{title}"), text_w as usize), text_w, ts);
-                        if due_w > 0 {
-                            let overdue = t.group == "OVERDUE";
-                            let ds = if chosen { style } else if overdue { theme.error() } else { theme.dim() };
-                            put(buf, (inner.x + inner.width).saturating_sub(due_w + 1), y, &due, due_w, ds);
-                        }
-                        hits.push((r, Hit::Row(*i)));
-                    }
-                }
-            }
-            put(buf, inner.x + 1, foot_y, "space tick · n new · D done · Esc", inner.width - 2, theme.dim());
+            lines.push(Line::Group(group_name(group)));
         }
-        Pane::Calendars { sel } => {
-            let top = if *sel >= list_h as usize { *sel + 1 - list_h as usize } else { 0 };
-            for (n, (i, c)) in app.calendars.iter().enumerate().skip(top).take(list_h as usize).enumerate() {
-                let y = inner.y + n as u16;
-                let r = Rect::new(inner.x, y, inner.width, 1);
-                let chosen = i == *sel;
-                let style = if chosen { theme.selected() } else { Style::default() };
-                if chosen {
-                    fill(buf, r, style);
-                }
-                put(buf, inner.x + 1, y, if c.visible { "[x]" } else { "[ ]" }, 3, style);
-                put(buf, inner.x + 5, y, "●", 1, Style::default().fg(theme.cal(c.color)));
-                let mut label = c.title.clone();
-                if !c.writable {
-                    label.push_str(" (read only)");
-                }
-                if c.default {
-                    label.push_str(" *");
-                }
-                let ls = if c.visible { style } else { style.fg(theme.rgb(0x88, 0x88, 0x88)) };
-                put(buf, inner.x + 7, y, &label, inner.width.saturating_sub(8), ls);
-                hits.push((r, Hit::Row(i)));
+        lines.push(Line::Task(i));
+    }
+    let at = lines.iter().position(|l| matches!(l, Line::Task(i) if *i == sel)).unwrap_or(0);
+    let top = (at + 1).saturating_sub(room);
+    for (n, line) in lines.iter().skip(top).take(room).enumerate() {
+        let y = list.y + n as u16;
+        match line {
+            Line::Gap => {}
+            Line::Group(name) => heading(buf, &theme, list.x, y, name, list.width),
+            Line::Task(i) => {
+                let t = &app.tasks[*i];
+                let r = Rect::new(list.x, y, list.width - 1, 1);
+                let chosen = *i == sel;
+                row(buf, &theme, r, chosen);
+                let color = t.color.or_else(|| app.calendar(t.calendar).map(|c| c.color)).unwrap_or(0xFF1E5BC6);
+                put(buf, r.x, y, app.icons.get(if t.done { Icon::Done } else { Icon::Task }), 1, theme.cal(color));
+                let due = match t.due.as_deref().and_then(model::parse_wall) {
+                    Some(d) if t.all_day => fmt::day_short(d.date()),
+                    Some(d) => format!("{} {}", d.format("%-d %b"), fmt::hm(d, app.h24())),
+                    None => String::new(),
+                };
+                let due_w = width(&due) as u16;
+                let fg = if chosen {
+                    theme.text
+                } else if t.group == "OVERDUE" && !t.done {
+                    theme.red
+                } else {
+                    theme.muted
+                };
+                put(buf, r.right().saturating_sub(due_w), y, &due, due_w, fg);
+                let m = if t.done { Modifier::CROSSED_OUT } else { Modifier::empty() };
+                let name = if t.priority > 0 && t.priority < 5 { format!("! {}", fmt::title(&t.title)) } else { fmt::title(&t.title).to_string() };
+                let name = if t.recurring { format!("{name} {}", app.icons.get(Icon::Repeat)) } else { name };
+                put_mod(buf, r.x + 2, y, &name, r.width.saturating_sub(due_w + 3), if t.done { theme.muted } else { theme.text }, m);
+                hits.push((r, Hit::Row(*i)));
             }
-            put(buf, inner.x + 1, foot_y, "space show/hide · Esc", inner.width - 2, theme.dim());
         }
     }
+    scrollbar(buf, &theme, list, top, room, lines.len());
+}
+
+fn calendars(buf: &mut Buffer, list: Rect, room: usize, app: &App, sel: usize, hits: &mut Hits) {
+    let theme = app.theme;
+    let top = (sel + 1).saturating_sub(room);
+    for (n, (i, c)) in app.calendars.iter().enumerate().skip(top).take(room).enumerate() {
+        let y = list.y + n as u16;
+        let r = Rect::new(list.x, y, list.width - 1, 1);
+        row(buf, &theme, r, i == sel);
+        put(buf, r.x, y, app.icons.get(if c.visible { Icon::Shown } else { Icon::Hidden }), 1, if c.visible { theme.cal(c.color) } else { theme.faint });
+        let what = if c.default {
+            "default"
+        } else if !c.writable {
+            "read only"
+        } else {
+            ""
+        };
+        let w = what.len() as u16;
+        put(buf, r.right().saturating_sub(w), y, what, w, theme.muted);
+        put(buf, r.x + 2, y, &c.title, r.width.saturating_sub(w + 3), if c.visible { theme.text } else { theme.muted });
+        hits.push((r, Hit::Row(i)));
+    }
+    scrollbar(buf, &theme, list, top, room, app.calendars.len());
 }

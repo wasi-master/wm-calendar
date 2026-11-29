@@ -128,6 +128,9 @@ pub struct Instance {
     pub busy: bool,
     #[serde(default)]
     pub status: String,
+    /// An emoji, or the id of one of the phone's stickers.
+    #[serde(default)]
+    pub icon: Option<String>,
     #[serde(skip)]
     pub s: NaiveDateTime,
     #[serde(skip)]
