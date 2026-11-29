@@ -16,7 +16,7 @@ use crossterm::event::{
     MouseEventKind,
 };
 use crossterm::execute;
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 use serde_json::{json, Value};
@@ -176,6 +176,7 @@ pub struct App {
     pub theme: Theme,
     theme_key: String,
     light_terminal: bool,
+    late_reply: LateReply,
     pub icons: Icons,
     pub sidebar: bool,
     pub motion: bool,
@@ -216,7 +217,9 @@ pub fn run(core: Core, status: Status) -> Result<()> {
     app.load_settings();
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    if let Err(e) = execute!(stdout, EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste) {
+    // Cleared here and not with `Terminal::clear`, which asks where the cursor is and fails in a
+    // terminal that does not answer.
+    if let Err(e) = execute!(stdout, EnterAlternateScreen, Clear(ClearType::All), EnableMouseCapture, EnableBracketedPaste) {
         restore();
         return Err(e.into());
     }
@@ -228,22 +231,54 @@ pub fn run(core: Core, status: Status) -> Result<()> {
     }));
     let result = (|| -> Result<()> {
         let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
-        terminal.clear()?;
         app.main_loop(&mut terminal)
     })();
     restore();
     result
 }
 
-/// Whether the terminal's background is light. Asked before the calendar takes the screen; a
-/// terminal that does not answer counts as dark.
-fn light_terminal() -> bool {
+/// Whether the terminal's background is light, if it says. Asked before the calendar takes
+/// the screen.
+fn light_terminal() -> Option<bool> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return false;
+        return None;
     }
     let mut options = terminal_colorsaurus::QueryOptions::default();
     options.timeout = Duration::from_millis(300);
-    matches!(terminal_colorsaurus::theme_mode(options), Ok(terminal_colorsaurus::ThemeMode::Light))
+    let mode = terminal_colorsaurus::theme_mode(options).ok()?;
+    Some(matches!(mode, terminal_colorsaurus::ThemeMode::Light))
+}
+
+/// Catches an answer to [`light_terminal`] that comes after it stopped waiting, as over a slow
+/// connection or from a terminal only now on screen. `ESC ] 11 ; rgb:1e1e/1e1e/2e2e ESC \`
+/// reads as keys, and among them are the ones for search, edit and delete.
+#[derive(Default)]
+struct LateReply {
+    waiting: bool,
+    /// When the answer's last key came, while in the middle of one.
+    last: Option<Instant>,
+}
+
+impl LateReply {
+    /// Whether a key is part of an answer and so not for the calendar.
+    fn takes(&mut self, k: &KeyEvent, now: Instant) -> bool {
+        let is = |c, m| k.code == KeyCode::Char(c) && k.modifiers == m;
+        // The whole answer comes at once, so a key after a pause was typed.
+        if self.last.take().is_some_and(|t| now.duration_since(t) < Duration::from_millis(100)) {
+            if is('\\', KeyModifiers::ALT) || is('g', KeyModifiers::CONTROL) {
+                return true;
+            }
+            if matches!(k.code, KeyCode::Char(c) if c.is_ascii_hexdigit() || "rgb:;/".contains(c)) {
+                self.last = Some(now);
+                return true;
+            }
+        }
+        if self.waiting && is(']', KeyModifiers::ALT) {
+            self.last = Some(now);
+            return true;
+        }
+        false
+    }
 }
 
 fn restore() {
@@ -262,6 +297,7 @@ impl App {
             theme: Theme::named("auto", false, theme::truecolor()),
             theme_key: "auto".to_string(),
             light_terminal: false,
+            late_reply: LateReply::default(),
             icons: Icons::detect(None),
             sidebar: true,
             motion: true,
@@ -304,7 +340,9 @@ impl App {
         self.motion = get("tui_motion") != Some("off") && std::env::var("WMCAL_MOTION").as_deref() != Ok("off");
         let key = std::env::var("WMCAL_THEME").ok().filter(|k| !k.is_empty()).or_else(|| get("tui_theme").map(str::to_string)).unwrap_or_default();
         self.theme_key = if theme::all().iter().any(|(k, _)| *k == key) { key } else { "auto".to_string() };
-        self.light_terminal = light_terminal();
+        let light = light_terminal();
+        self.light_terminal = light == Some(true);
+        self.late_reply.waiting = light.is_none();
         self.use_theme();
     }
 
@@ -340,6 +378,7 @@ impl App {
             let mut taken = 0;
             while more && !self.quit {
                 match event::read()? {
+                    Event::Key(k) if self.late_reply.takes(&k, Instant::now()) => {}
                     Event::Key(k) if k.kind != KeyEventKind::Release => self.on_key(k),
                     Event::Mouse(m) => self.on_mouse(m),
                     Event::Paste(s) => self.on_paste(&s),
@@ -1696,6 +1735,31 @@ mod tests {
             assert!(app.theme.truecolor || !rgb(c.fg), "{w}x{h}: {c:?}");
         }
         hits
+    }
+
+    #[test]
+    fn a_late_colour_reply_is_not_typed() {
+        let plain = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        let alt = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
+        let bell = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+        let t = Instant::now();
+        let mut late = LateReply { waiting: true, last: None };
+        for end in [alt('\\'), bell] {
+            assert!(late.takes(&alt(']'), t));
+            assert!("11;rgb:dede/ADAD/beef".chars().all(|c| late.takes(&plain(c), t)));
+            assert!(late.takes(&end, t));
+            assert!(!late.takes(&plain('d'), t), "the answer is over");
+        }
+        // Cut short by a key that is no part of one, or by a pause.
+        assert!(late.takes(&alt(']'), t));
+        assert!(!late.takes(&plain('q'), t));
+        assert!(!late.takes(&plain('d'), t));
+        assert!(late.takes(&alt(']'), t));
+        assert!(!late.takes(&plain('d'), t + Duration::from_millis(150)));
+        // A terminal that has answered has nothing more to say.
+        let mut done = LateReply::default();
+        assert!(!done.takes(&alt(']'), t));
+        assert!(!done.takes(&plain('d'), t));
     }
 
     /// One test, for the core keeps one store.
