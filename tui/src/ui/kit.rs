@@ -83,7 +83,13 @@ pub fn put_mod(buf: &mut Buffer, x: u16, y: u16, s: &str, max: u16, fg: Rgb, m: 
     }
     let room = (area.right() - x).min(max) as usize;
     let cut = fit(s, room);
+    // A wide character clears the cell it covers, and what is drawn later still goes by the
+    // background there.
+    let under: Vec<_> = (x..x + room as u16).map(|x| buf[(x, y)].bg).collect();
     let (end, _) = buf.set_stringn(x, y, &cut, room, Style::default().fg(color(fg)).add_modifier(m));
+    for (x, bg) in (x..end).zip(under) {
+        buf[(x, y)].bg = bg;
+    }
     end.saturating_sub(x)
 }
 
@@ -328,6 +334,15 @@ pub fn lanes(spans: &[(i32, i32)]) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_characters_keep_the_background() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 8, 1));
+        let bg = (10, 20, 30);
+        fill(&mut buf, Rect::new(0, 0, 8, 1), bg);
+        assert_eq!(put(&mut buf, 1, 0, "日本a", 6, (200, 200, 200)), 5);
+        assert!(buf.content.iter().all(|c| c.bg == color(bg)));
+    }
 
     #[test]
     fn text_is_cut_to_its_width() {
